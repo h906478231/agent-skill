@@ -97,7 +97,7 @@ node <GATE> baseline <changeRoot> [--base <变更起点 commit>] --since <上一
 
 ### Step 3 — 汇总与裁决
 
-读取两份原始报告，按 `shared/dual-axis-review.md`「汇总报告」骨架写入 `review/code-review-summary.md`：基线区块 → 两轴状态 → 未闭环 Blocker 索引 → 同位置关联（可选） → `Code Review Verdict: PASSED / BLOCKED`。汇总只引用 finding ID 与原始报告路径，**不复制、不改写、不删除**原始 finding。等价增量轮在「两轴状态」之前写 `- Carried Axis: spec-fidelity`，Spec Fidelity 行的执行方式写 `沿用（基线 <spec-fidelity.md 的 Fingerprint>）`。
+读取两份原始报告，按 `shared/dual-axis-review.md`「汇总报告」骨架写入 `review/code-review-summary.md`：基线区块 → 两轴状态 → 问题卡片 → 未闭环 Blocker 索引 → 同位置关联（可选） → `Code Review Verdict: PASSED / BLOCKED`。「问题卡片」一节为每条开放的 finding 写一张卡片，按 `../openspec-technical-review/shared/finding-card.md` 写，以原始报告为准。汇总**不改写、不删除**原始 finding。等价增量轮在「两轴状态」之前写 `- Carried Axis: spec-fidelity`，Spec Fidelity 行的执行方式写 `沿用（基线 <spec-fidelity.md 的 Fingerprint>）`。
 
 ### Step 4 — 命令级校验
 
@@ -106,9 +106,9 @@ node <GATE> review <changeRoot>
 ```
 
 - 退出码 `0`：裁决 `PASSED` 且报告结构完整。Sonar 状态为 `已配置` 时执行 Step 5，否则执行 Step 6。
-- 退出码 `1` 且 `issues` 非空：报告结构有问题（缺文件、基线不一致、finding 不可定位、结论与 Blocker 矛盾、汇总自述裁决不符、Blocker 缺少 `[B1]`–`[B5]` 判据、Finding 台账缺失或不一致、`Carried Axis` 沿用条件不成立），修正后重跑本步骤。沿用条件不成立时，按档位登记或两轴都重跑。
+- 退出码 `1` 且 `issues` 非空：在输出与「问题卡片」一节的第一行写 `../openspec-technical-review/shared/finding-card.md`「流程提示句」中「质量评审报告结构不完整」一行的句子。报告结构有问题（缺文件、基线不一致、finding 不可定位、结论与 Blocker 矛盾、汇总自述裁决不符、Blocker 缺少 `[B1]`–`[B5]` 判据、Finding 台账缺失或不一致、`Carried Axis` 沿用条件不成立），修正后重跑本步骤。沿用条件不成立时，按档位登记或两轴都重跑。
 - 退出码 `1` 且 `verdict = BLOCKED`：执行 Step 6，询问各轴 `openBlockers` 与 open Major 的处理方式。
-- `warnings` 中的基线陈旧提醒：评审后代码又变了，判断是否重跑双轴。
+- `warnings` 中的基线陈旧提醒：评审后代码又变了，判断是否重跑双轴。不重跑时，「问题卡片」一节的第一行写「流程提示句」中「评审之后实现又改变」一行的句子。
 
 ### Step 5 — Sonar 扫描（Sonar 状态为 `已配置` 时）
 
@@ -116,7 +116,7 @@ node <GATE> review <changeRoot>
 
 - 本次修改行上的问题与质量门失败的条件，「处理」先留空，由 Step 6 询问后写入。
 - 用户选「修复」时在 `tasks.md` 新增修复任务；修复后重跑本命令，增量评审与重新扫描在同一轮完成。
-- 扫描无法运行时：在 `review/sonar.md` 写 `Quality Gate: 无法运行：<原因>`，告诉用户 Standards 跳过的检查项没有被检查。
+- 扫描无法运行时：在 `review/sonar.md` 写 `Quality Gate: 无法运行：<原因>`，用「流程提示句」中「Sonar 无法运行」一行的句子告诉用户 Standards 跳过的检查项没有被检查。
 - Sonar 状态为 `不适用` 时跳过本步，在输出中写明原因。
 
 ### Step 6 — 询问未闭环问题的处理方式
@@ -140,12 +140,12 @@ node <GATE> review <changeRoot>
 
 - 按 Blocker → Major → Sonar 排序，每次 `AskUserQuestion` 最多 4 题。一批回答后，先写入这一批的记录与任务，再询问下一批：中途停止时，已回答的不会丢失。
 - 旧报告的 SPEC finding 没有根因前缀时，按 `shared/dual-axis-review.md`「根因类别」先补判，再提问。补判或纠正类别时，按 ID 更新「根因类别记录」；该条仍在 Findings 表时同步更新前缀。
-- `header` 写 finding ID（Sonar 行写规则编号）。问题不超过 300 字，写出：finding ID、根因类别（Sonar 除外）、`文件:行号`、一句话问题、拟好的 risk accepted 理由与触发阈值、误报理由（Sonar 行写拟好的接受理由与误报理由）。建议改规划文字时，写出 `<文件>:<行号>` 与拟改文字，交给 `/opsx:update`。
+- `header` 写 finding ID（Sonar 行写规则编号）。问题文字按 `../openspec-technical-review/shared/finding-card.md`「弹窗问题文字」写，不超过 300 字：第一行写 finding ID、级别与基础句，再写在哪一步、会看到什么、什么时候碰到、根因类别含义句（Sonar 除外）、拟好的 risk accepted 理由与触发阈值、误报理由（Sonar 行写拟好的接受理由与误报理由）。`文件:行号` 只写在汇总的卡片中，根因类别字母只写在原始报告中。建议改规划文字时，写出 `<文件>:<行号>` 与拟改文字，交给 `/opsx:update`。
 - 理由写在问题文本中，不只写在选项说明中：有的运行方式只显示问题文本与选项标签。
 
 **选项**
 
-按 `shared/dual-axis-review.md`「根因类别」准备选项。Blocker 与 Major 共用同一套类别规则：
+按 `shared/dual-axis-review.md`「根因类别」准备选项。Blocker 与 Major 共用同一套类别规则。选项标签以选项原名开头，括号中写选完后的下一步，后果从 `finding-card.md`「选项后果表」选择，例如 `修复（回到 apply）`：
 
 | 询问对象 | 选项 |
 |---|---|
@@ -158,6 +158,8 @@ C2 只使该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted
 
 **按回复写入**
 
+按标签开头的选项原名执行，括号中的文字不影响写入。
+
 | 回复 | 写入 |
 |---|---|
 | `修复`，A、B、C1 或 Sonar 行 | `tasks.md` 新增未勾选任务，写 finding ID 与位置（Sonar 行写规则与位置）；C1 另写根因类别；台账保持 `open` |
@@ -168,7 +170,7 @@ C2 只使该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted
 
 **留痕字段**
 
-- 用户名：交互会话中取项目的 `git config user.name`，为空时不写入任何留痕字段，停止并提示用户设置；托管中取阶段提示词给出的用户名（托管运行时不读 `git config user.name`）。
+- 用户名：交互会话中取项目的 `git config user.name`，为空时不写入任何留痕字段，停止并用「流程提示句」中「项目的 git 用户名为空」一行的句子提示用户设置；托管中取阶段提示词给出的用户名（托管运行时不读 `git config user.name`）。
 - 留痕字段只有三个：双轴原始报告中驳回记录的「驳回人」、risk accepted 记录的「接受人」，以及 `review/sonar.md` 的「决策人」。
 - 来源行：交互会话中写 `> 来源：AskUserQuestion，交互会话`；托管中写 `> 来源：AskUserQuestion，托管决策 D-<编号>`。
 - 托管中的决策编号：用 Grep 在变更目录的 `decisions/` 中找状态为 `answered`、`request.questions` 含该 finding ID 的决策，取它的编号。
@@ -179,7 +181,7 @@ C2 只使该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted
 **写入之后**
 
 - 重写 `review/code-review-summary.md` 中各轴的未闭环 Blocker 计数、Major 计数与裁决，再运行 `node <GATE> review <changeRoot>`。
-- 同批有需修改规划的回复时，按上表停止并提示 `/opsx:update`，不提示进入 verify。否则，有新增的修复任务时提示回 `/opsx:apply` 完成任务，再重跑本命令；没有时可进入 `/opsx:verify`。
+- 同批有需修改规划的回复时，按上表停止，输出「流程提示句」中「同一批回答中有需要修改规划的选择」一行的句子，不提示进入 verify。否则，有新增的修复任务时提示回 `/opsx:apply` 完成任务，再重跑本命令；没有时可进入 `/opsx:verify`。
 
 ## 裁决与闭环
 

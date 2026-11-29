@@ -23,11 +23,11 @@ tags: [workflow, review, quality]
 - 等价增量轮：`classify` 的 `unregistered` 为空、`registered` 全部为 `等价` 或 `仅测试`、且至少有一个 `等价` 时只跑 Standards，`review/spec-fidelity.md` 不修改，汇总写 `- Carried Axis: spec-fidelity`；有 `行为` 档位时两轴都重跑。
 - 第 2 轮起只报告 Blocker 与 Major：增量轮新发现的 Minor 写进报告的 `## 建议` 小节，不编 ID、不进台账、不要求落地。
 - 两个轴用两个独立子 agent 并行执行，**互不读取对方原始报告与汇总**；finding 格式沿用 skill `openspec-technical-review` 的 `shared/finding-format.md`，前缀 `STD-` / `SPEC-`，「位置」必须精确到 `文件:行号`。
-- 汇总只做索引与裁决，不改写原始 finding；写完必须跑 `node <GATE> review <changeRoot>` 校验。
+- 汇总做索引与裁决，并在「问题卡片」一节为开放问题写卡片（格式与固定句子见 skill `openspec-technical-review` 的 `shared/finding-card.md`），以原始报告为准，不改写原始 finding；写完必须跑 `node <GATE> review <changeRoot>` 校验。
 - MVP 与 L2/L3 必须跑两轴，任务清单是平铺清单时也一样；L0/L1 推荐跑，未生成不阻断归档（等级取 `overview.md` 的分级行，读不到时按 L2/L3 处理）。
 - Sonar（规则见 skill 的 `shared/sonar-scan.md`）：生成基线之前判定 Sonar 状态；`已配置` 时 Standards 不评 Sonar 已覆盖的检查项，汇总与校验之后用 SonarScanner 扫描（带分支或 PR 参数），只保留本次修改行上的问题，写入 `review/sonar.md`；要修复的问题在 `tasks.md` 新增任务，修复后重跑本命令。token 只从环境变量 `SONAR_TOKEN` 读取，不得写入文件或回复。
 - **任一轴存在未闭环 Blocker 即 `BLOCKED`，不得 `/opsx:archive`**；「有条件通过」的条件既没有对应任务、也没有对应 `<文件>:<行号>`（只需修改规划产物时）视同 Blocker；条件只能来自 Major，或来自只需修改规划产物的 Minor，只有要改代码的 Minor 时结论为「通过」。
-- 询问处理方式（skill Step 6）：对两轴台账中 `open` 的 Blocker 与 Major（裁决为 `PASSED` 时也问），按 `shared/dual-axis-review.md`「根因类别」用 **AskUserQuestion** 每批最多 4 题询问；Minor 不问。Sonar 未处理行仍用 `修复` / `误报` / `接受`。只新增代码修复任务，不改已有规划内容；需要改规划时停止并提示 `/opsx:update`。`risk accepted`、`误报`、`接受` 按该条回复写留痕字段和来源行，不改代码、不开新一轮。签署字段仍只能由用户写。
+- 询问处理方式（skill Step 6）：对两轴台账中 `open` 的 Blocker 与 Major（裁决为 `PASSED` 时也问），按 `shared/dual-axis-review.md`「根因类别」用 **AskUserQuestion** 每批最多 4 题询问，问题文字与选项标签按 `finding-card.md`「弹窗问题文字」与「选项后果表」写；Minor 不问。Sonar 未处理行仍用 `修复` / `误报` / `接受`。只新增代码修复任务，不改已有规划内容；需要改规划时停止并提示 `/opsx:update`。`risk accepted`、`误报`、`接受` 按该条回复写留痕字段和来源行，不改代码、不开新一轮。签署字段仍只能由用户写。
 
 ## 产物
 

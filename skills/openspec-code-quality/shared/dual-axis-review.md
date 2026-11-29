@@ -193,7 +193,7 @@ Standards Review 结论：有条件通过          ← Spec Fidelity 轴写 Spec
 
 ## 汇总报告 `review/code-review-summary.md`
 
-汇总**只做索引与裁决**：不复制、不改写 finding 正文，不修改、重排或删除原始报告中的任何内容 —— 原始报告才是 finding 的事实源。
+汇总做索引与裁决，另在「问题卡片」一节转述开放问题，转述以原始报告为准；卡片的格式、用词规则与固定句子见 `../openspec-technical-review/shared/finding-card.md`。汇总不修改、重排或删除原始报告中的任何内容 —— 原始报告才是 finding 的事实源。
 
 ```markdown
 # 实现后双轴评审汇总（<change-name>）
@@ -207,6 +207,13 @@ Standards Review 结论：有条件通过          ← Spec Fidelity 轴写 Spec
 |--------|---------|------|---------------|-------|-------|---------|
 | Standards Review | review/standards.md | 通过 | 0 | 1 | 0 | 独立子 agent |
 | Spec Fidelity Review | review/spec-fidelity.md | 打回 | 1 | 0 | 0 | 独立子 agent |
+
+## 问题卡片
+
+<第一行：适用的流程提示句；之后每条开放问题一张卡片，格式见 finding-card.md；没有开放问题时写「无」>
+
+#### SPEC-01（Blocker，Spec Fidelity Review，src/order/OrderService.java:57）……
+- 现在卡住什么：……
 
 ## 未闭环 Blocker 索引
 
@@ -223,6 +230,8 @@ Standards Review 结论：有条件通过          ← Spec Fidelity 轴写 Spec
 
 Code Review Verdict: BLOCKED
 ```
+
+「问题卡片」一节为两轴台账中状态为 `open` 的每条 finding 写一张卡片，闭环的不写。卡片的行不以 `Code Review Verdict`、`Carried Axis` 开头。
 
 沿用轮（等价增量轮只跑 Standards，见「修复与重跑」）在「## 两轴状态」表格之前写一行 `- Carried Axis: spec-fidelity`，Spec Fidelity 行的「执行方式」写 `沿用（基线 <spec-fidelity.md 的 Fingerprint>）`。其他轮次不写这一行。
 

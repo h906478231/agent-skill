@@ -83,8 +83,8 @@ function axisReport(title, baseline, rows, verdict, ledger = ledgerFrom(rows)) {
     '## 结论', '', `${title} 结论：${verdict || computed}`, ''].join('\n')
 }
 
-/** 写入双轴原始报告与汇总；options 可覆盖某一份的基线、结论、台账或跳过某份文件。 */
-function writeReview(f, baseline, { standards = [], spec = [], declared, skip = [], baselines = {}, ledgers = {}, summaryLines = [] } = {}) {
+/** 写入双轴原始报告与汇总；options 可覆盖某一份的基线、结论、台账或跳过某份文件；cardLines 写在「两轴状态」表格之后。 */
+function writeReview(f, baseline, { standards = [], spec = [], declared, skip = [], baselines = {}, ledgers = {}, summaryLines = [], cardLines = [] } = {}) {
   const blocked = [...standards, ...spec].some(isOpenBlocker)
   const files = {
     'review/standards.md': axisReport('Standards Review', baselines.standards || baseline, standards, undefined,
@@ -95,6 +95,7 @@ function writeReview(f, baseline, { standards = [], spec = [], declared, skip = 
       ...(summaryLines.length ? [...summaryLines, ''] : []),
       '## 两轴状态', '', '| 评审轴 | 原始报告 |', '|---|---|',
       '| Standards Review | review/standards.md |', '| Spec Fidelity Review | review/spec-fidelity.md |', '',
+      ...(cardLines.length ? [...cardLines, ''] : []),
       '## 裁决', '', `Code Review Verdict: ${declared || (blocked ? 'BLOCKED' : 'PASSED')}`, ''].join('\n'),
   }
   for (const [rel, text] of Object.entries(files)) {
@@ -315,6 +316,30 @@ test('任一评审轴存在未闭环 Blocker 时裁决 BLOCKED', t => {
     assert.deepEqual(report.issues, [])
     assert.ok(report.axes.some(item => item.openBlockers.includes(id)))
   }
+})
+
+test('汇总有「问题卡片」一节、卡片写有问题编号时，两轴没有开放 Blocker 仍裁决 PASSED 且没有结构问题', t => {
+  const f = fixture(t)
+  writeReview(f, f.run('baseline', f.changeRoot).out, {
+    standards: [finding('STD-01', 'Major'), finding('STD-02', 'Minor')],
+    spec: [finding('SPEC-01', 'Blocker', { status: 'risk-accepted' })],
+    cardLines: [
+      '## 问题卡片', '',
+      '评审之后代码有修改，这次的结论可能已经过时。', '',
+      '#### STD-01（Major，Standards Review，src/order.js:1）创建订单的折扣规则写了两份',
+      '- 现在卡住什么：这条不卡 archive。本次收尾时会单独问你。你不选择，这条就没有经过任何人决定进入归档。',
+      '- 在哪一步：创建订单时计算折扣。',
+      '- 会看到什么：现在不会看到异常。',
+      '- 什么时候碰到：下次修改折扣规则时只改了一处。',
+      '- 你可以怎么选：修复（回到 apply）、risk accepted 或误报。',
+      '- STD-02（Minor，Standards Review）这条不卡 archive，也不问你。归档后写入完成清单的「没做与遗留」。变量名不清楚。',
+    ],
+  })
+  const result = f.run('review', f.changeRoot)
+  assert.equal(result.code, 0, result.out)
+  const report = result.json()
+  assert.equal(report.verdict, 'PASSED')
+  assert.deepEqual(report.issues, [])
 })
 
 test('已闭环、risk-accepted、误报的 Blocker 不计入裁决', t => {

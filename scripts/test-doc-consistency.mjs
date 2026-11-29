@@ -1511,3 +1511,208 @@ test('归档命令输出模板区分已归档和待补同步，并给出续办�
   assert.match(pending, /不重复移动/)
   assert.doesNotMatch(pending, /Synced to main specs|Sync skipped/)
 })
+
+/**
+ * 问题卡片（readable-review-finding-cards）。
+ * 卡片的「现在卡住什么」与选项后果只从 finding-card.md 的固定表选择；各弹窗的选项清单仍以各自的规则文件为准。
+ * 选项清单改变而选项后果表没有跟上时，下面的一致性用例失败，写出两处不同的选项。
+ */
+const FINDING_CARD = 'skills/openspec-technical-review/shared/finding-card.md'
+const FINDING_CARD_SECTIONS = ['卡片格式', '用词规则', '基础句表', '附加句表', '根因类别含义句', '选项后果表', '流程提示句', '弹窗问题文字']
+const CARD_BASE_SENTENCES = [
+  '不能签字，不能 apply。可以修改方案后重走评审。认为问题不成立或愿意承担风险时，告诉 agent 这条的编号和理由，记为误报或接受风险。',
+  '这条暂时不问你。Blocker 处理完后、定稿前，会单独问你怎么处理。',
+  '你选一个处理方式后才能签字。选哪一项都可以，不一定要修。',
+  'Blocker 处理完后、定稿前，同一维度的 Minor 合并问你一次。回答之后才提示签字。',
+  '不能 archive。本次收尾时会单独问你怎么处理。',
+  '这条不卡 archive。本次收尾时会单独问你。你不选择，这条就没有经过任何人决定进入归档。',
+  '这条不卡 archive，也不问你。归档后写入完成清单的「没做与遗留」。',
+]
+const CARD_EXTRA_SENTENCES = [
+  '这条沿用上一轮的结论，本轮没有重新评审。',
+  '上一轮说已修好，本轮核对发现没有修好。',
+  '评审自己也不确定这条是否成立。认为不成立时，告诉 agent 这条的编号和理由，记为误报。',
+  '已有修复任务。做完后重跑质量评审时核对，这次不问你。',
+  '你选了收窄范围，但规划中还没有移出这部分，因此仍然开放。',
+  '这条的根源仍支撑保留下来的需求，不能靠收窄范围关闭。',
+  '这条曾被记为<原处理>，已撤销，重新打开。',
+]
+const CARD_ROOT_CAUSE = [
+  ['A', '代码写法的问题，只改代码就能修好。'],
+  ['B', '实现没有照规划写明的做法做，只改代码就能修好。'],
+  ['C1', '规划没写到这个细节，只改代码就能修好。'],
+  ['C2', '规划本身有缺陷，只改代码修不好。'],
+  ['C3', '规划的文字写错了，改文字就行，代码不用改。'],
+]
+const CARD_READER_KEYS = ['Gate-Level', 'Gate-Verdict', 'Technical Review Approved', '复核', 'Code Review Verdict', 'Carried Axis']
+// 卡片不写根因类别字母（用词规则），所以只有 `文件:行号` 写在汇总的卡片中（质量评审第 1 轮 STD-01、SPEC-01）。
+const CARD_LOCATION_RULE = '`文件:行号` 只写在汇总的卡片中，根因类别字母只写在原始报告中。'
+const PROMPT_BLOCKED_AFTER_APPROVAL = '签字已写，但评审结论仍是 BLOCKED，不能 apply。'
+const PROMPT_PLAN_CHANGED = '签字后规划改了 <N> 处。只改文字、写入签字条件、收窄范围不影响签字。改变方案要重走评审并重新签字。'
+
+/** 取 markdown 中表头行之后的数据行，返回每行的单元格（去掉首尾空白）；找不到表头时断言失败。 */
+function tableRows(markdown, header) {
+  const lines = markdown.split('\n')
+  const start = lines.findIndex(line => line.trim() === header)
+  assert.ok(start >= 0, `缺少表头：${header}`)
+  const rows = []
+  for (const line of lines.slice(start + 2)) {
+    if (!line.startsWith('|')) break
+    rows.push(line.split('|').slice(1, -1).map(cell => cell.trim()))
+  }
+  return rows
+}
+
+/** 单元格中用反引号包住的选项名；没有反引号时取整个单元格。 */
+const optionNames = cell => {
+  const quoted = [...cell.matchAll(/`([^`]+)`/g)].map(match => match[1])
+  return quoted.length ? quoted : [cell]
+}
+
+/** 取 `### <heading>` 小节正文，到下一个 `### ` 或 `## ` 为止。 */
+function subsectionBody(markdown, heading) {
+  const rest = markdown.split(`\n### ${heading}\n`)[1]
+  assert.ok(rest, `缺少小节：### ${heading}`)
+  return rest.split(/\n#{2,3} /)[0]
+}
+
+test('问题卡片：finding-card.md 有 8 节，基础句、附加句与根因类别含义句与规格一致', async () => {
+  const card = await read(FINDING_CARD)
+  for (const heading of FINDING_CARD_SECTIONS) sectionBody(card, heading)
+  const base = tableRows(sectionBody(card, '基础句表'), '| 评审 | 级别 | 裁决 | 基础句 |')
+  assert.deepEqual(base.map(row => row[3]), CARD_BASE_SENTENCES)
+  const extra = tableRows(sectionBody(card, '附加句表'), '| 情况 | 附加句 |')
+  assert.deepEqual(extra.map(row => row[1]), CARD_EXTRA_SENTENCES)
+  // 质量评审基础句说「本次收尾时会单独问你」，「已有修复任务」的附加句说「这次不问你」，两句不能接在一起（质量评审第 1 轮 STD-02）。
+  assert.match(sectionBody(card, '附加句表'), /质量评审[^\n]*「已有修复任务」的附加句[^\n]*替换基础句第一句之后的句子/)
+  const rootCause = tableRows(sectionBody(card, '根因类别含义句'), '| 类别 | 含义句 |')
+  assert.deepEqual(rootCause.map(row => [row[0], row[1]]), CARD_ROOT_CAUSE)
+  const format = sectionBody(card, '卡片格式')
+  for (const line of ['现在卡住什么', '在哪一步', '会看到什么', '什么时候碰到', '你可以怎么选']) {
+    assert.match(format, new RegExp(`^- ${line}：`, 'm'), `卡片格式缺少：${line}`)
+  }
+  assert.match(format, /业务影响地图/)
+  assert.match(format, /两轴状态/)
+  assert.match(format, /以原始报告为准/)
+  assert.match(format, /Minor[^\n]*1 行/)
+  assert.match(format, /假设外观察[^\n]*不写卡片/)
+  for (const state of ['closed', 'risk-accepted', 'false-positive', 'deferred']) assert.ok(format.includes(`\`${state}\``), state)
+})
+
+test('问题卡片：用词规则不写内部编号，卡片的行不以门禁读取的键开头', async () => {
+  const rules = sectionBody(await read(FINDING_CARD), '用词规则')
+  for (const sample of ['`D14`', '`[T1]`', '`[B4]`', '`[根因 C1]`']) assert.ok(rules.includes(sample), sample)
+  assert.match(rules, /问题编号[^\n]*签字条件编号[^\n]*保留/)
+  assert.match(rules, /CONTEXT\.md[^\n]*首次出现[^\n]*半句话/)
+  assert.match(rules, /根因类别含义句/)
+  for (const key of CARD_READER_KEYS) assert.ok(rules.includes(`\`${key}\``), `用词规则缺少键：${key}`)
+})
+
+test('问题卡片：选项后果表与各弹窗所在规则文件的选项清单相同', async () => {
+  const card = sectionBody(await read(FINDING_CARD), '选项后果表')
+  const cardOptions = heading => tableRows(subsectionBody(card, heading), '| 选项 | 选完后流程走哪一步 |').flatMap(row => optionNames(row[0])).sort()
+  const policy = await read(`${REVIEW_RULES}/gate-policy.md`)
+  const finalize = tableRows(policy.split('### 定稿前处理开放 finding')[1], '| 处理 | 写入位置 | 重走门禁 | 条件状态 |').map(row => row[0])
+  const convergence = tableRows(policy.split('## 6. 收敛检查')[1], '| 选项 | 处理 | 重走范围 |').map(row => row[0])
+  const step3 = (await read('skills/openspec-technical-review/SKILL.md')).split('### Step 3 —')[1].split('\n## ')[0]
+  const step3Options = step3.split('命中时向用户列出：')[1].trim().split('\n\n')[0].split('\n').map(line => line.replace(/^- /, '').split('：')[0])
+  const categories = tableRows(sectionBody(await read(DUAL_AXIS_RULES), '根因类别'), '| 类别 | 选项 | 选择修复后的动作 |')
+  const category = name => optionNames(categories.find(row => row[0] === name)[1])
+  const sonar = tableRows((await read(QUALITY_SKILL)).split('\n### Step 6')[1], '| 询问对象 | 选项 |').find(row => row[0] === 'Sonar 行')
+  for (const [heading, source, label] of [
+    ['技术评审定稿前', finalize, 'gate-policy.md 第 5 节「定稿前处理开放 finding」'],
+    ['技术评审收敛检查', convergence, 'gate-policy.md 第 6 节'],
+    ['技术评审收敛检查', step3Options, '技术评审 SKILL.md Step 3'],
+    ['质量评审收尾：A、B、C1', category('A、B、C1'), 'dual-axis-review.md「根因类别」A、B、C1'],
+    ['质量评审收尾：C3', category('C3'), 'dual-axis-review.md「根因类别」C3'],
+    ['质量评审收尾：C2', category('C2'), 'dual-axis-review.md「根因类别」C2'],
+    ['质量评审收尾：Sonar 行', optionNames(sonar[1]), '质量评审 SKILL.md Step 6 的 Sonar 行'],
+  ]) assert.deepEqual(cardOptions(heading), [...source].sort(), `选项后果表「${heading}」与 ${label} 的选项不同`)
+  assert.match(card, /第 1、2 轮的 Blocker[^\n]*修改方案后重走评审，或告诉 agent 编号和理由，记为误报或接受风险/)
+  assert.match(card, /以选项原名开头[^\n]*括号/)
+  assert.match(card, /按标签开头的选项原名/)
+  assert.match(card, /推荐[^\n]*gate-policy\.md/)
+})
+
+test('问题卡片：流程提示句与弹窗问题文字的写法', async () => {
+  const card = await read(FINDING_CARD)
+  const prompts = tableRows(sectionBody(card, '流程提示句'), '| 情况 | 流程提示句 |')
+  assert.equal(prompts.length, 15)
+  const sentences = prompts.map(row => row[1])
+  for (const sentence of [PROMPT_BLOCKED_AFTER_APPROVAL, PROMPT_PLAN_CHANGED, '没有要你决定的问题，可以签字。']) assert.ok(sentences.includes(sentence), sentence)
+  const popup = sectionBody(card, '弹窗问题文字')
+  assert.match(popup, /第一行[^\n]*问题编号[^\n]*级别[^\n]*现在卡住什么/)
+  assert.match(popup, /不超过 300 字/)
+  assert.ok(popup.includes(CARD_LOCATION_RULE), `弹窗问题文字缺少：${CARD_LOCATION_RULE}`)
+  assert.doesNotMatch(popup, /根因类别字母[^\n]*汇总的卡片中/, '弹窗问题文字仍写根因类别字母写在汇总的卡片中')
+  assert.match(popup, /Minor[^\n]*只写一次/)
+  assert.match(popup, /超过 4 条[^\n]*推荐处理表/)
+  assert.match(popup, /不能签字[^\n]*连续两轮没有变少/)
+  assert.match(popup, /第 1、2 轮的 Blocker 不加弹窗/)
+})
+
+test('问题卡片：技术评审 Step 2、Step 3 与 workflow 汇总提示词引用 finding-card.md，不复制基础句表', async () => {
+  const guide = await read('skills/openspec-technical-review/SKILL.md')
+  const step2 = guide.split('### Step 2 —')[1].split('### Step 3 —')[0]
+  const item1 = step2.split('\n1. ')[1].split('\n2. ')[0]
+  const item2 = step2.split('\n2. ')[1].split('\n3. ')[0]
+  assert.match(item1, /finding-card\.md`「流程提示句」/)
+  assert.match(item2, /finding-card\.md/)
+  assert.match(item2, /问题卡片/)
+  const step3 = guide.split('### Step 3 —')[1].split('\n## ')[0]
+  assert.match(step3, /finding-card\.md`「弹窗问题文字」/)
+  assert.match(step3, /第 1、2 轮的 Blocker 不加弹窗/)
+  const workflow = await read('skills/openspec-technical-review/technical-review-gate.workflow.js')
+  assert.match(workflow.match(/`1\) 摘要[^\n]*/)[0], /finding-card\.md[^\n]*流程提示句/)
+  assert.match(workflow.match(/`2\) 业务影响地图[^\n]*/)[0], /finding-card\.md[^\n]*问题卡片/)
+  for (const [file, text] of [['SKILL.md', guide], ['workflow', workflow]]) {
+    for (const sentence of CARD_BASE_SENTENCES) assert.ok(!text.includes(sentence), `${file} 复制了基础句：${sentence}`)
+  }
+})
+
+test('问题卡片：apply 前置校验的两种停止与规划档位确认引用流程提示句', async () => {
+  const gate = await read('skills/openspec-technical-review/shared/apply-gate-check.md')
+  assert.match(gate, /finding-card\.md`「流程提示句」/)
+  assert.match(gate, /签字已写但裁决为 `BLOCKED`[^\n]*finding-card\.md|finding-card\.md[^\n]*签字已写但裁决为 `BLOCKED`/)
+  assert.match(gate, /签字后修改了规划[^\n]*问题文字/)
+})
+
+test('问题卡片：质量汇总骨架在「两轴状态」之后有「问题卡片」一节，转述以原始报告为准', async () => {
+  const rules = await read(DUAL_AXIS_RULES)
+  // 骨架代码块中有 `## ` 标题，sectionBody 会在代码块内截断，因此截取到下一节「裁决规则」为止。
+  const summary = rules.split('\n## 汇总报告 `review/code-review-summary.md`\n')[1].split('\n## 裁决规则\n')[0]
+  const skeleton = summary.split('```markdown')[1].split('```')[0]
+  const states = skeleton.indexOf('\n## 两轴状态\n')
+  const cards = skeleton.indexOf('\n## 问题卡片\n')
+  assert.ok(states >= 0 && cards > states, '骨架中「问题卡片」要在「两轴状态」之后')
+  assert.match(summary, /问题卡片[^\n]*以原始报告为准/)
+  assert.match(summary, /finding-card\.md/)
+  assert.ok(!rules.includes('不复制、不改写 finding 正文'), '汇总规则仍写「不复制、不改写 finding 正文」')
+})
+
+test('问题卡片：质量评审 Step 3 写卡片，Step 4–6 用流程提示句，Step 6 的问题文字按 finding-card.md 写', async () => {
+  const steps = sectionBody(await read(QUALITY_SKILL), '执行步骤')
+  const step = n => steps.split(`\n### Step ${n} —`)[1].split('\n### Step ')[0]
+  assert.match(step(3), /「问题卡片」一节/)
+  assert.match(step(3), /finding-card\.md/)
+  for (const n of [4, 5, 6]) assert.match(step(n), /「流程提示句」/, `Step ${n} 没有引用流程提示句`)
+  const six = step(6)
+  assert.match(six, /finding-card\.md`「弹窗问题文字」/)
+  const limit = six.split('\n').find(line => line.includes('不超过 300 字'))
+  assert.ok(limit, 'Step 6 缺少 300 字上限')
+  assert.match(limit, /finding ID/)
+  assert.doesNotMatch(limit, /写出[^\n]*`文件:行号`/)
+  assert.doesNotMatch(limit, /写出[^\n]*根因类别（Sonar 除外）/)
+  assert.ok(six.includes(CARD_LOCATION_RULE), `Step 6 缺少：${CARD_LOCATION_RULE}`)
+  assert.doesNotMatch(six, /根因类别字母[^\n]*汇总的卡片中/, 'Step 6 仍写根因类别字母写在汇总的卡片中')
+  assert.match(six, /选项标签[^\n]*以[^\n]*原名开头/)
+  assert.match(six, /按标签开头的[^\n]*原名/)
+})
+
+test('问题卡片：quality 命令镜像与流程文档引用 finding-card.md，不复制基础句表', async () => {
+  for (const file of [QUALITY_COMMAND, PROCESS_DOC]) {
+    const text = await read(file)
+    assert.match(text, /finding-card\.md/, file)
+    for (const sentence of CARD_BASE_SENTENCES) assert.ok(!text.includes(sentence), `${file} 复制了基础句：${sentence}`)
+  }
+})
