@@ -111,7 +111,7 @@ After completing all artifacts, summarize:
 - List of artifacts created with brief descriptions
 - What's ready: "All artifacts created! Ready for implementation."
 - Prompt: "Run `/opsx:apply` or ask me to implement to start working on the tasks."
-- **门禁提示（本仓自加，非上游原文）**：在 Prompt 之前先给出下一步，按 `../openspec-technical-review/shared/gate-levels.md` 判定等级（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-technical-review/shared/gate-levels.md`）：「L1–L3，或 MVP 且命中升级信号 → 先 `/opsx:review`，人工签字后再 `/opsx:apply`；L0，或 MVP 且未命中信号 → 可直接 `/opsx:apply`，分级行已写入 `overview.md`。拿不准就升一级。」缺 `review-summary.md` 时 apply 按设计放行，这条提示是 apply 之前唯一的门禁提醒，不得省略。
+- **门禁提示（本仓自加，非上游原文）**：在 Prompt 之前先给出下一步，按 `../openspec-technical-review/shared/gate-levels.md` 的行为增量判据判定等级（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-technical-review/shared/gate-levels.md`）：「L1–L3，或 MVP 且命中升级信号 → 先 `/opsx:review`，人工签字后再 `/opsx:apply`；L0，或 MVP 且未命中信号 → 可直接 `/opsx:apply`，分级行已写入 `overview.md`。」缺 `review-summary.md` 时 apply 按设计放行，这条提示是 apply 之前唯一的门禁提醒，不得省略。
 - **写入分级行（本仓自加，非上游原文）**：判定为 L0，或 MVP 且未命中升级信号时，输出总结前在 `<changeRoot>/overview.md` 开头写分级行，不只给出提示。这类变更不运行 `/opsx:review`，没有其他环节写这一行。写法见 `gate-levels.md`「分级决策责任」，判定人写 `/opsx:propose（agent）`，依据写豁免理由或未命中信号的理由。
   - 没有 `overview.md` 时，创建只含文件头与分级行的最小文件，格式见 `../openspec-change-overview/SKILL.md`（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/SKILL.md`）。
   - 已有分级行，并且写的不是「未判定」时，保留原行。写「未判定」或没有分级行时，写入本次判定。

@@ -27,7 +27,7 @@ Implement tasks from an OpenSpec change.
 
    完整规则见 skill `openspec-technical-review` 的 `shared/apply-gate-check.md`（该 skill 的实际安装目录随 agent 而不同，解析方式见其 SKILL.md「路径约定：`<SKILL_DIR>`」一节；找不到时用 Glob 搜 `**/openspec-technical-review/shared/apply-gate-check.md`），**先读取该文件并严格执行**。要点：无 `review-summary.md` → 放行（该变更未启用门禁）；有 `review-summary.md` 但签字行为空白占位或裁决为 `BLOCKED` → 停止，不写任何实现代码；签字校验通过后，按同一文件比较规划输入版本并核对登记；禁止代替用户签字、禁止修改签字行、禁止劝说跳过。
 
-   按 `openspec-technical-review/shared/apply-gate-check.md` 先固定准入快照，再核对规划、条件状态与登记；如需人工确认，在确认返回后、首次写入前按同一规则重新读取并核对，不沿用已变化版本的确认。
+   按 `openspec-technical-review/shared/apply-gate-check.md` 先取 `snapshot`，再按汇总格式分流：新版用 `plan-check`，可核实的旧版保留原核对；按规则处理所需确认，两路首次写入前都以原快照执行 `admit`。
 
    Bash 侧的 `PreToolUse` hook 看不到 `/opsx:apply` 这条斜杠命令路径 —— 本步骤是该路径上唯一的检查点，不得跳过。
 
