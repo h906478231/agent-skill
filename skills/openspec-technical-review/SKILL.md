@@ -105,11 +105,11 @@ done
 4. **识别用户选择的方案类型与升级信号**：
    - 读取 `design.md` 的"推荐方案"或"Decisions"部分
    - 判断是否为 **MVP 方案**（标志：推荐方案标为 MVP，或明确说明"优先复用现有能力"/"最小化实现"/"快速验证"）；没有写明时按完整方案处理
-   - 对照 [门禁分级标准](shared/gate-levels.md)「信号到维度的映射表」，列出 proposal / design 命中的升级信号
+   - 对照 [门禁分级标准](shared/gate-levels.md)的行为增量判据与映射表，列出本次命中的升级信号和对应维度
 5. 按「方案类型 × 升级信号」判定评审范围（规则见 `shared/gate-levels.md`「方案类型维度」），向用户确认：
    - **MVP 且未命中信号**：不做技术评审，不创建 `review-summary.md`，也不创建 `review/` 目录。在 `overview.md` 开头写 `> 分级：方案类型 MVP；升级信号：无 ｜ 判定人：… ｜ 日期：… ｜ 依据：…`（写法见 `shared/gate-levels.md`「分级决策责任」；已有分级行时改为本次判定），提示可直接 `/opsx:apply`，然后**结束本 skill**。实现后双轴评审（`/opsx:quality`）照常执行。
    - **MVP 且命中信号**：只跑映射表得出的维度（各信号维度的并集），使用 MVP 评审标准（Step 1 第 3 项）；workflow 传 `{ change, tier: 'mvp', roles: [<映射出的维度>] }`。`review-summary.md` 把其余维度列为「不适用」，理由引用命中的信号行。
-   - **完整方案**：沿用 L0–L3。明显属于 L0（纯文案/配置/注释）的变更，提示可豁免门禁直接 apply，不强行启动评审角色。L1–L3 的 workflow 传 `{ change, level: 'L1' | 'L2' | 'L3' }`，纳入维度由脚本按 `shared/gate-levels.md` 分级表推导，不手工翻译成 `roles`。
+   - **完整方案**：按 `shared/gate-levels.md` 确定基础等级、信号映射维度和可具名跳过的维度。L0 豁免时直接提示 apply。L1–L3 的 workflow 传 `{ change, level, addRoles, skipRoles }`；`addRoles` 填全部信号映射维度，`skipRoles` 填维度到客观理由的映射。只在增量重走时用 `roles` 指定最终纳入范围内的重跑维度。
      **L2/L3 追加区块检查**（`../openspec-explore/shared/cross-validation.md` 与 `../openspec-explore/shared/seam-decisions.md` 的分级要求；L1 允许单一方案，不查这两项）：
      ```bash
      grep -q '候选方案交叉验证矩阵' <changeRoot>/design.md
@@ -149,7 +149,7 @@ done
 
 finding 字段、五条硬规则（影响业务功能 / 涉及代码模块 / 一句话白话 / 触发场景可复现 / 不修的后果）与维度结论取值，统一见 `shared/finding-format.md`，此处不重复。
 
-> 若当前环境支持 Pi Workflow，可改用 `technical-review-gate.workflow.js` 并行评审（可选 `changedLocations` 传纯文本位置及完整文件集合的原始 SHA-256，由 workflow 先固定输入再核对覆盖）（`args = { change, level, roles, skillDir }`：完整方案必传 `level`，MVP 传 `tier: 'mvp'` 与 `roles`；`change` 缺省时脚本直接报错；`skillDir` 省略时脚本会让子 agent 自行探测，显式传入更省一次探测）。**二者产物必须一致**：workflow 的 finding 结构化 schema 与汇总项以本文件 Step 2 与 `shared/finding-format.md` 为准，改动任一侧必须同步另一侧。
+> 若当前环境支持 Pi Workflow，可改用 `technical-review-gate.workflow.js` 并行评审（可选 `changedLocations` 传纯文本位置及完整文件集合的原始 SHA-256，由 workflow 先固定输入再核对覆盖）（`args = { change, level, addRoles, skipRoles, roles, skillDir }`：完整方案必传 `level`，MVP 传 `tier: 'mvp'` 与 `roles`；`change` 缺省时脚本直接报错；`skillDir` 省略时脚本会让子 agent 自行探测，显式传入更省一次探测）。**二者产物必须一致**：workflow 的 finding 结构化 schema 与汇总项以本文件 Step 2 与 `shared/finding-format.md` 为准，改动任一侧必须同步另一侧。
 >
 > 注：`shared/`、`roles/`、workflow、门禁 hook 全部位于 `<SKILL_DIR>` 内，随 skill 一起安装，不依赖任何单个项目的目录结构。
 
@@ -179,7 +179,7 @@ finding 字段、五条硬规则（影响业务功能 / 涉及代码模块 / 一
    ```
 4. **执行误报检测**：按 `shared/gate-policy.md` 第 4 节「不认可评审结论：驳回与 risk accepted」的规则检测可能的误报或过度建议（触发场景按 `shared/finding-format.md` 硬规则 4 核对，不因格式降级）。生成"疑似误报检测"区块，列出需要人工复核的 finding。
 5. **门禁裁决**：判定规则见 `shared/gate-policy.md`。**未闭环 Blocker 的判据是 findings 表中 `严重级别 = Blocker` 且 `闭环状态 = open`（含缺省）的项**；`closed` / `risk-accepted` / `false-positive` 一律不计入。**注意**：在计算裁决时，应考虑误报检测建议降级后的级别（如果用户选择应用自动降级）。
-6. **各维度结论一览表**：维度 | 结论 | Blocker 数 | Major 数 | Minor 数 | 本轮重跑/沿用上轮/未纳入/不适用。「假设外观察」和「建议」不计入计数、维度结论或裁决，不写入汇总。
+6. **各维度结论一览表**：维度 | 结论 | Blocker 数 | Major 数 | Minor 数 | 本轮重跑/沿用上轮/未纳入/不适用。完整方案的具名跳过项按 `shared/gate-levels.md` 写「不适用（理由：...）」，不读取其报告。「假设外观察」和「建议」不计入计数、维度结论或裁决，不写入汇总。
 7. **疑似误报检测**：列出可能的误报、过度建议、跨维度矛盾等，供人工复核。包含"自动降级建议"和"需人工判断"两类。
 8. **已确认风险详细清单**：按维度 + 严重级别汇总，使用完整的 10 字段表格（含"影响业务功能"、"涉及代码模块"和"闭环状态"）。
 9. **待处理条件**：按 `shared/gate-policy.md` 第 1、5 节把开放 Major 和条件对应，保留条件原文，写明修复是否新增机制。实质阻断清零后交主会话询问，不先写入规划。
@@ -187,7 +187,7 @@ finding 字段、五条硬规则（影响业务功能 / 涉及代码模块 / 一
 11. **「有条件通过」的条件清单**：格式与判据见 `shared/gate-policy.md` 第 1 节；「对应任务或行号」也接受只改规划的 `<文件>:<行号>`。新条件写 `待处理` 并记录来源 finding ID 与原文；未处理完保持 `BLOCKED`，不写定稿轮或提示签字。
 12. **上轮闭环验证结果**（仅重走门禁时）：哪些历史 finding 已闭环、哪些声称已闭环但实际未闭环，逐一给出对应的 `闭环状态` 取值。后者一律按未闭环 Blocker 计入裁决。
 13. **术语表**：只列本次评审实际出现的专有名词 → 白话解释。这是让签字人真正读懂 Blocker 的前提。
-14. **分级结论**：变更等级（L1/L2/L3，判定规则见 `shared/gate-levels.md`）+ 判定人 + 依据。L0 不进入本门禁，故此处的等级至少为 L1；MVP 且命中信号时写方案类型 MVP 与命中的信号。**同时确保变更目录 `overview.md` 开头有这一行**（没有该文件时创建只含文件头与分级行的最小 `overview.md`；已有分级行时改为本次判定，如 `/opsx:propose` 写的 L0 被本门禁判为 L2）—— 实现阶段的归档门禁从 `overview.md` 读等级，判定双轴评审是否必需（写法见 `shared/gate-levels.md`「分级决策责任」，文件头格式见 `../../openspec-change-overview/SKILL.md`）。
+14. **分级结论**：变更等级（L1/L2/L3，判定规则见 `shared/gate-levels.md`）+ 判定人 + 依据。L0 不进入本门禁，故此处的等级至少为 L1；MVP 且命中信号时写方案类型 MVP 与命中的信号。完整方案同时写完整的信号映射维度清单、跳过维度和理由，见 `shared/gate-levels.md`「跳过无审查对象的维度」。**同时确保变更目录 `overview.md` 开头有这一行**（没有该文件时创建只含文件头与分级行的最小 `overview.md`；已有分级行时改为本次判定，如 `/opsx:propose` 写的 L0 被本门禁判为 L2）—— 实现阶段的归档门禁从 `overview.md` 读等级，判定双轴评审是否必需（写法见 `shared/gate-levels.md`「分级决策责任」，文件头格式见 `../../openspec-change-overview/SKILL.md`）。
 15. **评审输入版本**：按 `shared/gate-policy.md` 第 5 节复核当前文件集合与原始 SHA-256，只转录分发前固定的逐文件原始 SHA-256、任务内容 SHA-256 与登记基线序号。输入不一致或无法确认子 agent 所用版本时，裁决为 `BLOCKED`，不发布可签字裁决。
 16. **定稿与签字后修改**：按 `shared/gate-policy.md` 第 5 节写 `定稿轮：R<n>` 和登记表，保留旧登记行。尚未达到定稿条件时不新写定稿轮。
 17. **收敛检查**：按 `shared/gate-policy.md` 第 6 节在第 3 轮起写入轮次统计；前两轮只在既有小节保留统计依据。
@@ -219,8 +219,10 @@ finding 字段、五条硬规则（影响业务功能 / 涉及代码模块 / 一
 
 重走前的登记核对、旧正文不可用时的退路与范围外准入见 `shared/closed-loop-verification.md`「重走时的评审范围」。判定规则、牵连关系表、驳回与 risk accepted 留痕格式见 `shared/gate-policy.md`。定稿后先按第 5 节区分规划档位；方案变更才按第 3 节确定重走范围。执行层面：
 
-- **全量重走**：Workflow `{ "change": "<name>", "level": "L2" }`；交互式则重启全部纳入维度的子 agent。
-- **增量重走**：Workflow `{ "change": "<name>", "level": "L2", "roles": ["security"] }`（`roles` 必须在该等级的纳入维度内）；交互式只对指定维度重启子 agent，其余**纳入维度**读取上轮 `review/<role>.md` 参与汇总。未纳入维度不读取，在一览表标「未纳入」。
+完整方案的两种重走都传入本轮已确认的 `level`、`addRoles` 和 `skipRoles`。只有本轮没有信号映射维度或没有跳过项时，才省略对应参数。MVP 仍按 Step 1 传 `tier: 'mvp'` 和全部映射维度，不传这两个参数。
+
+- **全量重走**：Workflow `{ "change": "<name>", "level": "L2", "addRoles": ["concurrency"], "skipRoles": { "database": "无数据库表、索引与 SQL 修改" } }`；交互式则重启全部纳入维度的子 agent。
+- **增量重走**：Workflow `{ "change": "<name>", "level": "L2", "addRoles": ["concurrency"], "skipRoles": { "database": "无数据库表、索引与 SQL 修改" }, "roles": ["security"] }`。只比全量调用多传 `roles`，且 `roles` 必须是最终纳入范围的子集。交互式只对指定维度重启子 agent，其余**纳入维度**读取上轮 `review/<role>.md` 参与汇总。跳过项标明不适用及理由；其余未纳入维度标「未纳入」。
 - **裁决始终对全部纳入维度求值**：沿用维度若仍有未闭环 Blocker，门禁仍 `BLOCKED`；沿用维度上轮没有 `review/<role>.md` 时不得推测，标「缺上轮产物」并裁决 `BLOCKED`（`shared/gate-policy.md` 第 1 节）。
 
 ## 与整体流程的关系

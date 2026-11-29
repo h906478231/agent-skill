@@ -15,7 +15,7 @@ tags: [workflow, review, gate, experimental, cross-validation]
 ## 参数
 
 - **变更名**（可选）：如 `/opsx:review add-auth`。省略则从对话上下文推断；仅一个活跃变更时自动选中；模糊或有多个时运行 `openspec list --json` 并用 **AskUserQuestion** 让用户选。始终声明 "Using change: `<name>`"。
-- `--roles <a,b>`（可选）：增量重走，只重跑指定维度（须在本变更等级的纳入维度内），其余纳入维度只有登记覆盖核对通过才可沿用，按 skill 的「重走门禁」执行。
+- `--roles <a,b>`（可选）：增量重走，只重跑指定维度。指定维度须在本轮已确认的最终纳入范围内；传参、跳过项及沿用核对按 skill 的「重走门禁」执行。
 
 ## 执行
 
@@ -25,6 +25,7 @@ tags: [workflow, review, gate, experimental, cross-validation]
 
 | 内容 | 位置 |
 |------|------|
+| 按行为增量判定升级信号、叠加信号维度、具名跳过维度 | `shared/gate-levels.md` |
 | 前置校验第 5 步：按分级检查运行假设 | `SKILL.md` → `openspec-explore/shared/operating-assumptions.md` |
 | finding 字段、五条硬规则、触发场景复核、Finding 台账、当轮附录与维度结论 | `shared/finding-format.md` |
 | 上轮闭环验证、登记覆盖与重走时的评审范围 | `shared/closed-loop-verification.md` |

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -20,7 +20,7 @@ const body = source.replace('export const meta', 'const meta')
 const Workflow = Object.getPrototypeOf(async function () {}).constructor
 
 /** 运行一次 workflow，返回结果、重跑的维度标签与汇总 prompt。 */
-async function run(args, { reviewResult, capture, coverage } = {}) {
+async function run(args, { reviewResult, capture, coverage, objectConstructor = Object } = {}) {
   const labels = []
   const reviewPrompts = []
   const prompts = {}
@@ -39,8 +39,8 @@ async function run(args, { reviewResult, capture, coverage } = {}) {
     return reviewResult?.(label) ?? { role: label, verdict: '通过', blockers: [], findings: [] }
   }
   const parallel = fns => Promise.all(fns.map(fn => fn()))
-  const workflow = new Workflow('args', 'agent', 'parallel', 'phase', 'log', body)
-  const result = await workflow(args, agent, parallel, () => {}, () => {})
+  const workflow = new Workflow('args', 'agent', 'parallel', 'phase', 'log', 'Object', body)
+  const result = await workflow(args, agent, parallel, () => {}, () => {}, objectConstructor)
   return { result, reviewed: labels.filter(l => l.startsWith('review:')).map(l => l.slice(7)), summaryPrompt, labels, reviewPrompts, prompts }
 }
 
@@ -95,6 +95,78 @@ test('MVP 只跑映射维度，其余不适用；不得同时传 level', async (
   assert.match(summaryPrompt, /Gate-Level: MVP/)
   await assert.rejects(run({ change: 'demo', tier: 'mvp' }), /必须传 roles/)
   await assert.rejects(run({ change: 'demo', tier: 'mvp', level: 'L2', roles: ['security'] }), /不使用 L 等级/)
+})
+
+test('早期 Node 16 没有 Object.hasOwn 时，原有 L1 和 MVP 调用仍分发正确维度', async () => {
+  const objectConstructor = new Proxy(Object, {
+    get: (target, key, receiver) => key === 'hasOwn' ? undefined : Reflect.get(target, key, receiver),
+  })
+  const cases = [
+    [{ change: 'demo', level: 'L1' }, ['database', 'security']],
+    [{ change: 'demo', tier: 'mvp', roles: ['security', 'concurrency'] }, ['concurrency', 'security']],
+  ]
+  for (const [args, expected] of cases) {
+    const { reviewed } = await run(args, { objectConstructor })
+    assert.deepEqual(reviewed, expected)
+  }
+})
+
+test('完整方案合并基础维度与信号维度，跳过的理由与沿用维度分别显示', async () => {
+  const args = { change: 'demo', level: 'L2', addRoles: ['concurrency', 'security'] }
+  const full = await run(args)
+  assert.deepEqual(full.reviewed, ['architecture', 'concurrency', 'performance', 'database', 'security'])
+  assert.deepEqual(full.result.skipped, [])
+  const reason = '无数据库表、索引与 SQL 修改'
+  const perfReason = '无批量与大数据量处理'
+  const skipRoles = { database: reason, performance: perfReason }
+  const { result, reviewed, summaryPrompt } = await run({ ...args, skipRoles })
+  assert.deepEqual(reviewed, ['architecture', 'concurrency', 'security'])
+  assert.deepEqual(result.skipped, [{ key: 'performance', reason: perfReason }, { key: 'database', reason }])
+  assert.ok(summaryPrompt.includes(`database：不适用（理由：${reason}）`))
+  assert.ok(summaryPrompt.includes(`performance：不适用（理由：${perfReason}）`))
+  assert.match(summaryPrompt, /信号映射维度.*concurrency, security/)
+  const rerun = await run({ ...args, skipRoles, roles: ['concurrency'] })
+  assert.deepEqual(rerun.reviewed, ['concurrency'])
+  assert.match(rerun.summaryPrompt, /标注「沿用上轮」：architecture, security/)
+  await assert.rejects(run({ ...args, skipRoles, roles: ['database'] }), /不在 L2 的纳入维度/)
+  const light = await run({ change: 'demo', level: 'L1', skipRoles: { database: reason } })
+  assert.deepEqual(light.reviewed, ['security'])
+  assert.match(light.summaryPrompt, /标注「未纳入」：architecture, concurrency, performance/)
+})
+
+test('按重走文档的调用示例执行，保留本轮已确认的评审范围', async () => {
+  const skill = await readFile(new URL('../skills/openspec-technical-review/SKILL.md', import.meta.url), 'utf8')
+  const documented = title => {
+    const line = skill.split('\n').find(line => line.startsWith(`- **${title}**：Workflow `))
+    const example = line?.match(/`([^`]+)`/)?.[1]
+    assert.ok(example, `缺少${title}的 Workflow 示例`)
+    return JSON.parse(example)
+  }
+  const full = await run(documented('全量重走'))
+  const incremental = await run(documented('增量重走'))
+  assert.deepEqual(full.reviewed, ['architecture', 'concurrency', 'performance', 'security'])
+  assert.deepEqual(full.result.reuse, [])
+  assert.deepEqual(incremental.reviewed, ['security'])
+  assert.deepEqual(incremental.result.reuse, ['architecture', 'concurrency', 'performance'])
+  assert.deepEqual(full.result.skipped.map(({ key }) => key), ['database'])
+  assert.deepEqual(incremental.result.skipped, full.result.skipped)
+})
+
+test('不允许跳过信号映射维度、给出空理由或跳过全部维度', async () => {
+  for (const key of ['concurrency', 'database', 'security']) {
+    await assert.rejects(run({ change: 'demo', level: 'L2', addRoles: [key], skipRoles: { [key]: '无审查对象' } }), /不能跳过.*信号映射维度/)
+  }
+  await assert.rejects(run({ change: 'demo', level: 'L1', skipRoles: { database: '   ' } }), /非空理由/)
+  await assert.rejects(run({ change: 'demo', level: 'L1', skipRoles: { database: '无表', security: '无权限判定' } }), /至少保留 1 个维度/)
+  await assert.rejects(run({ change: 'demo', level: 'L2', addRoles: ['unknown'] }), /addRoles 含未知维度/)
+  await assert.rejects(run({ change: 'demo', level: 'L2', skipRoles: { unknown: '无审查对象' } }), /skipRoles 含未知维度/)
+})
+
+test('MVP 仍只接收映射 roles，不接收完整方案的叠加或跳过参数', async () => {
+  const args = { change: 'demo', tier: 'mvp', roles: ['security'] }
+  await assert.rejects(run({ ...args, addRoles: [] }), /MVP.*仅由 roles/)
+  await assert.rejects(run({ ...args, skipRoles: {} }), /MVP.*仅由 roles/)
+  assert.deepEqual((await run(args)).result.skipped, [])
 })
 
 test('评审汇总写定稿轮、登记表与两种任务 SHA-256', async () => {
@@ -212,7 +284,7 @@ function writerFixture(t, report = openReport) {
   put('review/security.md', report)
   const command = (op, arg = {}, preload = [], directory = change) => {
     const r = spawnSync(process.execPath, [...preload, writeScript, op, directory], { input: JSON.stringify(arg), encoding: 'utf8', cwd: root })
-    return { code: r.status, text: r.stdout + r.stderr, data: r.status === 0 ? JSON.parse(r.stdout) : null }
+    return { code: r.status, text: r.stdout + r.stderr, stdout: r.stdout, stderr: r.stderr, data: r.status === 0 ? JSON.parse(r.stdout) : null }
   }
   const snapshot = () => {
     const r = command('snapshot')
@@ -221,6 +293,272 @@ function writerFixture(t, report = openReport) {
   }
   return { root, change, put, get, command, snapshot }
 }
+
+const planTable = hashes => ['| 文件 | 原始 SHA-256 |', '|---|---|', ...Object.entries(hashes).filter(([, hash]) => hash !== null).map(([file, hash]) => `| \`${file}\` | \`${hash}\` |`)].join('\n')
+const registerHeader = '| 序号 | 日期 | 轮次 | 文件:行号 | 关联 | 规划档位 | 说明 |\n|---|---|---|---|---|---|---|'
+const registerRow = (n, tier = '条件落点') => [String(n), '2026-11-27', 'R1', 'design.md:1', 'C-SEC-01', tier, '用户选择：修复']
+const mdRow = row => `| ${row.join(' | ')} |`
+function planFixture(t) {
+  const f = writerFixture(t)
+  f.put('tasks.md', '# 任务\n\n- [ ] 1.1 实现\n\n```md\n- [ ] 示例\n```\n')
+  const review = f.snapshot()
+  const input = `## 14. 评审输入版本\n\n登记基线序号：0\n\n${planTable(review.planning)}\n\n任务内容 SHA-256：\`${review.taskContent}\`。\n`
+  const register = '## 15. 定稿与签字后修改\n\n定稿轮：R1\n\n'
+  const summary = ({ version = input, changes = '', release = signedSummary, conditions = '' } = {}) =>
+    f.put('review-summary.md', `${version}\n${register}${changes}\n${conditions}\n## 人工确认区\n${release.split('\n').slice(2).join('\n')}`)
+  const verified = (snapshot, last) => `### 已核对版本\n\n${planTable(snapshot.planning)}\n\n任务内容 SHA-256：\`${snapshot.taskContent}\`。已核对登记的最后序号：${last}。\n`
+  const check = (verdict, arg = '无须解析 stdin') => {
+    const result = f.command('plan-check', arg)
+    assert.equal(result.code, verdict === 'PASS' ? 0 : 1, result.text)
+    assert.equal(result.stderr, '', result.text)
+    const output = JSON.parse(result.stdout)
+    assert.equal(output.command, 'plan-check')
+    assert.equal(output.verdict, verdict)
+    assert.ok(Array.isArray(output.issues))
+    assert.ok(Array.isArray(output.changedFiles))
+    assert.ok(Array.isArray(output.rowsToConfirm))
+    return output
+  }
+  summary()
+  return { ...f, input, review, summary, verified, check }
+}
+
+test('plan-check：无汇总跳过，参数或活跃目录无效时只写 stderr', t => {
+  const f = planFixture(t)
+  rmSync(join(f.change, 'review-summary.md'))
+  assert.deepEqual(f.check('PASS'), { command: 'plan-check', applicable: false, verdict: 'PASS', issues: [], changedFiles: [], rowsToConfirm: [] })
+  const missing = f.command('plan-check', {}, [], join(f.root, 'openspec/changes/missing'))
+  const noArgument = spawnSync(process.execPath, [writeScript, 'plan-check'], { encoding: 'utf8', cwd: f.root })
+  for (const result of [missing, { code: noArgument.status, ...noArgument }]) {
+    assert.equal(result.code, 1)
+    assert.equal(result.stdout, '')
+    assert.ok(result.stderr.trim())
+  }
+})
+
+test('plan-check：签字且规划不变通过，只读且不需要取得写入保护', t => {
+  const f = planFixture(t)
+  const before = f.snapshot()
+  mkdirSync(join(f.change, '.review-write.lock'))
+  assert.deepEqual(f.check('PASS'), {
+    command: 'plan-check', applicable: true, verdict: 'PASS', issues: [], changedFiles: [], rowsToConfirm: [],
+    inputs: { summary: before.reports['review-summary.md'], planning: before.planning },
+  })
+  assert.deepEqual(f.snapshot(), before)
+  assert.deepEqual(readdirSync(f.change).sort(), ['.review-write.lock', 'design.md', 'proposal.md', 'review', 'review-summary.md', 'tasks.md'])
+  assert.deepEqual(readdirSync(join(f.change, '.review-write.lock')), [])
+})
+
+test('plan-check：NEED_CONFIRM 的输入摘要不因磁盘恢复而匹配原快照', t => {
+  const f = planFixture(t)
+  const originalSummary = f.get('review-summary.md')
+  const originalDesign = f.get('design.md')
+  const original = f.snapshot()
+  const design = '# 临时保存的设计\n'
+  const spec = '# 临时保存的规格\n'
+  const specPath = 'specs/new-cap/spec.md'
+  mkdirSync(join(f.change, 'specs/new-cap'), { recursive: true })
+  f.put('design.md', design)
+  f.put(specPath, spec)
+  const row = registerRow(1)
+  row[3] += `, ${specPath}:1`
+  f.summary({ changes: `${registerHeader}\n${mdRow(row)}\n${f.verified(f.snapshot(), 1)}` })
+  const checkedSummary = f.get('review-summary.md')
+  const decision = f.check('NEED_CONFIRM')
+
+  f.put('design.md', originalDesign)
+  f.put('review-summary.md', originalSummary)
+  rmSync(join(f.change, specPath))
+  assert.deepEqual(f.snapshot(), original)
+  const sha = body => createHash('sha256').update(body).digest('hex')
+  assert.deepEqual(decision.rowsToConfirm, [row])
+  assert.deepEqual(decision.inputs, {
+    summary: sha(checkedSummary),
+    planning: { ...original.planning, 'design.md': sha(design), [specPath]: sha(spec) },
+  })
+  assert.notEqual(decision.inputs.summary, original.reports['review-summary.md'])
+  assert.notDeepEqual(decision.inputs.planning, original.planning)
+})
+
+test('plan-check：按最终裁决和签字拦截，并拒绝待完成的撤销', t => {
+  const f = planFixture(t)
+  for (const release of [signedSummary + '\nGate-Verdict: BLOCKED\n', ready, signedSummary + '\n> Technical Review Approved: 　 __（签字）\n']) {
+    f.summary({ release })
+    assert.ok(f.check('BLOCKED').issues.length)
+  }
+  f.summary({ conditions: '## 待完成的撤销\n\n| finding ID | 原决定标识 | 维度 |\n|---|---|---|\n| SEC-01 | R1:SEC-01:1 | security |\n' })
+  assert.match(f.check('BLOCKED').issues.join(' '), /撤销/)
+})
+
+test('plan-check：拒绝无效 SHA-256 和历史小节代替本轮输入', t => {
+  const f = planFixture(t)
+  const history = `### R1 历史输入\n\n${planTable({ 'design.md': 'f'.repeat(64) })}\n`
+  f.summary({ version: f.input + history })
+  assert.deepEqual(f.check('PASS').rowsToConfirm, [])
+  for (const version of [f.input.replace(f.review.planning['design.md'], 'abcdef'), '## 评审输入版本\n\n' + history]) {
+    f.summary({ version })
+    assert.match(f.check('BLOCKED').issues.join(' '), /SHA-256|评审输入版本/)
+  }
+})
+
+test('plan-check：围栏内的标题、版本字段和表格不改变正式登记的核对结果', t => {
+  const f = planFixture(t)
+  f.put('design.md', '# 已更新设计\n')
+  const row = registerRow(1)
+  const versionExample = '````md\n### 历史小节示例\n```\n登记基线序号：9\n' + planTable(f.review.planning) + '\n````\n\n'
+  const registrationExample = `~~~md\n${registerHeader}\n${mdRow(registerRow(8, '方案变更'))}\n~~~\n`
+  const verifiedExample = `~~~md\n${f.verified(f.review, 8)}~~~\n`
+  f.summary({
+    version: f.input.replace('登记基线序号：0', versionExample + '登记基线序号：0'),
+    changes: `${registrationExample}\n${registerHeader}\n${mdRow(row)}\n\n${f.verified(f.snapshot(), 1)}\n${verifiedExample}`,
+  })
+  assert.deepEqual(f.check('NEED_CONFIRM').rowsToConfirm, [row])
+})
+
+test('plan-check：围栏内表格不能代替缺失的正式逐文件表', t => {
+  const f = planFixture(t)
+  f.summary({ version: `## 评审输入版本\n\n~~~md\n${planTable(f.review.planning)}\n~~~\n` })
+  assert.match(f.check('BLOCKED').issues.join(' '), /评审输入版本.*逐文件 SHA-256 表/)
+})
+
+test('plan-check：旧汇总的「规划文件」表头不需要可选字段', t => {
+  const f = planFixture(t)
+  const table = planTable(f.review.planning).replace('| 文件 |', '| 规划文件 |')
+  f.summary({ version: `## 评审输入版本\n\n${table}\n` })
+  assert.deepEqual(f.check('PASS').changedFiles, [])
+})
+
+test('plan-check：旧表头仍要求相对路径、完整哈希和唯一的版本表', t => {
+  const f = planFixture(t)
+  const table = planTable(f.review.planning).replace('| 文件 |', '| 规划文件 |')
+  const invalid = [
+    [table.replace('`design.md`', '`/design.md`'), /逐文件 SHA-256 行无效/],
+    [table.replace(f.review.planning['design.md'], 'abcdef'), /逐文件 SHA-256 行无效/],
+    [`${planTable(f.review.planning)}\n\n${table}`, /多张逐文件 SHA-256 表/],
+  ]
+  for (const [markdown, issue] of invalid) {
+    f.summary({ version: `## 评审输入版本\n\n${markdown}\n` })
+    assert.match(f.check('BLOCKED').issues.join(' '), issue)
+  }
+})
+
+test('plan-check：规划文件增删均计入差异，没有有效核对记录则阻断', t => {
+  const f = planFixture(t)
+  mkdirSync(join(f.change, 'specs/new-cap'), { recursive: true })
+  f.put('specs/new-cap/spec.md', '# 新规格\n')
+  rmSync(join(f.change, 'proposal.md'))
+  f.summary({ changes: `${registerHeader}\n${mdRow(registerRow(1))}\n${f.verified(f.review, 1)}` })
+  assert.deepEqual(f.check('BLOCKED').changedFiles, ['proposal.md', 'specs/new-cap/spec.md'])
+  f.summary({ version: f.input.replace('登记基线序号：0\n', '') })
+  assert.match(f.check('BLOCKED').issues.join(' '), /登记基线序号/)
+  f.summary()
+  assert.match(f.check('BLOCKED').issues.join(' '), /已核对版本/)
+})
+
+test('plan-check：基线行和顶层勾选不改任务内容，正文或示例改动算差异', t => {
+  const f = planFixture(t)
+  const original = f.get('tasks.md')
+  const progress = original.replace('# 任务\n', '# 任务\n基线任务数：1（2026-11-27 首次 apply）\n').replace('- [ ] 1.1', '- [x] 1.1')
+  f.put('tasks.md', progress)
+  assert.deepEqual(f.check('PASS').changedFiles, [])
+  f.summary({ version: f.input.split('任务内容 SHA-256：')[0] })
+  assert.deepEqual(f.check('BLOCKED').changedFiles, ['tasks.md'])
+  f.summary()
+  for (const edit of [progress.replace('1.1 实现', '1.1 验证'), progress.replace('- [ ] 示例', '- [x] 示例')]) {
+    f.put('tasks.md', edit)
+    assert.deepEqual(f.check('BLOCKED').changedFiles, ['tasks.md'])
+  }
+})
+
+test('plan-check：无实质差异也拒绝错误登记序号或评审后的方案变更', t => {
+  const f = planFixture(t)
+  f.summary({ version: f.input.replace('序号：0', '序号：5') })
+  assert.match(f.check('BLOCKED').issues.join(' '), /登记基线序号.*5/)
+  for (const rows of [[registerRow(1, '方案变更')], [registerRow(0)], [registerRow(2), registerRow(1)], [registerRow(1), registerRow(1)]]) {
+    f.summary({ changes: [registerHeader, ...rows.map(mdRow)].join('\n') })
+    assert.ok(f.check('BLOCKED').issues.length)
+  }
+  f.summary({ version: f.input.replace('序号：0', '序号：1'), changes: `${registerHeader}\n${mdRow(registerRow(1, '方案变更'))}\n` })
+  assert.equal(f.check('PASS').applicable, true)
+})
+
+test('plan-check：无效或重复基线被拦截，不视为缺少基线', t => {
+  const f = planFixture(t)
+  for (const value of ['-1', '9007199254740992', '0\n登记基线序号：1']) {
+    f.summary({ version: f.input.replace('登记基线序号：0', `登记基线序号：${value}`) })
+    assert.match(f.check('BLOCKED').issues.join(' '), /登记基线序号无效/)
+  }
+})
+
+test('plan-check：旧汇总仅拦截可确定晚于本轮输入的方案变更', t => {
+  const f = planFixture(t)
+  const version = f.input.replace('登记基线序号：0\n', '')
+  const withRound = `# 技术评审汇总：demo（R2）\n\n${version}`
+  const withRoundField = `# 技术评审汇总：demo\n\n> 评审轮次：R2（全量重走）\n\n${version}`
+  const rows = [1, 2, 3].map(round => {
+    const row = registerRow(round, '方案变更')
+    row[2] = `R${round}`
+    return mdRow(row)
+  })
+  for (const input of [withRound, withRoundField]) {
+    // 定稿轮由 fixture 保持为 R1；它不是当前评审输入的轮次。
+    f.summary({ version: input, changes: [registerHeader, ...rows.slice(0, 2)].join('\n') })
+    assert.deepEqual(f.check('PASS').rowsToConfirm, [])
+    f.summary({ version: input, changes: [registerHeader, ...rows].join('\n') })
+    assert.match(f.check('BLOCKED').issues.join(' '), /方案变更登记：#3；/)
+  }
+  f.summary({ version, changes: [registerHeader, ...rows].join('\n') })
+  assert.deepEqual(f.check('PASS').rowsToConfirm, [])
+  f.put('design.md', '# 旧记录无法证明已核对此变更\n')
+  assert.match(f.check('BLOCKED').issues.join(' '), /缺少登记基线序号/)
+})
+
+test('plan-check：已核对版本取最后一节，必须匹配文件和登记末序号', t => {
+  const f = planFixture(t)
+  f.put('design.md', '# 已更新设计\n')
+  const row = registerRow(2)
+  const rows = `${registerHeader}\n${mdRow(registerRow(1, '方案变更'))}\n${mdRow(row)}\n\n`
+  const version = f.input.replace('序号：0', '序号：1')
+  const current = f.snapshot()
+  for (const section of [f.verified(current, 1), f.verified(f.review, 2)]) {
+    f.summary({ version, changes: rows + section })
+    assert.match(f.check('BLOCKED').issues.join(' '), /已核对/)
+  }
+  f.summary({ version, changes: rows + f.verified(f.review, 1) + '\n' + f.verified(current, 2) })
+  const decision = f.check('NEED_CONFIRM')
+  assert.deepEqual(decision.changedFiles, ['design.md'])
+  assert.deepEqual(decision.rowsToConfirm, [row])
+})
+
+test('plan-check：返回 NEED_CONFIRM 后，admit 只允许任务勾选变化', t => {
+  const f = planFixture(t)
+  const beforeTask = f.get('tasks.md')
+  const afterDesign = '# 已变更的设计\n'
+  const row = mdRow(registerRow(1))
+  f.put('design.md', afterDesign)
+  f.summary({ changes: `${registerHeader}\n${row}\n${f.verified(f.snapshot(), 1)}` })
+  const before = f.get('review-summary.md')
+  const expected = f.snapshot()
+  assert.equal(f.check('NEED_CONFIRM').rowsToConfirm.length, 1)
+  f.put('design.md', '# 再次修改设计\n')
+  assert.equal(f.command('admit', { expected }).code, 1)
+  f.put('design.md', afterDesign)
+  f.put('review-summary.md', before.replace(row, row.replace('用户选择：修复', '用户选择：再次修复')))
+  assert.equal(f.command('admit', { expected }).code, 1)
+  f.put('review-summary.md', before)
+  f.put('tasks.md', beforeTask.replace('- [ ] 1.1', '- [x] 1.1'))
+  assert.equal(f.command('admit', { expected }).code, 0)
+})
+
+test('plan-check：规划 PASS 不等于最终准入，待处理条件由 admit 阻断', t => {
+  const f = planFixture(t)
+  f.summary({ conditions: pendingCondition })
+  const expected = f.snapshot()
+  assert.equal(f.check('PASS').applicable, true)
+  const admitted = f.command('admit', { expected })
+  assert.equal(admitted.code, 1)
+  assert.match(admitted.stderr, /R1-C01/)
+})
 
 test('受保护发布：旧 ID 被等量行替换或开放台账漏列时保留报告', t => {
   const f = writerFixture(t)

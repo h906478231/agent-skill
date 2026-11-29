@@ -175,16 +175,21 @@ function atomic(root, file, body) {
 }
 
 const numberedHeader = line => line.replace(/^##\s+(?:\d+\.\s*)?/, '').trim()
-/** 只认明确的二级节，保留行而不拆分叙述正文；标题示例不能充当实际报告。 */
-function section(body, matches) {
-  const lines = (body || '').split('\n')
-  let start = -1
-  let end = lines.length
+function* unfencedIndices(lines) {
   let fence = null
   for (let i = 0; i < lines.length; i++) {
     const marker = /^\s*(`{3,}|~{3,})/.exec(lines[i])?.[1]
     if (fence) { if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = null; continue }
     if (marker) { fence = marker; continue }
+    yield i
+  }
+}
+/** 只认明确的二级节，保留行而不拆分叙述正文；标题示例不能充当实际报告。 */
+function section(body, matches) {
+  const lines = (body || '').split('\n')
+  let start = -1
+  let end = lines.length
+  for (const i of unfencedIndices(lines)) {
     if (!/^#{1,2}\s/.test(lines[i])) continue
     if (start !== -1) { end = i; break }
     if (/^##\s/.test(lines[i]) && matches(numberedHeader(lines[i]))) start = i
@@ -761,6 +766,144 @@ function checkConditionAdmission(root, body) {
     seen.add(row.id)
   }
 }
+function unfencedBody(body) {
+  const lines = body.split('\n')
+  const outside = new Set(unfencedIndices(lines))
+  // 保留空行，避免把围栏前后的两张表拼在一起。
+  return lines.map((line, i) => outside.has(i) ? line : '').join('\n')
+}
+
+/** 只读取本轮正文和最后一份已核对版本。 */
+function planSections(body) {
+  const blocks = unfencedBody(body).split(/^###[ \t]+([^\n]+)\n?/m)
+  let verified
+  for (let i = 1; i < blocks.length; i += 2) {
+    if (blocks[i].trim().startsWith('已核对版本')) verified = blocks[i + 1]
+  }
+  return { top: blocks[0], verified }
+}
+
+const PLAN_FILES = ['proposal.md', 'design.md', 'tasks.md']
+const PLAN_TIERS = new Set(['措辞', '条件落点', '范围收窄', '方案变更'])
+const dividerCell = /^:?-+:?$/
+function planField(body, key, pattern, label) {
+  const entries = [...body.matchAll(new RegExp(`${key}[:：][ \\t]*([^。；\\r\\n]*)`, 'g'))]
+  if (!entries.length) return null
+  const value = entries[0][1].trim().replace(/^`([^`]*)`$/, '$1')
+  requireThat(entries.length === 1 && pattern.test(value), `${label}的${key}无效`)
+  return value
+}
+
+function planNumber(body, key, label) {
+  const value = planField(body, key, /^(?:0|[1-9]\d*)$/, label)
+  if (value === null) return null
+  const number = Number(value)
+  requireThat(Number.isSafeInteger(number), `${label}的${key}无效`)
+  return number
+}
+
+function readPlanVersion(body, label) {
+  const lines = (body ?? '').split('\n')
+  const isHeader = ([name, sha]) => /^(?:文件|路径|规划文件)$/.test(name) && /SHA-256/i.test(sha ?? '')
+  const headers = [...lines.keys()].filter(i => /^\s*\|.*\|\s*$/.test(lines[i]) && isHeader(cells(lines[i])))
+  requireThat(headers.length > 0, `${label}缺少逐文件 SHA-256 表`)
+  requireThat(headers.length === 1, `${label}有多张逐文件 SHA-256 表`)
+  const [start] = headers
+  const files = new Map()
+  for (const line of lines.slice(start + 1)) {
+    if (!/^\s*\|.*\|\s*$/.test(line)) break
+    const row = cells(line)
+    if (row.every(cell => dividerCell.test(cell))) continue
+    const [file, sha] = row
+    const validPath = PLAN_FILES.includes(file) || (file.startsWith('specs/') && !file.includes('\\') &&
+      file.split('/').every(part => part && part !== '..' && part !== '.'))
+    requireThat(row.length === 2 && validPath && /^[a-f0-9]{64}$/i.test(sha) && !files.has(file), `${label}的逐文件 SHA-256 行无效：${file}`)
+    files.set(file, sha.toLowerCase())
+  }
+  requireThat(files.size, `${label}缺少逐文件 SHA-256`)
+  const tasks = planField(body, '任务内容 SHA-256', /^[a-f0-9]{64}$/i, label)?.toLowerCase() ?? null
+  return { files, tasks }
+}
+
+function planDifferences(record, current) {
+  return [...new Set([...record.files.keys(), ...current.files.keys()])].sort().filter(file => {
+    if (!record.files.has(file) || !current.files.has(file)) return true
+    if (record.files.get(file) === current.files.get(file)) return false
+    return file !== 'tasks.md' || !record.tasks || record.tasks !== current.tasks
+  })
+}
+
+function planRegistrations(body) {
+  let last = 0
+  const rows = tableRows(body).filter(row => row.cells[0] !== '序号' && !row.cells.every(cell => dividerCell.test(cell)))
+  for (const { cells: row } of rows) {
+    const number = Number(row[0])
+    requireThat(row.length === 7 && /^[1-9]\d*$/.test(row[0]) && Number.isSafeInteger(number) && number > last &&
+      PLAN_TIERS.has(row[5]), `规划修改登记行无效：${row[0]}`)
+    last = number
+  }
+  return { rows: rows.map(row => row.cells), last }
+}
+
+function legacyReviewRound(summary) {
+  // 定稿轮可能早于当前输入；只用汇总开头明确记载的本轮轮次。
+  const preamble = unfencedBody(summary).split(/^##[ \t]+/m, 1)[0]
+  const rounds = new Set([
+    ...[...preamble.matchAll(/^# [^\n]*?(?:[（(：:]\s*)R([1-9]\d*)(?=[）)，,\s]|$)/gm)].map(match => Number(match[1])),
+    ...[...preamble.matchAll(/^[-*> \t]*(?:评审)?轮次[:：][ \t]*R([1-9]\d*)\b/gm)].map(match => Number(match[1])),
+  ])
+  const [round] = rounds
+  return rounds.size === 1 && Number.isSafeInteger(round) ? round : null
+}
+
+function planCheck(path) {
+  const { path: root } = active(path)
+  const summaryBytes = contents(root, SUMMARY)
+  const result = { command: 'plan-check', applicable: summaryBytes !== null, verdict: 'PASS', issues: [], changedFiles: [], rowsToConfirm: [] }
+  if (summaryBytes === null) return result
+  const summary = summaryBytes.toString('utf8')
+  try {
+    checkReviewed(root, summary)
+    const input = planSections(section(summary, h => h.endsWith('评审输入版本')).body).top
+    const record = readPlanVersion(input, '评审输入版本')
+    const base = planNumber(input, '登记基线序号', '评审输入版本')
+    const current = { files: new Map(), tasks: null }
+    const planning = Object.fromEntries([...PLAN_FILES, ...specPaths(root)].map(file => {
+      const bytes = contents(root, file)
+      if (file === 'tasks.md') current.tasks = taskContent(bytes?.toString('utf8') ?? null)
+      return [file, bytes === null ? null : digest(bytes)]
+    }))
+    current.files = new Map(Object.entries(planning).filter(([, sha]) => sha !== null))
+    if (base !== null) result.inputs = { summary: digest(summaryBytes), planning }
+    const { top, verified } = planSections(section(summary, h => h === '定稿与签字后修改').body)
+    const { rows, last } = planRegistrations(top)
+    requireThat(!base || rows.some(row => Number(row[0]) === base), `登记基线序号 ${base} 没有对应登记行`)
+    const round = base === null ? legacyReviewRound(summary) : null
+    const selected = rows.filter(row => {
+      if (base !== null) return Number(row[0]) > base
+      const registeredRound = /^R([1-9]\d*)$/.exec(row[2])
+      const number = Number(registeredRound?.[1])
+      return round !== null && Number.isSafeInteger(number) && number > round
+    })
+    const designChanges = selected.filter(row => row[5] === '方案变更')
+    requireThat(!designChanges.length, `方案变更登记：${designChanges.map(row => `#${row[0]}`).join('、')}；请重走受影响维度`)
+    result.changedFiles = planDifferences(record, current)
+    if (!result.changedFiles.length) return result
+    requireThat(base !== null, '规划已修改，但缺少登记基线序号')
+    requireThat(verified && selected.length, '规划已修改，但缺少已核对版本或评审输入后的登记')
+    const checked = readPlanVersion(verified, '已核对版本')
+    requireThat(!planDifferences(checked, current).length, '当前规划与已核对版本不一致')
+    requireThat(planNumber(verified, '已核对登记的最后序号', '已核对版本') === last, '登记最后序号与已核对版本不一致')
+    result.verdict = 'NEED_CONFIRM'
+    result.rowsToConfirm = selected
+  } catch (error) {
+    result.verdict = BLOCKED
+    result.issues.push(error.message)
+  }
+  if (result.verdict !== 'PASS') process.exitCode = 1
+  return result
+}
+
 function checkAdmission(root) {
   const body = text(root, SUMMARY)
   checkReviewed(root, body)
@@ -961,9 +1104,13 @@ function syncMain(path, verb, request) {
 
 function main() {
   const [verb, raw] = process.argv.slice(2)
-  requireThat(raw && ['snapshot', 'publish', 'withdraw', 'recover', 'admit', 'verify', 'archive', 'sync', 'resume-sync'].includes(verb), '用法：node review-write.mjs <snapshot|publish|withdraw|recover|admit|verify|archive|sync|resume-sync> <changeRoot>（请求由 stdin 传入 JSON）')
+  requireThat(raw && ['snapshot', 'plan-check', 'publish', 'withdraw', 'recover', 'admit', 'verify', 'archive', 'sync', 'resume-sync'].includes(verb), '用法：node review-write.mjs <snapshot|plan-check|publish|withdraw|recover|admit|verify|archive|sync|resume-sync> <changeRoot>（写入请求由 stdin 传入 JSON）')
   const path = resolve(raw)
   if (verb === 'snapshot') return snapshot(path)
+  if (verb === 'plan-check') {
+    requireThat(process.argv.length === 4, '用法：node review-write.mjs plan-check <changeRoot>')
+    return planCheck(path)
+  }
   const request = JSON.parse(readFileSync(0, 'utf8'))
   if (verb === 'sync' || verb === 'resume-sync') return syncMain(path, verb, request)
   const { path: root } = active(path)

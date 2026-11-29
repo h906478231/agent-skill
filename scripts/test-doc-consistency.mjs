@@ -365,41 +365,63 @@ test('规划档位：第 5 节定义四档、登记表与任务内容 SHA-256', 
   assert.match(section, /代码块中的示例[^\n]*原样保留/)
 })
 
-test('规划比较：apply 先查方案变更，并对已登记的差异请用户确认', async () => {
+test('apply 把规划比较交给 plan-check，PASS 和用户确认后都使用原快照准入', async () => {
   const gate = await read(`${REVIEW_RULES}/apply-gate-check.md`)
-  const section = gate.split('## 比较规划输入版本（签字校验通过后）\n')[1]?.split('\n## ')[0]
-  assert.ok(section, '缺少规划输入比较小节')
-  assert.match(section, /gate-policy\.md` 第 5 节/)
-  assert.doesNotMatch(section, /\| 规划档位 \| 判据 \|/)
-  assert.match(section, /不是逐个文件的 SHA-256[^\n]*停止/)
-  assert.match(section, /没有任务内容 SHA-256[^\n]*原始 SHA-256/)
-  assert.match(section, /AskUserQuestion[^\n]*请用户确认/)
-  const stop = section.indexOf('有方案变更行时停止')
-  const allow = section.indexOf('均未改变时放行')
-  assert.ok(stop >= 0, '缺少方案变更停止步骤')
-  assert.ok(allow >= 0, '缺少文件未改变时的放行步骤')
-  assert.ok(stop < allow, '应先判断方案变更，再判断文件未改变是否放行')
+  const snapshot = gate.indexOf('review-write.mjs snapshot')
+  const planCheck = gate.indexOf('review-write.mjs plan-check')
+  const admit = gate.indexOf('review-write.mjs admit')
+  assert.ok(snapshot >= 0 && snapshot < planCheck && planCheck < admit)
+  assert.match(gate, /`PASS`[^\n]*原快照[^\n]*`admit`/)
+  assert.match(gate, /`NEED_CONFIRM`[^\n]*rowsToConfirm[^\n]*AskUserQuestion[^\n]*原快照[^\n]*`admit`/)
+  assert.match(gate, /`BLOCKED`[^\n]*issues[^\n]*停止/)
+  assert.match(gate, /禁止修改签字行/)
+  assert.doesNotMatch(gate, /--confirm-token|比较集合取|^grep /m)
+  const mirror = await read('claude/commands/opsx/apply.md')
+  assert.match(mirror, /apply-gate-check\.md[^\n]*plan-check/)
+  assert.doesNotMatch(mirror, /rowsToConfirm|NEED_CONFIRM|--confirm-token/)
 })
 
-test('规划比较：同轮登记、已核对版本与确认返回后的复核', async () => {
-  const policy = await read(`${REVIEW_RULES}/gate-policy.md`)
+test('apply 按原快照中的汇总格式分流，新版核对失败不转旧版', async () => {
   const gate = await read(`${REVIEW_RULES}/apply-gate-check.md`)
+  assert.match(gate, /汇总.*SHA-256.*原快照/)
+  assert.match(gate, /代码围栏.*历史小节.*`登记基线序号`.*`0`/)
+  assert.match(gate, /无效、重复.*停止.*不按旧版处理/)
+  assert.match(gate, /未写 `登记基线序号`.*逐文件.*旧版核对/)
+  assert.match(gate, /退出码.*不匹配.*停止.*不转旧版/)
+})
+
+test('新版 apply 在采信裁决或显示登记行前比较实际核对的输入摘要', async () => {
+  const gate = await read(`${REVIEW_RULES}/apply-gate-check.md`)
+  const proof = gate.split('### 新版核对')[1].split('###')[0]
+  assert.match(proof, /实际读取.*原始字节/)
+  assert.match(proof, /`inputs.summary`.*`reports\["review-summary\.md"\]`/)
+  assert.match(proof, /`inputs.planning`.*原快照.*完整路径集合.*摘要/)
+  assert.match(proof, /缺失.*不一致.*停止.*不重新取快照.*不转旧版/)
+  assert.match(proof, /采信 `PASS` 或显示 `NEED_CONFIRM`.*之前/)
+  assert.match(proof, /前后.*哈希.*不得代替/)
+})
+
+test('旧版 apply 只在规划及方案变更先后可核实时使用原快照准入', async () => {
+  const gate = await read(`${REVIEW_RULES}/apply-gate-check.md`)
+  const legacy = gate.split('### 旧版核对')[1]?.split('\n## ')[0]
+  assert.ok(legacy, '缺少旧版人工核对规则')
+  assert.match(legacy, /原快照.*`planning`/)
+  assert.match(legacy, /方案变更.*评审输入之后.*停止/)
+  assert.match(legacy, /先后.*无法核实.*即使.*哈希一致.*停止/)
+  assert.match(legacy, /实质差异.*停止/)
+  assert.match(legacy, /AskUserQuestion/)
+  assert.match(legacy, /原快照.*`admit`/)
+})
+
+test('规划登记：同轮登记、已核对版本按门禁规则写入', async () => {
+  const policy = await read(`${REVIEW_RULES}/gate-policy.md`)
   assert.match(policy, /分发前[^\n]*固定[^\n]*登记基线序号/)
   assert.match(policy, /汇总[^\n]*转录[^\n]*不发布可签字裁决/)
   assert.match(policy, /全部差异[^\n]*逐处[^\n]*已核对版本/)
   assert.match(policy.split('## 6. 收敛检查')[1], /关闭 Blocker[^\n]*重算裁决[^\n]*已核对版本/)
   assert.match(policy.split('## 6. 收敛检查')[1], /首次[^\n]*READY_FOR_HUMAN_APPROVAL[^\n]*定稿轮/)
-  assert.match(gate, /序号大于登记基线序号[^\n]*同轮/)
-  assert.match(gate, /非零基线序号[^\n]*停止/)
-  assert.match(gate, /旧汇总[^\n]*不能确认的同轮行/)
-  assert.match(gate, /文件集合[^\n]*哈希[^\n]*登记最后序号[^\n]*已核对版本/)
-  assert.match(gate, /确认返回后[^\n]*首次写入前[^\n]*重新读取/)
-  assert.match(gate, /正文[^\n]*登记[^\n]*签字[^\n]*裁决[^\n]*停止/)
-  assert.match(gate, /仅允许[^\n]*任务进度/)
-  for (const file of ['skills/openspec-apply-change/SKILL.md', 'claude/commands/opsx/apply.md']) {
-    const text = await read(file)
-    assert.match(text, /apply-gate-check\.md[^\n]*确认返回后[^\n]*首次写入前/, file)
-  }
+  const apply = await read('skills/openspec-apply-change/SKILL.md')
+  assert.match(apply, /apply-gate-check\.md[^\n]*确认返回后[^\n]*首次写入前/)
 })
 
 test('规划登记：update 引用第 5 节，只为方案变更标记待评审', async () => {
@@ -484,6 +506,32 @@ test('定稿前处理：Step 3 先排除实质阻断，只引用处理表与推�
   assert.doesNotMatch(step, /改变技术决策|推荐 risk accepted/)
 })
 
+test('建议新增机制的 Blocker 或 Major 必须写减法替代，既有检查例外', async () => {
+  const format = await read(`${REVIEW_RULES}/finding-format.md`)
+  const rules = format.split('### 减法替代')[1]?.split('\n##')[0] ?? ''
+  assert.match(rules, /Blocker[^\n]*Major[^\n]*持久文件[^\n]*必须[^\n]*减法替代/)
+  for (const direction of ['删除边缘能力', '收窄行为边界', '失败关闭']) assert.ok(rules.includes(direction), direction)
+  assert.match(rules, /接受的代价/)
+  assert.match(rules, /既有决策[^\n]*不要求/)
+})
+
+test('定稿前减法对比只询问新增机制，按顺序处理写入中断', async () => {
+  const policy = await read(`${REVIEW_RULES}/gate-policy.md`)
+  const rules = policy.split('### 定稿前闭环 Blocker 的减法对比')[1]?.split('\n##')[0] ?? ''
+  assert.match(rules, /BLOCKED[^\n]*新增[^\n]*AskUserQuestion/)
+  assert.match(rules, /新增机制[^\n]*减法替代[^\n]*用户选择后[^\n]*design\.md/)
+  assert.match(rules, /不新增机制[^\n]*不额外询问/)
+  assert.match(rules, /1\.[^\n]*rename[^\n]*只覆盖单个文件/)
+  assert.match(rules, /2\.[^\n]*先写[^\n]*阻断标记[^\n]*最后写[^\n]*提交点[^\n]*半完成状态/)
+  assert.match(rules, /3\.[^\n]*幂等重放[^\n]*由谁[^\n]*命令[^\n]*哈希或字段/)
+  assert.match(rules, /测试 Seam 决策[^\n]*每两次写入之间各中断一次/)
+  for (const file of ['skills/openspec-update-change/SKILL.md', 'claude/commands/opsx/update.md']) {
+    const text = await read(file)
+    assert.match(text, /gate-policy\.md`[^\n]*「定稿前闭环 Blocker 的减法对比」/, file)
+    assert.doesNotMatch(text, /最后写[^\n]*提交点|每两次写入之间各中断一次/, file)
+  }
+})
+
 test('收敛检查：第 6 节限定触发条件与关闭 Blocker 的前提', async () => {
   const text = await read(`${REVIEW_RULES}/gate-policy.md`)
   const section = text.split('## 6. 收敛检查')[1]
@@ -505,19 +553,10 @@ test('收敛检查：Step 3 给出三个选项及重走范围', async () => {
   }
 })
 
-test('签字读取规则：gate-policy 与 apply 校验均写明行首键名、最后一行，命令列出全部匹配行', async () => {
-  for (const file of [
-    'skills/openspec-technical-review/shared/gate-policy.md',
-    'skills/openspec-technical-review/shared/apply-gate-check.md',
-  ]) {
-    const text = await read(file)
-    for (const word of ['行首', '最后一行']) assert.ok(text.includes(word), `${file} 缺少读取规则：${word}`)
-    if (file.endsWith('apply-gate-check.md')) {
-      const commands = text.match(/^grep[^\n]*/gm) || []
-      assert.equal(commands.length, 2, `${file} 应有两条列出匹配行的命令`)
-      for (const command of commands) assert.doesNotMatch(command, /grep\s+-m1\b/, `${file} 不能只列出第一行`)
-    }
-  }
+test('签字读取规则：gate-policy 定义行首键名与最后一行，apply 走脚本', async () => {
+  const policy = await read(`${REVIEW_RULES}/gate-policy.md`)
+  for (const word of ['行首', '最后一行']) assert.ok(policy.includes(word), `缺少读取规则：${word}`)
+  assert.match(await read(`${REVIEW_RULES}/apply-gate-check.md`), /plan-check[^\n]*裁决[^\n]*签字/)
 })
 
 test('签字写入规则：人工确认区在最后，正文不写行首引用，不生成独立签字示例', async () => {
@@ -565,6 +604,48 @@ test('分级维度：gate-levels.md、workflow 脚本常量、流程文档三处
     assert.deepEqual([...constant[level]].sort(), [...expected[level]].sort(), `workflow LEVEL_ROLES.${level} 与 gate-levels.md 不一致`)
   }
   assert.deepEqual(levelRoles(doc), expected, '流程文档「分级对照表」与 gate-levels.md 不一致')
+})
+
+test('分级按行为增量判定，完整方案叠加信号并约束跳过维度', async () => {
+  const rules = await read(GATE_LEVELS)
+  assert.match(rules, /本次新增或修改的行为/)
+  assert.match(rules, /背景[^\n]*历史[^\n]*未修改[^\n]*不算命中/)
+  assert.match(rules, /拿不准[^\n]*按命中处理/)
+  assert.match(rules, /修复型变更[^\n]*本次[^\n]*不自动继承[^\n]*L3/)
+  assert.match(rules, /命中[^\n]*基础等级至少为 L2[^\n]*并集/)
+  assert.match(rules, /`addRoles`[^\n]*全部信号映射维度[^\n]*含已在基础等级内/)
+  const guards = rules.split('### 跳过无审查对象的维度')[1]?.split('\n##')[0] ?? ''
+  assert.match(guards, /非空[^\n]*客观理由/)
+  assert.match(guards, /至少保留 1 个维度/)
+  assert.match(guards, /禁止跳过[^\n]*信号映射维度/)
+  assert.match(guards, /overview\.md[^\n]*review-summary\.md[^\n]*完整的信号映射维度清单/)
+  assert.match(guards, /不改变[^\n]*双轴评审/)
+})
+
+test('分级入口引用行为增量判据，不另写分级表', async () => {
+  for (const file of ['skills/openspec-technical-review/SKILL.md', 'claude/commands/opsx/review.md',
+    'skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md']) {
+    const text = await read(file)
+    assert.match(text, /行为增量[^\n]*gate-levels\.md|gate-levels\.md[^\n]*行为增量/, file)
+    assert.doesNotMatch(text, /^\| \*\*L[0-3] /m, file)
+  }
+})
+
+test('技术评审重走：完整方案的两种示例都保留已确认的分级参数', async () => {
+  const skill = await read('skills/openspec-technical-review/SKILL.md')
+  const section = skill.split('\n## 重走门禁')[1]?.split('\n## ')[0] ?? ''
+  assert.match(section, /本轮已确认[^\n]*`addRoles`[^\n]*`skipRoles`/)
+  const examples = [...section.matchAll(/^\- \*\*(?:全量|增量)重走\*\*：Workflow `([^`]+)`/gm)]
+  assert.equal(examples.length, 2)
+  const [full, incremental] = examples.map(([, json]) => JSON.parse(json))
+  assert.ok(full.addRoles?.length)
+  assert.ok(Object.values(full.skipRoles ?? {}).some(reason => reason.trim()))
+  assert.equal(full.roles, undefined)
+  const { roles, ...scope } = incremental
+  assert.ok(roles?.length)
+  assert.deepEqual(scope, full)
+  const command = await read('claude/commands/opsx/review.md')
+  assert.match(command, /`--roles[^\n]+本轮已确认[^\n]+「重走门禁」/)
 })
 
 test('升级信号：流程文档清单与 gate-levels.md 逐条一致，判定流程图条数一致', async () => {

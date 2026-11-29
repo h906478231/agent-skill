@@ -59,7 +59,8 @@ const LEVEL_ROLES = {
 
 // 纳入范围由脚本推导，不交给调用方手工翻译：翻译错一次，评审范围就静默错一次。
 //   MVP：纳入维度 = roles（映射表结果），其余「不适用」；
-//   完整方案：纳入维度 = LEVEL_ROLES[level]，roles 只能在纳入维度内收窄为增量重走，其余「未纳入」。
+//   完整方案：基础维度与 addRoles（全部信号映射维度）取并集，再扣除 skipRoles。
+//   roles 只能在最终纳入维度内收窄为增量重走。
 if (args.roles !== undefined && !Array.isArray(args.roles)) {
   throw new Error(`roles 必须是数组，例如 ['security']，当前为 ${JSON.stringify(args.roles)}`)
 }
@@ -70,6 +71,7 @@ if (unknown.length > 0) {
 }
 // MVP 分层：未纳入的维度不适用（不是沿用上轮），见 shared/gate-levels.md「方案类型维度」。
 const mvp = args.tier === 'mvp'
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 const level = args.level || null
 if (mvp && level) {
   throw new Error(`tier: 'mvp' 不使用 L 等级，纳入维度由 roles 给出；请去掉 level（当前 ${level}）`)
@@ -81,19 +83,35 @@ if (mvp && requested.length === 0) {
 if (!mvp && level === 'L0') {
   throw new Error('L0 豁免技术评审门禁，不运行本脚本；豁免理由写在变更目录 overview.md 开头（见 shared/gate-levels.md）')
 }
-if (!mvp && !LEVEL_ROLES[level]) {
+if (!mvp && !hasOwn(LEVEL_ROLES, level)) {
   throw new Error(`完整方案必须传 level（L1 / L2 / L3，按 shared/gate-levels.md 判定），当前为 ${JSON.stringify(args.level)}`)
 }
-const scope = mvp
-  ? ROLES.filter(r => requested.includes(r.key))
-  : ROLES.filter(r => LEVEL_ROLES[level].includes(r.key))
-const outOfScope = mvp ? [] : requested.filter(k => !LEVEL_ROLES[level].includes(k))
+if (mvp && (args.addRoles !== undefined || args.skipRoles !== undefined)) {
+  throw new Error('MVP 仅由 roles 指定信号映射维度，不接受 addRoles 或 skipRoles')
+}
+const addRoles = args.addRoles === undefined ? [] : args.addRoles
+if (!Array.isArray(addRoles)) throw new Error('addRoles 必须是维度数组')
+const signalRoles = ROLES.filter(r => addRoles.includes(r.key))
+if (addRoles.some(key => !signalRoles.some(r => r.key === key))) throw new Error('addRoles 含未知维度')
+const skipRoles = args.skipRoles === undefined ? {} : args.skipRoles
+if (!skipRoles || typeof skipRoles !== 'object' || Array.isArray(skipRoles)) throw new Error('skipRoles 必须是维度到理由的对象')
+const included = mvp ? requested : [...(LEVEL_ROLES[level] || []), ...addRoles]
+for (const [key, reason] of Object.entries(skipRoles)) {
+  if (!ROLES.some(r => r.key === key)) throw new Error(`skipRoles 含未知维度：${key}`)
+  if (typeof reason !== 'string' || !reason.trim()) throw new Error(`skipRoles.${key} 必须给出非空理由`)
+  if (addRoles.includes(key)) throw new Error(`不能跳过信号映射维度：${key}`)
+  if (!included.includes(key)) throw new Error(`skipRoles.${key} 不在 ${level} 的纳入维度内`)
+}
+const skipped = ROLES.filter(r => hasOwn(skipRoles, r.key)).map(({ key }) => ({ key, reason: skipRoles[key].trim() }))
+const scope = ROLES.filter(r => included.includes(r.key) && !hasOwn(skipRoles, r.key))
+if (!scope.length) throw new Error('跳过后须至少保留 1 个维度')
+const outOfScope = requested.filter(k => !scope.some(r => r.key === k))
 if (outOfScope.length > 0) {
-  throw new Error(`roles ${JSON.stringify(outOfScope)} 不在 ${level} 的纳入维度 [${LEVEL_ROLES[level].join(', ')}] 内；等级判定有变时先改 level`)
+  throw new Error(`roles ${JSON.stringify(outOfScope)} 不在 ${level} 的纳入维度 [${scope.map(r => r.key).join(', ')}] 内；请先核对等级和跳过项`)
 }
 // 增量重走：roles 非空时只重跑这些维度；MVP 的 roles 即纳入范围，总是全跑。
 const requestedRerun = !mvp && requested.length > 0 ? scope.filter(r => requested.includes(r.key)) : scope
-const excluded = ROLES.filter(r => !scope.includes(r))
+const excluded = ROLES.filter(r => !included.includes(r.key))
 
 const FINDING_SCHEMA = {
   type: 'object',
@@ -279,6 +297,10 @@ const reuseNote = mvp
   ? `本轮为 MVP 分层评审（方案类型 MVP 且命中升级信号）。以下维度不适用，不参与裁决，在一览表中标注「不适用」，理由引用 ${SD}/shared/gate-levels.md「信号到维度的映射表」中命中的信号行：${keys(excluded)}。`
   : [
       `本轮变更等级 ${level}，纳入维度：${keys(scope)}。`,
+      `完整的信号映射维度：${keys(signalRoles) || '无'}。在汇总的分级结论与 overview.md 分级行的依据中写入这份清单与跳过项。`,
+      skipped.length
+        ? `以下维度具名跳过，不参与裁决，不读取其 review 文件；在一览表中照录：${skipped.map(({ key, reason }) => `${key}：不适用（理由：${reason}）`).join('；')}。`
+        : '',
       excluded.length
         ? `以下维度不在 ${level} 的纳入范围，不参与裁决，不要读取其 review 文件，在一览表中标注「未纳入」：${keys(excluded)}。`
         : '',
@@ -327,4 +349,4 @@ const summary = await agent(
 log(`技术评审汇总已返回（${mvp ? 'MVP 分层' : incremental ? '增量重走' : '全量'}），先确认共用写入入口成功落盘。请主会话按 SKILL.md 的 Step 3 处理开放 finding 与门禁裁决；可签字时请人工审阅并写入 Technical Review Approved，签字前不得运行 /opsx:apply。`)
 
 return { change, level: mvp ? 'MVP' : level, mode: mvp ? 'mvp' : incremental ? 'incremental' : 'full',
-  rerun: rerun.map(r => r.key), reuse: reuse.map(r => r.key), notApplicable: excluded.map(r => r.key), reviews, summary }
+  rerun: rerun.map(r => r.key), reuse: reuse.map(r => r.key), notApplicable: excluded.map(r => r.key), skipped, reviews, summary }
