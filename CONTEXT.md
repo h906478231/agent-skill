@@ -167,3 +167,7 @@ _Avoid_: 运行前提、评审前提
 **Out-of-assumption Observation（假设外观察）**:
 技术评审中触发方式不属于正常使用、出错、走捷径、外部输入四种之一，或涉及数量超过规模上限的发现。写在维度报告的单独小节，不计数，不影响裁决，不需要用户处理。
 _Avoid_: 范围外问题
+
+**Finding Card（问题卡片）**:
+技术评审与质量评审汇总中为每条开放问题写的转述：Blocker 与 Major 写现在卡住什么、在哪一步、会看到什么、什么时候碰到、你可以怎么选，Minor 写 1 行。固定句子见 `skills/openspec-technical-review/shared/finding-card.md`。它不替代原始报告的 finding，两者不一致时以原始报告为准。与托管的决策卡片无关。
+_Avoid_: finding 卡片、白话卡片、风险卡片
