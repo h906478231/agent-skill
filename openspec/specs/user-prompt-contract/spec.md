@@ -122,3 +122,24 @@
 #### Scenario: 规则文件修改选项原名时一致性测试失败
 - **WHEN** `yunzhou-task-completion.md` 将 `暂不处理` 改为其他名称，而 `user-prompt-contract.md` 仍保留 `暂不处理`
 - **THEN** `scripts/test-doc-consistency.mjs` 运行失败并指出不一致的弹窗名称
+### Requirement: 弹窗 SHALL 为每个选项写本例后果行
+
+三处评审问题弹窗与 8 类非评审流程弹窗的问题文字 SHALL 为每个选项写一行本例后果，格式为 `选 <选项原名>：改 <文件>；<评审>；预计多 <N> 轮。`：
+
+- `<文件>` SHALL 写本例要修改的文件名，最多 3 个，多于 3 个时写前 3 个与总数。不改文件时写「不改文件」。
+- `<评审>` SHALL 写「不重走评审」，或「重走 <维度> 评审，签字失效」。不涉及评审的弹窗写「不涉及评审」。选项后果表的下一步带条件时，SHALL 写本例命中的条件。
+- `<N>` SHALL 写本例要多跑的技术评审或质量评审轮次，不多跑时写 0。
+
+本例后果行 SHALL 写在问题文字中，不只写在选项说明中：托管只复制问题文字与选项标签。本例后果行 SHALL 不与选项后果表中该选项的下一步矛盾。写法 SHALL 只在 `finding-card.md`「弹窗问题文字」定义，`user-prompt-contract.md` 引用该节。
+
+#### Scenario: 修复会放宽运行假设
+- **WHEN** 技术评审定稿前为一条 Major 弹窗，修复要放宽运行假设，并修改 `design.md` 与 `tasks.md`
+- **THEN** 问题文字有一行 `选 修复：改 design.md、tasks.md；重走全部纳入维度评审，签字失效；预计多 1 轮。`
+
+#### Scenario: 风险接受不改文件
+- **WHEN** 质量评审收尾为一条 A 类 Major 弹窗
+- **THEN** 问题文字有一行以 `选 risk accepted：不改文件；不重走评审；预计多 0 轮` 开头
+
+#### Scenario: 非评审弹窗
+- **WHEN** propose 按发布前四问弹窗
+- **THEN** 问题文字有一行以 `选 调整切片：改 tasks.md；不涉及评审` 开头
