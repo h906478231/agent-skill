@@ -27,7 +27,7 @@ tags: [workflow, review, quality]
 - MVP 与 L2/L3 必须跑两轴，任务清单是平铺清单时也一样；L0/L1 推荐跑，未生成不阻断归档（等级取 `overview.md` 的分级行，读不到时按 L2/L3 处理）。
 - Sonar（规则见 skill 的 `shared/sonar-scan.md`）：生成基线之前判定 Sonar 状态；`已配置` 时 Standards 不评 Sonar 已覆盖的检查项，汇总与校验之后用 SonarScanner 扫描（带分支或 PR 参数），只保留本次修改行上的问题，写入 `review/sonar.md`；要修复的问题在 `tasks.md` 新增任务，修复后重跑本命令。token 只从环境变量 `SONAR_TOKEN` 读取，不得写入文件或回复。
 - **任一轴存在未闭环 Blocker 即 `BLOCKED`，不得 `/opsx:archive`**；「有条件通过」的条件既没有对应任务、也没有对应 `<文件>:<行号>`（只需修改规划产物时）视同 Blocker；条件只能来自 Major，或来自只需修改规划产物的 Minor，只有要改代码的 Minor 时结论为「通过」。
-- 询问处理方式（skill Step 6）：对两轴台账中 `open` 的 Blocker 与 Major（裁决为 `PASSED` 时也问），按 `shared/dual-axis-review.md`「根因类别」用 **AskUserQuestion** 每批最多 4 题询问，问题文字与选项标签按 `finding-card.md`「弹窗问题文字」与「选项后果表」写；Minor 不问。Sonar 未处理行仍用 `修复` / `误报` / `接受`。只新增代码修复任务，不改已有规划内容；需要改规划时停止并提示 `/opsx:update`。`risk accepted`、`误报`、`接受` 按该条回复写留痕字段和来源行，不改代码、不开新一轮。签署字段仍只能由用户写。
+- 询问处理方式（skill Step 6）：对两轴台账中 `open` 的 Blocker 与 Major（裁决为 `PASSED` 时也问），按 `shared/dual-axis-review.md`「根因类别」用 **AskUserQuestion** 每批最多 4 题询问，问题文字与选项标签按 `finding-card.md`「弹窗问题文字」与「选项后果表」写；Minor 不问。Sonar 未处理行仍用 `修复` / `误报` / `接受`。只新增代码修复任务，不改已有规划内容；需要改规划时停止并提示 `/opsx:update`。变更有 `review-summary.md` 时，A、B、C1 选 `修复` 也不写 `tasks.md`，停止并提示 `/opsx:update` 同批写入修复任务与条件落点登记。`risk accepted`、`误报`、`接受` 按该条回复写留痕字段和来源行，不改代码、不开新一轮。签署字段仍只能由用户写。
 
 ## 产物
 

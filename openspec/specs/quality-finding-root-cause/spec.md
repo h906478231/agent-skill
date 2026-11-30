@@ -49,7 +49,7 @@ Spec Fidelity Review 的每条 finding SHALL 在「建议修复」列开头写�
 
 | 类别 | 选项 | 选「修复」后的写入 |
 |---|---|---|
-| A、B、C1 | `修复`、`risk accepted`、`误报` | `tasks.md` 新增未勾选任务 |
+| A、B、C1 | `修复`、`risk accepted`、`误报` | 变更没有 `review-summary.md` 时，`tasks.md` 新增未勾选任务；有 `review-summary.md` 时，quality 不写入，写完同一批的其他回复后停止，提示 `/opsx:update` 写入修复任务与条件落点登记 |
 | C3 | `修复`、`risk accepted`、`误报` | 不写规划产物。写完同一批的其他回复后停止，提示 `/opsx:update` |
 | C2 | `risk accepted`、`收窄范围`、`改变技术决策`、`误报` | 见下文 |
 
@@ -70,12 +70,19 @@ C2 的推荐项 SHALL 按下面的规则确定：
 
 `改变技术决策` 的选项说明 SHALL 写出要重走的维度。变更有 `review-summary.md` 时，维度 SHALL 按 `gate-policy.md` 第 3 节确定。变更没有 `review-summary.md` 时，说明 SHALL 写「无技术评审，只修改规划」，update SHALL 不写登记行。选 `收窄范围` 或 `改变技术决策` 时，Step 6 SHALL 不写入该条，写完同一批的其他回复后停止，提示 `/opsx:update`。
 
+变更有 `review-summary.md` 时，A、B、C1 的 `修复` 选项 SHALL 写明规划档位为条件落点、不重走技术评审，以及要先运行 `/opsx:update`。
+
 旧报告的 SPEC finding 没有根因前缀时，Step 6 SHALL 先按判据补判类别，再写出问题。
 
 #### Scenario: B 类 finding 选择修复
-- **WHEN** 用户对一条 `[根因 B]` 的 Major 选择 `修复`
+- **WHEN** 用户对一条 `[根因 B]` 的 Major 选择 `修复`，变更没有 `review-summary.md`
 - **THEN** `tasks.md` 新增一项未勾选任务，写出 finding ID 与位置
 - **AND** 规划产物没有修改
+
+#### Scenario: 有技术评审时 A 类 finding 选择修复
+- **WHEN** 变更有 `review-summary.md`，用户对一条 Standards 的 Major 选择 `修复`
+- **THEN** 选项标签写明条件落点、不重走技术评审与先运行 `/opsx:update`
+- **AND** quality 不修改 `tasks.md`，台账保持 `open`，写完同一批的其他回复后停止，提示运行 `/opsx:update`
 
 #### Scenario: C2 类 finding 的默认选项
 - **WHEN** 一条 `[根因 C2]` 的 Major 只让 Requirement 的 4 个 Scenario 中的 1 个不成立
@@ -102,7 +109,7 @@ C2 的推荐项 SHALL 按下面的规则确定：
 
 ### Requirement: 质量评审 SHALL 不写规划产物
 
-`/opsx:quality` SHALL 不修改 `proposal.md`、`design.md`、`specs/` 与 `tasks.md` 中已有的规划内容。规划修改 SHALL 由 `/opsx:update` 写入，并按 `gate-policy.md` 第 5 节登记规划档位。在 `tasks.md` 新增修复任务的规则不变，本需求不改变它的登记方式。
+`/opsx:quality` SHALL 不修改 `proposal.md`、`design.md`、`specs/` 与 `tasks.md` 中已有的规划内容。规划修改 SHALL 由 `/opsx:update` 写入，并按 `gate-policy.md` 第 5 节登记规划档位。变更没有 `review-summary.md` 时，Step 6 SHALL 仍可直接在 `tasks.md` 新增修复任务。变更有 `review-summary.md` 时，A、B、C1 的修复任务 SHALL 由 `/opsx:update` 写入，同一批写入条件落点登记，「说明」列 SHALL 写「用户选择：quality <finding ID> 修复」。
 
 finding 的「建议修复」写有 `<文件>:<行号>` 与拟改文字，并且该位置已改为拟改文字时，Step 6 SHALL 把台账改为 `closed`，闭环依据写 `<文件>:<行号>`，不询问。
 
@@ -114,6 +121,11 @@ finding 的「建议修复」写有 `<文件>:<行号>` 与拟改文字，并且
 #### Scenario: update 写入拟改文字后关闭
 - **WHEN** `/opsx:update` 已把 `specs/x/spec.md:12` 改为 finding 写出的拟改文字，再次运行 `/opsx:quality`
 - **THEN** Step 6 把该 finding 改为 `closed`，闭环依据写 `specs/x/spec.md:12`，不询问
+
+#### Scenario: update 写入修复任务与登记
+- **WHEN** 变更有 `review-summary.md`，用户在 quality 对 STD-01 选了 `修复`，然后运行 `/opsx:update`
+- **THEN** update 在同一批写入 `tasks.md` 的修复任务与一行条件落点登记，说明写「用户选择：quality STD-01 修复」
+- **AND** apply 前置校验列出这一行登记请用户确认，不判为方案变更，不要求重走技术评审
 
 ### Requirement: C1 的实现决定 SHALL 写在切片证据
 

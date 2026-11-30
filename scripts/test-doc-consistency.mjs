@@ -624,6 +624,26 @@ test('范围约束：apply 两个副本写出 MVP 锁对比、不自行采纳评
   }
 })
 
+test('quality 修复：有技术评审时写明条件落点，经 update 同批写入修复任务与登记', async () => {
+  const QUALITY_FIX_NOTE = '用户选择：quality <finding ID> 修复'
+  const step6 = (await read(QUALITY_SKILL)).split('\n### Step 6')[1].split('\n## 裁决与闭环')[0]
+  const fixRow = step6.split('\n').find(line => line.startsWith('| `修复`，A、B、C1'))
+  assert.ok(fixRow, 'Step 6 缺少 A、B、C1 的修复写入行')
+  assert.match(fixRow, /没有 `review-summary\.md` 时[^|]*`tasks\.md` 新增未勾选任务/)
+  assert.match(fixRow, /有 `review-summary\.md` 时[^|]*不写 `tasks\.md`[^|]*`\/opsx:update/)
+  assert.match(step6, /有 `review-summary\.md` 时[^\n]*`修复`[^\n]*条件落点[^\n]*不重走/)
+  const categories = tableRows(sectionBody(await read(DUAL_AXIS_RULES), '根因类别'), '| 类别 | 选项 | 选择修复后的动作 |')
+  assert.match(categories.find(row => row[0] === 'A、B、C1')[2], /有 `review-summary\.md` 时[^|]*`\/opsx:update`[^|]*条件落点/)
+  const card = subsectionBody(sectionBody(await read(FINDING_CARD), '选项后果表'), '质量评审收尾：A、B、C1')
+  assert.match(tableRows(card, '| 选项 | 选完后流程走哪一步 |')[0][1], /有技术评审时[^|]*条件落点[^|]*不重走[^|]*\/opsx:update/)
+  for (const file of ['skills/openspec-update-change/SKILL.md', 'claude/commands/opsx/update.md']) {
+    const text = await read(file)
+    assert.ok(text.includes(QUALITY_FIX_NOTE), `${file} 没有写 quality 修复选择的登记说明`)
+    assert.match(text, /规划登记[^\n]*quality[^\n]*修复[^\n]*条件落点/, `${file} 的规划登记没有列出 quality 的修复选择`)
+  }
+  assert.match(await read('claude/commands/opsx/quality.md'), /review-summary\.md[^\n]*修复[^\n]*\/opsx:update/)
+})
+
 test('签字读取规则：gate-policy 定义行首键名与最后一行，apply 走脚本', async () => {
   const policy = await read(`${REVIEW_RULES}/gate-policy.md`)
   for (const word of ['行首', '最后一行']) assert.ok(policy.includes(word), `缺少读取规则：${word}`)

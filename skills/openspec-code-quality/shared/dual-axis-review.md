@@ -50,7 +50,7 @@ C2 与 C3 按 `../openspec-technical-review/shared/gate-policy.md` 第 5 节的�
 
 | 类别 | 选项 | 选择修复后的动作 |
 |---|---|---|
-| A、B、C1 | `修复`、`risk accepted`、`误报` | 在 `tasks.md` 新增未勾选的代码修复任务；C1 写明类别，完成时在所属切片证据写实现决定 |
+| A、B、C1 | `修复`、`risk accepted`、`误报` | 没有 `review-summary.md` 时，在 `tasks.md` 新增未勾选的代码修复任务；有 `review-summary.md` 时，quality 不写 `tasks.md`，由 `/opsx:update` 同批写入修复任务与条件落点登记。C1 写明类别，完成时在所属切片证据写实现决定 |
 | C3 | `修复`、`risk accepted`、`误报` | 不写该条的处理结果，提示 `/opsx:update` 修改措辞 |
 | C2 | `risk accepted`、`收窄范围`、`改变技术决策`、`误报` | 不提供 `修复`；按下表处理 |
 

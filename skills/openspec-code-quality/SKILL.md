@@ -156,13 +156,15 @@ node <GATE> review <changeRoot>
 
 C2 只使该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted`；使全部 Scenario 不成立时，推荐 `收窄范围`。`改变技术决策` 不作为推荐项。选项说明按「根因类别」列出要重走的维度；没有 `review-summary.md` 时写「无技术评审，只修改规划」。
 
+有 `review-summary.md` 时，A、B、C1 的 `修复` 选项写明规划档位为条件落点、不重走技术评审，标签写 `修复（条件落点，不重走评审；先运行 /opsx:update 写入修复任务）`。
+
 **按回复写入**
 
 按标签开头的选项原名执行，括号中的文字不影响写入。
 
 | 回复 | 写入 |
 |---|---|
-| `修复`，A、B、C1 或 Sonar 行 | `tasks.md` 新增未勾选任务，写 finding ID 与位置（Sonar 行写规则与位置）；C1 另写根因类别；台账保持 `open` |
+| `修复`，A、B、C1 或 Sonar 行 | Sonar 行，或变更没有 `review-summary.md` 时：`tasks.md` 新增未勾选任务，写 finding ID 与位置（Sonar 行写规则与位置）；C1 另写根因类别；台账保持 `open`。A、B、C1 在变更有 `review-summary.md` 时：不写 `tasks.md`，台账保持 `open`，写完同一批的其他回复后停止，提示运行 `/opsx:update <change>` 写入修复任务与条件落点登记，并写出 finding ID、位置与拟写的修复任务 |
 | C3 的 `修复`、C2 的 `收窄范围` 或 `改变技术决策` | 不写该条的处理结果，台账保持 `open`。写完同一批的其他回复后停止，提示运行 `/opsx:update <change>` |
 | `risk accepted`、`误报` | 按 `gate-policy.md` 第 4 节的格式写入对应轴的原始报告，记录末尾加来源行；Findings 表与台账的闭环状态改为 `risk-accepted` / `false-positive`，台账的闭环依据写该记录所在的报告路径；接受人或驳回人写用户名 |
 | Sonar 行的 `误报`、`接受` | 「处理」写选项，「说明」写理由，「决策人」写 `<用户名>（AskUserQuestion，交互会话）`，托管中写 `<用户名>（AskUserQuestion，托管决策 D-<编号>）`。不要求用户在 SonarQube 中标记，verify 只读 `review/sonar.md` |
