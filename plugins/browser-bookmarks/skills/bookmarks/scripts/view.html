@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<!--
+  收藏网页可视化页面模板，由 bookmarks.mjs 的 view 命令填入数据后生成独立 HTML 文件。
+  约束：只读查看，不修改数据；不请求任何外部资源；收藏内容一律用 textContent 写入页面，不拼 HTML。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>收藏网页</title>
+<style>
+  :root {
+    --bg: #f6f5f2;
+    --panel: #ffffff;
+    --text: #1f1d1a;
+    --muted: #6d6a64;
+    --line: #e4e1db;
+    --accent: #2f6f5e;
+    --accent-soft: #e3efe9;
+    --chip: #efede8;
+    --shadow: 0 1px 2px rgba(31, 29, 26, .06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614;
+      --panel: #1f1f1c;
+      --text: #ecebe7;
+      --muted: #9c998f;
+      --line: #33322e;
+      --accent: #7cc4ad;
+      --accent-soft: #23362f;
+      --chip: #2b2a26;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  header {
+    position: sticky; top: 0; z-index: 2;
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 14px 24px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+  }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  .stamp { color: var(--muted); font-size: 12px; }
+  .search { flex: 1 1 280px; position: relative; }
+  .search input {
+    width: 100%; padding: 8px 36px 8px 34px; text-overflow: ellipsis;
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--panel); color: var(--text); font: inherit; outline: none;
+  }
+  .search input:focus { border-color: var(--accent); }
+  .search svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+  .search kbd {
+    position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+    font: 11px ui-monospace, monospace; color: var(--muted);
+    border: 1px solid var(--line); border-radius: 4px; padding: 0 5px;
+  }
+  select {
+    padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--panel); color: var(--text); font: inherit;
+  }
+  .layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; padding: 20px 24px 48px; }
+  aside { position: sticky; top: 76px; align-self: start; max-height: calc(100vh - 96px); overflow: auto; padding-right: 4px; }
+  aside h2 { margin: 18px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .04em; }
+  aside h2:first-child { margin-top: 0; }
+  .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+  .tree ul { padding-left: 14px; }
+  .row { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
+  .row:hover { background: var(--chip); }
+  .row.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+  .caret { width: 20px; height: 26px; flex: none; color: var(--muted); font-size: 13px; }
+  .caret.empty { visibility: hidden; }
+  .row .name { flex: 1; min-width: 0; text-align: left; padding: 3px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .count { color: var(--muted); font-size: 12px; padding-right: 8px; font-variant-numeric: tabular-nums; }
+  .tag-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 1px 9px; border-radius: 999px; background: var(--chip);
+    font-size: 12px; color: var(--text); white-space: nowrap;
+  }
+  .chip:hover { outline: 1px solid var(--line); }
+  .chip.active { background: var(--accent); color: var(--panel); }
+  .chip .count { padding: 0; color: inherit; opacity: .7; }
+  .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; color: var(--muted); }
+  .toolbar .chip { background: var(--accent-soft); color: var(--accent); }
+  .link { color: var(--accent); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .card {
+    display: flex; flex-direction: column; gap: 6px; min-width: 0;
+    padding: 14px 16px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
+  }
+  .card:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+  .card .title { color: var(--text); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+  .card a.title:hover { color: var(--accent); text-decoration: underline; }
+  .domain { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .note { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+  .card .tag-list { gap: 4px; }
+  .meta { margin-top: auto; padding-top: 4px; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; color: var(--muted); font-size: 12px; }
+  .meta .crumb { color: var(--muted); text-align: left; overflow-wrap: anywhere; }
+  .meta .crumb:hover { color: var(--accent); }
+  .meta .id { margin-left: auto; font-family: ui-monospace, monospace; }
+  .empty-state { padding: 64px 0; text-align: center; color: var(--muted); }
+  .more { display: block; margin: 20px auto 0; padding: 7px 18px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  @media (max-width: 760px) {
+    header { padding: 12px 16px; }
+    .layout { grid-template-columns: 1fr; padding: 16px; }
+    aside { position: static; max-height: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>收藏网页</h1>
+    <div class="stamp" id="stamp"></div>
+  </div>
+  <label class="search">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" placeholder="搜索标题、网址、标签、文件夹、备注（空格分隔多个关键词）" autocomplete="off" aria-label="搜索收藏">
+    <kbd>/</kbd>
+  </label>
+  <select id="sort" aria-label="排序">
+    <option value="newest">最新收藏</option>
+    <option value="oldest">最早收藏</option>
+    <option value="title">按标题</option>
+  </select>
+</header>
+<div class="layout">
+  <aside>
+    <h2>文件夹</h2>
+    <ul class="tree" id="tree"></ul>
+    <h2>标签</h2>
+    <div class="tag-list" id="tags"></div>
+  </aside>
+  <main>
+    <div class="toolbar" id="toolbar"></div>
+    <div class="grid" id="grid"></div>
+    <button class="more" id="more" hidden>显示更多</button>
+  </main>
+</div>
+<script type="application/json" id="bookmark-data">__BOOKMARK_DATA__</script>
+<script>
+(function () {
+  'use strict'
+  var data = JSON.parse(document.getElementById('bookmark-data').textContent)
+  var items = data.bookmarks
+  var NO_FOLDER = '\u0000'
+  var PAGE = 300
+  var state = { q: '', folder: null, tags: [], sort: 'newest', shown: PAGE }
+  var expanded = {}
+
+  var $ = function (id) { return document.getElementById(id) }
+  function el(tag, cls, text) {
+    var node = document.createElement(tag)
+    if (cls) node.className = cls
+    if (text !== undefined) node.textContent = text
+    return node
+  }
+  function hostOf(url) { try { return new URL(url).hostname } catch (e) { return url } }
+  function safeHref(url) {
+    try { var p = new URL(url).protocol; return p === 'http:' || p === 'https:' ? url : '' } catch (e) { return '' }
+  }
+  function formatDate(iso) {
+    var d = new Date(iso)
+    return isNaN(d) ? '' : d.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
+  }
+
+  // ---------- 文件夹树 ----------
+  function buildTree() {
+    var root = { children: {}, order: [], count: 0, path: '' }
+    var unfiled = 0
+    items.forEach(function (b) {
+      root.count++
+      if (!b.folder) { unfiled++; return }
+      var node = root
+      b.folder.split('/').forEach(function (part) {
+        if (!node.children[part]) {
+          node.children[part] = { children: {}, order: [], count: 0, name: part, path: node.path ? node.path + '/' + part : part }
+          node.order.push(part)
+        }
+        node = node.children[part]
+        node.count++
+      })
+    })
+    return { root: root, unfiled: unfiled }
+  }
+  var tree = buildTree()
+  tree.root.order.forEach(function (name) { expanded[tree.root.children[name].path] = true })
+
+  function folderRow(label, value, count, node) {
+    var li = el('li')
+    var row = el('div', 'row' + (state.folder === value ? ' active' : ''))
+    var hasChildren = node && node.order.length > 0
+    var caret = el('button', 'caret' + (hasChildren ? '' : ' empty'), hasChildren ? (expanded[value] ? '▾' : '▸') : '')
+    if (hasChildren) {
+      caret.setAttribute('aria-label', expanded[value] ? '收起' : '展开')
+      caret.onclick = function () { expanded[value] = !expanded[value]; renderTree() }
+    }
+    var name = el('button', 'name', label)
+    name.title = label
+    name.onclick = function () { setFolder(state.folder === value ? null : value) }
+    row.append(caret, name, el('span', 'count', String(count)))
+    li.append(row)
+    if (hasChildren && expanded[value]) {
+      var ul = el('ul')
+      node.order.forEach(function (key) {
+        var child = node.children[key]
+        ul.append(folderRow(child.name, child.path, child.count, child))
+      })
+      li.append(ul)
+    }
+    return li
+  }
+
+  function renderTree() {
+    var ul = $('tree')
+    ul.replaceChildren()
+    ul.append(folderRow('全部收藏', null, items.length, null))
+    tree.root.order.forEach(function (key) {
+      var node = tree.root.children[key]
+      ul.append(folderRow(node.name, node.path, node.count, node))
+    })
+    if (tree.unfiled) ul.append(folderRow('未分类', NO_FOLDER, tree.unfiled, null))
+  }
+
+  function setFolder(value) {
+    state.folder = value
+    state.shown = PAGE
+    if (value && value !== NO_FOLDER) {
+      var parts = value.split('/')
+      for (var i = 1; i < parts.length; i++) expanded[parts.slice(0, i).join('/')] = true
+    }
+    render()
+  }
+
+  // ---------- 标签 ----------
+  function renderTags() {
+    var counts = {}
+    items.forEach(function (b) { b.tags.forEach(function (t) { counts[t] = (counts[t] || 0) + 1 }) })
+    var names = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a] || a.localeCompare(b, 'zh') })
+    var box = $('tags')
+    box.replaceChildren()
+    if (names.length === 0) { box.append(el('span', 'count', '还没有标签')); return }
+    names.forEach(function (t) {
+      var chip = el('button', 'chip' + (state.tags.indexOf(t) >= 0 ? ' active' : ''), '#' + t)
+      chip.append(el('span', 'count', String(counts[t])))
+      chip.onclick = function () { toggleTag(t) }
+      box.append(chip)
+    })
+  }
+
+  function toggleTag(t) {
+    var i = state.tags.indexOf(t)
+    if (i >= 0) state.tags.splice(i, 1)
+    else state.tags.push(t)
+    state.shown = PAGE
+    render()
+  }
+
+  // ---------- 筛选与排序 ----------
+  function matches(b) {
+    if (state.folder === NO_FOLDER && b.folder) return false
+    if (state.folder && state.folder !== NO_FOLDER && b.folder !== state.folder && b.folder.indexOf(state.folder + '/') !== 0) return false
+    for (var i = 0; i < state.tags.length; i++) if (b.tags.indexOf(state.tags[i]) < 0) return false
+    var words = state.q.toLowerCase().split(/\s+/).filter(Boolean)
+    if (words.length === 0) return true
+    var text = [b.title, b.url, b.folder, b.note].concat(b.tags).join('\n').toLowerCase()
+    return words.every(function (w) { return text.indexOf(w) >= 0 })
+  }
+
+  var sorters = {
+    newest: function (a, b) { return a.addedAt < b.addedAt ? 1 : a.addedAt > b.addedAt ? -1 : 0 },
+    oldest: function (a, b) { return a.addedAt < b.addedAt ? -1 : a.addedAt > b.addedAt ? 1 : 0 },
+    title: function (a, b) { return a.title.localeCompare(b.title, 'zh') },
+  }
+
+  // ---------- 卡片 ----------
+  function card(b) {
+    var node = el('article', 'card')
+    var href = safeHref(b.url)
+    var title = el(href ? 'a' : 'span', 'title', b.title || hostOf(b.url))
+    if (href) {
+      title.href = href
+      title.target = '_blank'
+      title.rel = 'noopener noreferrer'
+    }
+    node.append(title, el('div', 'domain', b.url))
+    if (b.note) node.append(el('p', 'note', b.note))
+    if (b.tags.length) {
+      var tags = el('div', 'tag-list')
+      b.tags.forEach(function (t) {
+        var chip = el('button', 'chip' + (state.tags.indexOf(t) >= 0 ? ' active' : ''), '#' + t)
+        chip.onclick = function () { toggleTag(t) }
+        tags.append(chip)
+      })
+      node.append(tags)
+    }
+    var meta = el('div', 'meta')
+    if (b.folder) {
+      var crumb = el('button', 'crumb', b.folder.split('/').join(' › '))
+      crumb.title = '只看这个文件夹'
+      crumb.onclick = function () { setFolder(b.folder) }
+      meta.append(crumb)
+    }
+    var date = formatDate(b.addedAt)
+    if (date) meta.append(el('span', '', date))
+    var id = el('span', 'id', b.id)
+    id.title = '编号：让 Claude 修改或删除时可以只说前 4 位'
+    meta.append(id)
+    node.append(meta)
+    return node
+  }
+
+  function renderToolbar(total) {
+    var bar = $('toolbar')
+    bar.replaceChildren()
+    var filtered = state.q || state.folder !== null || state.tags.length
+    bar.append(el('span', '', filtered ? '找到 ' + total + ' 条，共 ' + items.length + ' 条' : '共 ' + items.length + ' 条'))
+    if (state.folder !== null) bar.append(el('span', 'chip', '文件夹：' + (state.folder === NO_FOLDER ? '未分类' : state.folder.split('/').join(' › '))))
+    state.tags.forEach(function (t) { bar.append(el('span', 'chip', '#' + t)) })
+    if (state.q.trim()) bar.append(el('span', 'chip', '搜索：' + state.q.trim()))
+    if (filtered) {
+      var clear = el('button', 'link', '清除筛选')
+      clear.onclick = function () {
+        state.q = ''; state.folder = null; state.tags = []; state.shown = PAGE
+        $('q').value = ''
+        render()
+      }
+      bar.append(clear)
+    }
+  }
+
+  function render() {
+    renderTree()
+    renderTags()
+    var list = items.filter(matches).sort(sorters[state.sort])
+    renderToolbar(list.length)
+    var grid = $('grid')
+    grid.replaceChildren()
+    if (list.length === 0) {
+      grid.append(el('div', 'empty-state', items.length ? '没有符合条件的收藏' : '还没有收藏。对 Claude 说「收藏这个网页」或「导入 Chrome 书签」就能开始。'))
+      grid.style.display = 'block'
+    } else {
+      grid.style.display = ''
+      list.slice(0, state.shown).forEach(function (b) { grid.append(card(b)) })
+    }
+    var more = $('more')
+    more.hidden = list.length <= state.shown
+    more.textContent = '显示更多（还有 ' + Math.max(0, list.length - state.shown) + ' 条）'
+  }
+
+  $('more').onclick = function () { state.shown += PAGE; render() }
+  $('q').addEventListener('input', function (e) { state.q = e.target.value; state.shown = PAGE; render() })
+  $('sort').addEventListener('change', function (e) { state.sort = e.target.value; render() })
+  document.addEventListener('keydown', function (e) {
+    var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)
+    if (e.key === '/' && !typing) { e.preventDefault(); $('q').focus() }
+    if (e.key === 'Escape' && document.activeElement === $('q')) { $('q').value = ''; state.q = ''; render() }
+  })
+
+  var generated = new Date(data.generatedAt)
+  $('stamp').textContent = '生成于 ' + generated.toLocaleString('zh-CN') + '。收藏有变动时重新生成本页面'
+  render()
+})()
+</script>
+</body>
+</html>

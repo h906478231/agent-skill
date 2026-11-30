@@ -1,0 +1,11 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "browser-bookmarks",
+  "version": "0.3.0",
+  "description": "记录和管理收藏的网页：添加、搜索、标签、备注，从 Chrome/Edge/Brave/Vivaldi/Arc 或导出的 HTML 书签文件导入，导出 Markdown 或浏览器可导入的 HTML",
+  "author": {
+    "name": "tigger"
+  },
+  "license": "Apache-2.0",
+  "keywords": ["bookmarks", "browser", "chrome", "收藏", "书签"]
+}
