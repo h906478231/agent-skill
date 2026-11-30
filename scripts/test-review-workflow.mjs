@@ -421,6 +421,29 @@ test('plan-check：围栏内表格不能代替缺失的正式逐文件表', t =>
   assert.match(f.check('BLOCKED').issues.join(' '), /评审输入版本.*逐文件 SHA-256 表/)
 })
 
+test('plan-check：带语言标记的同长度围栏行不结束代码块，示例不能代替正式表', t => {
+  const f = planFixture(t)
+  for (const marker of ['```', '~~~']) {
+    const example = `${marker}md\n${marker}js\n### 示例标题\n登记基线序号：9\n${planTable({ 'design.md': 'f'.repeat(64) })}\n${marker}\n\n`
+    f.summary({ version: f.input.replace('登记基线序号：0', example + '登记基线序号：0') })
+    assert.deepEqual(f.check('PASS').changedFiles, [], marker)
+    f.summary({ version: `## 14. 评审输入版本\n\n${example}登记基线序号：0\n` })
+    assert.match(f.check('BLOCKED').issues.join(' '), /逐文件 SHA-256 表/, marker)
+  }
+})
+
+test('plan-check：旧汇总有到文件末尾仍未结束的代码块时阻断，不当作没有登记', t => {
+  const f = planFixture(t)
+  const version = `# 技术评审汇总：demo（R2，2026-11-27）\n\n${f.input.replace('登记基线序号：0\n', '')}`
+  const nested = '### R1 历史输入\n\n```\n```js\nconsole.log(1)\n```\n```\n'
+  const row = registerRow(1, '方案变更')
+  row[2] = 'R3'
+  f.summary({ version: version + nested, changes: `${registerHeader}\n${mdRow(row)}\n` })
+  const before = f.snapshot()
+  assert.match(f.check('BLOCKED').issues.join(' '), /未结束的代码块/)
+  assert.deepEqual(f.snapshot(), before)
+})
+
 test('plan-check：旧汇总的「规划文件」表头不需要可选字段', t => {
   const f = planFixture(t)
   const table = planTable(f.review.planning).replace('| 文件 |', '| 规划文件 |')
@@ -439,6 +462,36 @@ test('plan-check：旧表头仍要求相对路径、完整哈希和唯一的版�
   for (const [markdown, issue] of invalid) {
     f.summary({ version: `## 评审输入版本\n\n${markdown}\n` })
     assert.match(f.check('BLOCKED').issues.join(' '), issue)
+  }
+})
+
+test('plan-check：按两列表结构识别唯一的版本表，首列标题不限于已知用词', t => {
+  const f = planFixture(t)
+  const legacy = planTable(f.review.planning).replace('| 文件 |', '| 规划输入 |')
+  f.summary({ version: `## 评审输入版本\n\n${legacy}\n` })
+  assert.deepEqual(f.check('PASS').rowsToConfirm, [])
+  const conflicting = legacy.replace(f.review.planning['design.md'], 'e'.repeat(64))
+  f.summary({ version: `## 评审输入版本\n\n${planTable(f.review.planning)}\n\n${conflicting}\n` })
+  assert.match(f.check('BLOCKED').issues.join(' '), /多张逐文件 SHA-256 表/)
+  for (const version of [
+    `## 评审输入版本\n\n说明\n\n### R1 历史输入\n\n${legacy}\n`,
+    `## 评审输入版本\n\n说明\n\n## 附录\n\n${legacy}\n`,
+    `## 评审输入版本\n\n~~~md\n${legacy}\n~~~\n`,
+  ]) {
+    f.summary({ version })
+    assert.match(f.check('BLOCKED').issues.join(' '), /缺少逐文件 SHA-256 表/)
+  }
+  const design = `| \`design.md\` | \`${f.review.planning['design.md']}\` |`
+  for (const row of [
+    design.replace('`design.md`', '`/design.md`'),
+    design.replace('`design.md`', '`specs/../design.md`'),
+    design.replace('`design.md`', '`notes.md`'),
+    design.replace('`design.md`', '`specs/x\\\\spec.md`'),
+    design.replace(f.review.planning['design.md'], 'g'.repeat(64)),
+    `${design}\n${design}`,
+  ]) {
+    f.summary({ version: `## 评审输入版本\n\n${legacy.replace(design, row)}\n` })
+    assert.match(f.check('BLOCKED').issues.join(' '), /逐文件 SHA-256 行无效/, row)
   }
 })
 
@@ -511,6 +564,47 @@ test('plan-check：旧汇总仅拦截可确定晚于本轮输入的方案变更'
   assert.deepEqual(f.check('PASS').rowsToConfirm, [])
   f.put('design.md', '# 旧记录无法证明已核对此变更\n')
   assert.match(f.check('BLOCKED').issues.join(' '), /缺少登记基线序号/)
+})
+
+test('plan-check：旧汇总只在同轮登记日期可确认更晚时纳入，基线存在时只按序号', t => {
+  const f = planFixture(t)
+  const version = f.input.replace('登记基线序号：0\n', '')
+  const sameRound = date => {
+    const row = registerRow(1, '方案变更')
+    row[1] = date
+    row[2] = 'R2'
+    return `${registerHeader}\n${mdRow(row)}\n`
+  }
+  for (const preamble of ['# 技术评审汇总：demo（R2，2026-11-27）\n\n', '# 技术评审汇总：demo（R2）\n\n- 评审日期：2026-11-27\n\n']) {
+    f.summary({ version: preamble + version, changes: sameRound('2026-11-28') })
+    assert.match(f.check('BLOCKED').issues.join(' '), /方案变更登记：#1；/)
+  }
+  const uncertain = [
+    ['# 技术评审汇总：demo（R2，2026-11-27）\n\n', '2026-11-27'],
+    ['# 技术评审汇总：demo（R2）\n\n', '2026-11-28'],
+    ['# 技术评审汇总：demo（R2，2026-02-30）\n\n', '2026-11-28'],
+    ['# 技术评审汇总：demo（R2，2026-11-27）\n\n', '2026-13-01'],
+    ['# 技术评审汇总：demo（R2，2026-11-27）\n\n> 日期：2026-11-26\n\n', '2026-11-28'],
+    ['# 技术评审汇总：demo（R2）\n\n## 历史\n\n评审日期：2026-11-27\n\n', '2026-11-28'],
+  ]
+  for (const [preamble, date] of uncertain) {
+    f.summary({ version: preamble + version, changes: sameRound(date) })
+    assert.deepEqual(f.check('PASS').rowsToConfirm, [], preamble + date)
+  }
+  const original = f.get('design.md')
+  f.put('design.md', '# 实质修改\n')
+  f.summary({ version: uncertain[0][0] + version, changes: sameRound(uncertain[0][1]) })
+  assert.match(f.check('BLOCKED').issues.join(' '), /缺少登记基线序号/)
+  f.put('design.md', original)
+  const later = registerRow(2, '条件落点')
+  later[1] = '2026-11-26'
+  later[2] = 'R2'
+  const withBase = `# 技术评审汇总：demo（R2，2026-11-27）\n\n${f.input.replace('序号：0', '序号：1')}`
+  f.summary({ version: withBase, changes: `${sameRound('2026-11-28')}${mdRow(later)}\n` })
+  assert.deepEqual(f.check('PASS').rowsToConfirm, [])
+  later[5] = '方案变更'
+  f.summary({ version: withBase, changes: `${sameRound('2026-11-28')}${mdRow(later)}\n` })
+  assert.match(f.check('BLOCKED').issues.join(' '), /方案变更登记：#2；/)
 })
 
 test('plan-check：已核对版本取最后一节，必须匹配文件和登记末序号', t => {
