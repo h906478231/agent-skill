@@ -601,6 +601,12 @@ test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 
   assert.ok(lock.includes('| 锁的原文 | 拟写内容 | 超出量 |'), 'mvp-lock.md 缺少差异表头')
   for (const option of ['同意超出', '按锁收回']) assert.ok(lock.includes(`\`${option}\``), `mvp-lock.md 缺少选项：${option}`)
   assert.match(lock, /没有 MVP 锁时[^\n]*不对比/)
+  // limit-mvp-lock-total-lines：行数上限只限总行数，原地修改计 2 行，旧格式按 A + B 读，写锁时留 1.5 倍余量，apply 首个任务之前先估算。
+  assert.ok(lock.includes('- 行数上限：<N> 行（新增 + 删除，'), 'mvp-lock.md 的行数上限不是总行数')
+  assert.match(lock, /原地修改一行计 2 行/)
+  assert.match(lock, /`\+<A>\/−<B>`[^\n]*A \+ B/)
+  assert.match(lock, /1\.5 倍[^\n]*向上取整/)
+  assert.match(lock.split('\n').find(line => line.startsWith('| apply |')) ?? '', /首个任务写代码之前[^|]*估算全部未勾选任务/, 'mvp-lock.md 的 apply 行缺少首个任务之前的估算')
   for (const file of MVP_LOCK_REFERRERS) {
     const text = await read(file)
     assert.match(text, /mvp-lock\.md/, `${file} 没有引用 mvp-lock.md`)
@@ -617,6 +623,7 @@ test('范围约束：apply 两个副本写出 MVP 锁对比、不自行采纳评
     const block = text.split('**范围约束（本仓自加')[1]?.split('\n\n')[0] ?? ''
     assert.ok(block, `${file} 缺少「范围约束」段落`)
     assert.match(block, /mvp-lock\.md`「写入前对比」[^\n]*未跟踪的新文件/, `${file} 缺少 MVP 锁对比`)
+    assert.match(block, /首个任务写代码之前[^\n]*估算全部未勾选任务[^\n]*不写任何任务的代码/, `${file} 缺少首个任务之前的估算`)
     assert.match(block, /不自行采纳不计入裁决的评审内容[^\n]*「建议」与「假设外观察」[^\n]*Minor[^\n]*`deferred`、`risk-accepted` 或 `false-positive`/, `${file} 缺少不计入裁决的三类内容`)
     assert.match(block, /「不采纳」[^\n]*「先用 `\/opsx:update` 写入规划」/, `${file} 缺少采纳询问的两个选项`)
     assert.match(block, /`git grep`[^\n]*有先例时[^\n]*`文件:行号`[^\n]*没有先例时暂停/, `${file} 缺少查先例规则`)
