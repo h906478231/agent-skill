@@ -1753,6 +1753,10 @@ test('问题卡片：流程提示句与弹窗问题文字的写法', async () =>
     assert.doesNotMatch(text, /连续两轮没有变少|不少于上一轮|继续修复/)
   }
   assert.match(popup, /第 1、2 轮的 Blocker 不加弹窗/)
+  // add-option-case-consequence：每个选项一行本例后果，写在问题文字中，不计入 300 字；选项后果表说明本例后果行不得与表矛盾。
+  assert.ok(popup.includes('`选 <选项原名>：改 <文件>；<评审>；预计多 <N> 轮。`'), '弹窗问题文字缺少本例后果行的格式')
+  assert.match(popup, /不超过 300 字（不含本例后果行）/)
+  assert.match(sectionBody(card, '选项后果表'), /本例后果行[^\n]*不得与本表[^\n]*矛盾/, '选项后果表缺少本例后果行的说明')
 })
 
 test('问题卡片：技术评审 Step 2、Step 3 与 workflow 汇总提示词引用 finding-card.md，不复制基础句表', async () => {
@@ -1805,6 +1809,7 @@ test('问题卡片：质量评审 Step 3 写卡片，Step 4–6 用流程提示�
   const limit = six.split('\n').find(line => line.includes('不超过 300 字'))
   assert.ok(limit, 'Step 6 缺少 300 字上限')
   assert.match(limit, /finding ID/)
+  assert.match(limit, /不超过 300 字（不含本例后果行）/, 'Step 6 的 300 字上限没有排除本例后果行')
   assert.doesNotMatch(limit, /写出[^\n]*`文件:行号`/)
   assert.doesNotMatch(limit, /写出[^\n]*根因类别（Sonar 除外）/)
   assert.ok(six.includes(CARD_LOCATION_RULE), `Step 6 缺少：${CARD_LOCATION_RULE}`)
@@ -1964,6 +1969,7 @@ test('用户提问契约：非评审弹窗选项后果表与 8 类弹窗所在�
   assert.match(section, /`<选项原名>（<选完后的下一步>）`/)
   assert.match(section, /`<选项原名>（推荐：<选完后的下一步>）`/)
   assert.match(section, /按标签开头的选项原名/)
+  assert.match(section, /本例后果行[^\n]*finding-card\.md`「弹窗问题文字」/, '非评审弹窗没有引用本例后果行的写法')
   const planTier = tableRows(subsectionBody(section, '1. 规划档位确认'), PROMPT_OPTION_HEADER).map(row => `${optionNames(row[0])[0]}（${row[1]}）`)
   assert.deepEqual(planTier, ['确认（继续 apply）', '不确认（停止，重走受影响维度的评审）'])
 })
