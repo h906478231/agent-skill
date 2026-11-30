@@ -617,6 +617,15 @@ test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 
   assert.match(standard, /没有 MVP 锁时[^\n]*design\.md 中承诺的 MVP 范围/)
 })
 
+// add-progress-summary-column：propose 的 3 个副本在 proposal 产物规则中写一句话摘要行，进度视图的「做什么」列读这一行。
+test('一句话摘要：propose 的 3 个副本写出摘要行的格式、位置与云舟任务行的先后', async () => {
+  for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) {
+    const line = (await read(file)).split('\n').find(text => text.includes('`> 一句话：<本变更做什么，不超过 30 字>`'))
+    assert.ok(line, `${file} 缺少一句话摘要行规则`)
+    assert.match(line, /`## Why` 之前[^\n]*`云舟任务：<taskId>`[^\n]*之后/, `${file} 没有写摘要行的位置`)
+  }
+})
+
 test('范围约束：apply 两个副本写出 MVP 锁对比、不自行采纳评审内容与新写法查先例', async () => {
   for (const file of ['skills/openspec-apply-change/SKILL.md', 'claude/commands/opsx/apply.md']) {
     const text = await read(file)

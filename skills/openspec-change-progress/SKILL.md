@@ -1,6 +1,6 @@
 ---
 name: openspec-change-progress
-description: OpenSpec 进度视图：只读当前项目的 openspec/，为每个活跃变更输出一行分级、变更状态、阶段、任务勾选数、待决定条数、卡点与下一步命令，已归档变更只列名称与日期；两个以上变更已开始实现时提示同一检出只实现一个变更。阶段按 progress.mjs 的 RULES 常量顺序推导，分级、签字、证据、双轴评审与 verify 报告的指纹和结论字段读取门禁脚本 implementation-gate.mjs facts 的输出。用于会话开始、切换会话后接续变更前，回答「每个变更走到哪、卡在哪、下一步跑哪个命令」。输出终端表格，--json 供 agent 读取。不写变更目录，不解析 verify 报告（verify 结论由门禁脚本读取），不改变任何门禁。
+description: OpenSpec 进度视图：只读当前项目的 openspec/，为每个活跃变更输出一行做什么、分级、变更状态、阶段、任务勾选数、待决定条数、卡点与下一步命令，已归档变更只列名称与日期；两个以上变更已开始实现时提示同一检出只实现一个变更。阶段按 progress.mjs 的 RULES 常量顺序推导，分级、签字、证据、双轴评审与 verify 报告的指纹和结论字段读取门禁脚本 implementation-gate.mjs facts 的输出。用于会话开始、切换会话后接续变更前，回答「每个变更走到哪、卡在哪、下一步跑哪个命令」。输出终端表格，--json 供 agent 读取。不写变更目录，不解析 verify 报告（verify 结论由门禁脚本读取），不改变任何门禁。
 ---
 
 # OpenSpec 进度视图（Progress View）
@@ -13,7 +13,7 @@ description: OpenSpec 进度视图：只读当前项目的 openspec/，为每个
 
 - **只读**。不写变更目录，不运行写入 git 引用、索引与工作区的命令。门禁脚本计算实现指纹时向 git 对象库写入不可达对象，与门禁脚本的其他子命令相同，由 `git gc` 回收。
 - **推导规则只有一份**：`scripts/progress.mjs` 的 `RULES` 常量，按顺序判断，命中第一条就停。本文件不复制规则表，要了解某条规则时读该常量与它的中文注释。
-- **判定规则不在本 skill 中**。分级行、`Gate-Verdict` 行、签字行、切片证据、双轴评审与 verify 报告的指纹和结论字段，以及变更状态文件 `change-state.json` 的读取规则只在门禁脚本 `implementation-gate.mjs` 中实现，本 skill 只读 `facts` 子命令的 JSON。
+- **判定规则不在本 skill 中**。分级行、`Gate-Verdict` 行、签字行、切片证据、双轴评审与 verify 报告的指纹和结论字段，以及变更状态文件 `change-state.json` 的读取规则只在门禁脚本 `implementation-gate.mjs` 中实现，本 skill 只读 `facts` 子命令的 JSON。唯一例外是「做什么」列：直接读 `proposal.md` 的一句话摘要，只用于显示，不参与推导。
 - **verify 结论由门禁脚本读取，本 skill 不解析报告**。报告的 `Verify-Verdict` 为 `FAIL` 或 `Critical-Count` 大于 0 时，门禁 `archive` 有 `verify 报告：` 开头的阻断项，规则为 R10；报告有结论字段并且到了 R11 时，下一步为 `/opsx:archive <name>`。没有结论字段的旧报告，下一步仍写「先确认 `verification.md` 没有 CRITICAL」，由用户或 agent 打开报告确认。
 - **不放行任何门禁**。apply 前的签字校验仍按 `../openspec-technical-review/shared/apply-gate-check.md` 执行，归档前的阻断仍由 `/opsx:archive` 判断。
 
@@ -45,13 +45,14 @@ node <PROGRESS> [--json] [--gate <path>]   # 在项目目录中运行
 
 ## 如何阅读输出
 
-默认输出 Markdown 表格，列为变更、分级、变更状态、阶段、任务、待决定、卡点、下一步。卡点只写第一条，多于一条时附「（共 N 条）」。表格下方列出各变更的告警，再在「变更状态：」下列出暂缓变更的原因与时间、状态无法核验的变更与原因（原因按普通文本显示，转义换行、控制字符与表格分隔符）；两个以上未暂缓的变更已开始实现时输出一行「提示：」；最后一行写已归档变更数与最近一个。原样显示给用户，不改写。
+默认输出 Markdown 表格，列为变更、做什么、分级、变更状态、阶段、任务、待决定、卡点、下一步。卡点只写第一条，多于一条时附「（共 N 条）」。表格下方列出各变更的告警，再在「变更状态：」下列出暂缓变更的原因与时间、状态无法核验的变更与原因（原因按普通文本显示，转义换行、控制字符与表格分隔符）；两个以上未暂缓的变更已开始实现时输出一行「提示：」；最后一行写已归档变更数与最近一个。原样显示给用户，不改写。
 
 `--json` 输出 `{ root, active, implementing, archived, changeStateVersion }`。`implementing` 是已开始实现的变更名（阶段为 quality、verify、archive，或阶段为 apply 并且已有勾选任务），暂缓的历史变更仍在其中。除暂缓的变更外仍有两个以上时告诉用户：同一检出同一时间只实现一个变更，规则见 `../openspec-technical-review/shared/phases.md`「同一检出只实现一个变更」。这只是提示，不改变阶段与下一步，不阻断任何命令。`changeStateVersion` 只在每次成功读取的门禁都提供状态契约时为 `1`，否则为 `null`。`active` 中每个条目的字段：
 
 | 字段 | 读法 |
 |---|---|
 | `change`、`tier` | 变更名与分级（`L0`–`L3`、`MVP`、`null`）。`null` 表示 `overview.md` 没有可读的分级行 |
+| `summary` | 做什么：`proposal.md` 中 `> 一句话：` 之后的文字；没有这一行时取 `## What Changes` 的第一个列表项。超过 30 字时截断并以「…」结尾；读不到时为 `null`，表格显示「—」。只用于显示，不参与推导 |
 | `stage`、`rule` | 推导出的阶段与命中的规则编号（`R1`–`R11`）。要知道为什么是这个阶段，读 `RULES` 中该编号的注释 |
 | `tasks` | `{ done, total }`，与 `openspec list` 的勾选数相同 |
 | `blockers` | 命中规则的卡点，全部列出 |
