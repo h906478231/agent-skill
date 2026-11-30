@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "tigger-agent-skills",
+  "description": "agent-skills 仓库附带的 Claude Code 插件",
+  "owner": {
+    "name": "tigger"
+  },
+  "plugins": [
+    {
+      "name": "browser-bookmarks",
+      "source": "./plugins/browser-bookmarks",
+      "description": "记录和管理收藏的网页，支持导入 Chromium 系浏览器书签、HTML 书签文件与导出"
+    }
+  ]
+}

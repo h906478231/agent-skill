@@ -7,6 +7,7 @@
 ```
 skills/          跨 agent 通用能力（47 个），SKILL.md 标准格式
 claude/          Claude Code 专用资产（command / subagent），其他 agent 不支持
+plugins/         Claude Code 插件（browser-bookmarks：收藏网页管理），市场清单在 `.claude-plugin/marketplace.json`
 workflow/        云舟编排脚本（`.workflow.js`）与研发流程文档
 mcp-servers/     云舟平台 MCP 集成服务器
 scripts/         打包、引用校验、配置向导

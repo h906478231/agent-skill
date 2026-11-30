@@ -26,7 +26,7 @@
   "license": "Apache-2.0",
   "author": "tigger",
   "scripts": {
-    "test": "node scripts/run-tests.mjs verify test:handoff test:orchestration test:migration test:hook test:review-workflow test:gate test:autopilot test:ste test:change-model test:video test:recap test:progress test:consistency test:upstream test:runner",
+    "test": "node scripts/run-tests.mjs verify test:handoff test:orchestration test:migration test:hook test:review-workflow test:gate test:autopilot test:ste test:change-model test:video test:recap test:progress test:consistency test:upstream test:runner test:bookmarks",
     "test:orchestration": "node --test scripts/test-orchestration.mjs",
     "test:gate": "node scripts/run-shards.mjs 4 scripts/test-implementation-gate.mjs",
     "test:autopilot": "node scripts/run-shards.mjs 4 scripts/test-autopilot.mjs",
@@ -42,6 +42,7 @@
     "test:migration": "node --test scripts/test-migration.mjs",
     "test:handoff": "node --test scripts/test-stage-handoff.mjs",
     "test:runner": "node --test scripts/test-run-tests.mjs",
+    "test:bookmarks": "node --test plugins/browser-bookmarks/tests/bookmarks.test.mjs",
     "pack": "bash scripts/pack-skill.sh",
     "verify": "node scripts/verify-references.mjs"
   },
