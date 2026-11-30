@@ -175,14 +175,20 @@ function atomic(root, file, body) {
 }
 
 const numberedHeader = line => line.replace(/^##\s+(?:\d+\.\s*)?/, '').trim()
-function* unfencedIndices(lines) {
+/** 结束行只能是同类标记、长度不短于起始标记，其后只有空白；带语言标记的行仍在代码块内。 */
+function* unfencedIndices(lines, state = {}) {
   let fence = null
   for (let i = 0; i < lines.length; i++) {
+    if (fence) {
+      const closing = /^\s*(`{3,}|~{3,})\s*$/.exec(lines[i])?.[1]
+      if (closing?.[0] === fence[0] && closing.length >= fence.length) fence = null
+      continue
+    }
     const marker = /^\s*(`{3,}|~{3,})/.exec(lines[i])?.[1]
-    if (fence) { if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = null; continue }
     if (marker) { fence = marker; continue }
     yield i
   }
+  state.open = fence !== null
 }
 /** 只认明确的二级节，保留行而不拆分叙述正文；标题示例不能充当实际报告。 */
 function section(body, matches) {
@@ -804,8 +810,14 @@ function planNumber(body, key, label) {
 
 function readPlanVersion(body, label) {
   const lines = (body ?? '').split('\n')
-  const isHeader = ([name, sha]) => /^(?:文件|路径|规划文件)$/.test(name) && /SHA-256/i.test(sha ?? '')
-  const headers = [...lines.keys()].filter(i => /^\s*\|.*\|\s*$/.test(lines[i]) && isHeader(cells(lines[i])))
+  // 按结构识别：两列表头、紧随分隔行、第二列为原始 SHA-256；首列标题不限用词。
+  const isTable = line => /^\s*\|.*\|\s*$/.test(line ?? '')
+  const isHeader = i => {
+    const header = cells(lines[i])
+    const divider = isTable(lines[i + 1]) ? cells(lines[i + 1]) : []
+    return header.length === 2 && /SHA-256/i.test(header[1]) && divider.length === 2 && divider.every(cell => dividerCell.test(cell))
+  }
+  const headers = [...lines.keys()].filter(i => isTable(lines[i]) && isHeader(i))
   requireThat(headers.length > 0, `${label}缺少逐文件 SHA-256 表`)
   requireThat(headers.length === 1, `${label}有多张逐文件 SHA-256 表`)
   const [start] = headers
@@ -855,6 +867,22 @@ function legacyReviewRound(summary) {
   const [round] = rounds
   return rounds.size === 1 && Number.isSafeInteger(round) ? round : null
 }
+const calendarDate = value => {
+  const [year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '')?.slice(1).map(Number) ?? []
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return year !== undefined && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+function legacyReviewDate(summary, round) {
+  // 只取首部与本轮轮次同写的标题日期或日期字段；缺失、无效或有冲突时不推断先后。
+  const preamble = unfencedBody(summary).split(/^##[ \t]+/m, 1)[0]
+  const dates = [
+    ...[...preamble.matchAll(/^# [^\n]*?[（(]\s*R([1-9]\d*)\s*[，,]\s*([^）)\s]+)\s*[）)]/gm)].filter(match => Number(match[1]) === round).map(match => match[2]),
+    ...[...preamble.matchAll(/^[-*> \t]*(?:评审日期|日期)[:：][ \t]*([^\s。；，,]*)/gm)].map(match => match[1]),
+  ]
+  const unique = new Set(dates)
+  const [date] = unique
+  return unique.size === 1 && calendarDate(date) ? date : null
+}
 
 function planCheck(path) {
   const { path: root } = active(path)
@@ -863,6 +891,10 @@ function planCheck(path) {
   if (summaryBytes === null) return result
   const summary = summaryBytes.toString('utf8')
   try {
+    // 代码块延伸到文件末尾时无法确定正式记录的范围，不把读不到的登记当作没有登记。
+    const fences = {}
+    for (const _ of unfencedIndices(summary.split('\n'), fences));
+    requireThat(!fences.open, '评审汇总有未结束的代码块，无法确认正式记录范围')
     checkReviewed(root, summary)
     const input = planSections(section(summary, h => h.endsWith('评审输入版本')).body).top
     const record = readPlanVersion(input, '评审输入版本')
@@ -879,11 +911,13 @@ function planCheck(path) {
     const { rows, last } = planRegistrations(top)
     requireThat(!base || rows.some(row => Number(row[0]) === base), `登记基线序号 ${base} 没有对应登记行`)
     const round = base === null ? legacyReviewRound(summary) : null
+    const reviewDate = round === null ? null : legacyReviewDate(summary, round)
     const selected = rows.filter(row => {
       if (base !== null) return Number(row[0]) > base
       const registeredRound = /^R([1-9]\d*)$/.exec(row[2])
       const number = Number(registeredRound?.[1])
-      return round !== null && Number.isSafeInteger(number) && number > round
+      if (round === null || !Number.isSafeInteger(number)) return false
+      return number > round || (number === round && reviewDate !== null && calendarDate(row[1]) && row[1] > reviewDate)
     })
     const designChanges = selected.filter(row => row[5] === '方案变更')
     requireThat(!designChanges.length, `方案变更登记：${designChanges.map(row => `#${row[0]}`).join('、')}；请重走受影响维度`)

@@ -15,19 +15,23 @@
 - `1`: `verdict === 'NEED_CONFIRM'` or `verdict === 'BLOCKED'`, with the JSON still on stdout
 - `1` with the reason on stderr and no JSON on stdout: invalid arguments, or the change directory cannot be read as an active change directory
 
+When finding sections or reading version fields and tables, `plan-check` SHALL ignore fenced code blocks. A closing line SHALL use the same marker character as its opening fence, have at least as many markers, and have only whitespace following the markers. A marker followed by a language tag SHALL NOT close the block. This rule SHALL apply to both backtick and tilde fences.
+
 `plan-check` SHALL execute the checks in order:
 
 1. When `<changeRoot>/review-summary.md` does not exist, return `applicable: false`, `verdict: 'PASS'`.
 2. Block when the summary has a pending withdrawal, when the last `Gate-Verdict` row is not `READY_FOR_HUMAN_APPROVAL`, or when the signature is blank, using the same rules as `admit`.
-3. Read the「评审输入版本」section (heading ending with `评审输入版本`) only up to its first level-3 heading, so that history subsections are not read as the current review input. Require a per-file table with relative paths and 64-character hexadecimal original SHA-256 values. Read the optional `任务内容 SHA-256` and the optional `登记基线序号`. Block when the per-file table is missing or a value is invalid.
+3. Read the「评审输入版本」section (level-2 heading ending with `评审输入版本`) only up to its first level-3 heading outside fenced code, or the end of the section, whichever comes first. Identify the per-file table by its two-column Markdown table structure, with a delimiter row and a second column for the original SHA-256; the first column title SHALL NOT be used to restrict the match. Require at least one data row. Each data row SHALL have a relative planning path (`proposal.md`, `design.md`, `tasks.md`, or a path under `specs/`, with no empty, `.` or `..` segment or backslash) and a 64-character hexadecimal original SHA-256 value. Read the optional `任务内容 SHA-256` and the optional `登记基线序号`. Block when the table is missing, more than one candidate table is present, a path is repeated, or a value is invalid. Tables inside fenced blocks, history subsections or other sections SHALL NOT count as candidates.
 4. Build the comparison file set as the union of the files listed in「评审输入版本」and the currently existing `proposal.md`, `design.md`, `tasks.md` and all regular files under `specs/`.
-5. Read the 7-column registration table in「定稿与签字后修改」only up to its first level-3 heading. Require strictly increasing positive integer sequence numbers. When `登记基线序号` is non-zero, require a row with that sequence number. Select the rows with a sequence number greater than `登记基线序号`. Block when any selected row has `规划档位 = 方案变更`, even when the file hashes match.
+5. Read the 7-column registration table in「定稿与签字后修改」only up to its first level-3 heading outside fenced code. Require strictly increasing positive integer sequence numbers. When `登记基线序号` is non-zero, require a row with that sequence number. When `登记基线序号` exists, select the rows with a higher sequence number, regardless of date. If the summary has no `登记基线序号`, select only rows whose timing relative to the review input is established: a later round than the current review round, or the same round with an explicit valid calendar date strictly later than the explicit valid review date. The current round and review date SHALL come from the unfenced summary preamble, not the finalized round or prior sections. The review date SHALL come from the title with the round or an explicit review date field. The registration date SHALL come from the row. For this comparison the dates SHALL use `YYYY-MM-DD`. If either date is missing, invalid or ambiguous, or the dates are equal, do not infer the order of same-round rows. Do not select rows whose round is unknown, ambiguous, or earlier. Block when any selected row has `规划档位 = 方案变更`, even when the file hashes match.
 6. Compare the current file hashes with「评审输入版本」. A file present on only one side counts as changed. When `tasks.md` exists on both sides and the original SHA-256 values differ, treat `tasks.md` as unchanged only when「评审输入版本」has a valid `任务内容 SHA-256` equal to the current `taskContent` value. When no file has changed, return `verdict: 'PASS'` without rows to confirm.
-7. When a file has changed and the summary has no `登记基线序号`, block, because the rows after the review input cannot be identified.
-8. When a file has changed, read the last level-3 subsection of「定稿与签字后修改」whose heading starts with `已核对版本`. Require its file set and per-file SHA-256 to match the current files (with the same `tasks.md` rule as step 6), and require its `已核对登记的最后序号` to equal the last sequence number in the registration table. Block when the subsection is missing, incomplete, or does not match.
+7. When a file has changed and the summary has no `登记基线序号`, block. The fallback based on rounds and dates does not establish an exact version for a substantive difference.
+8. When a file has changed, read the last level-3 subsection of「定稿与签字后修改」whose heading starts with `已核对版本`. Apply the same per-file table validation as in step 3 within this subsection. Require its file set and per-file SHA-256 to match the current files (with the same `tasks.md` rule as step 6), and require its `已核对登记的最后序号` to equal the last sequence number in the registration table. Block when the subsection is missing, incomplete, or does not match.
 9. When all checks pass and a file has changed, return `verdict: 'NEED_CONFIRM'` and `rowsToConfirm` with all 7 cells of each selected row.
 
 `plan-check` SHALL NOT read or check the condition list. `admit` checks the condition status.
+
+The legacy-summary checks and scenarios in this requirement describe direct `plan-check` invocations only. This requirement SHALL NOT change apply routing. Apply SHALL use `plan-check` for the modern path with a valid registration baseline. Verifiable legacy summaries SHALL retain the existing planning check and its stopping conditions. Both paths SHALL use the original snapshot with `admit` before the first write when their respective checks pass. A direct `plan-check` result SHALL NOT replace the legacy apply check or count as admission.
 
 #### Scenario: Change without review-summary.md passes immediately
 - **WHEN** `plan-check` runs on a change directory that has no `review-summary.md`
@@ -60,6 +64,38 @@
 #### Scenario: Verified non-design-change diff returns NEED_CONFIRM
 - **WHEN** `design.md` changed after the review input, a `条件落点` row after `登记基线序号` records the change, and the last「已核对版本」matches the current files and the last sequence number
 - **THEN** `plan-check` exits with code `1` and returns `verdict: "NEED_CONFIRM"` with `rowsToConfirm` containing that row
+
+#### Scenario: Fence-like lines in examples do not end fenced blocks
+- **WHEN** a fenced example before the formal version table contains a line with a same-length marker and a language tag, followed by a heading, a version field and an example table
+- **AND** the block ends with a valid closing line and the formal record matches the unchanged planning files
+- **THEN** `plan-check` exits with code `0` and returns `verdict: "PASS"` for either marker character
+- **AND** removing the formal table makes it exit with code `1` and return `verdict: "BLOCKED"` rather than using the example table
+
+#### Scenario: Single structurally valid table with a legacy header passes
+- **WHEN** the sole formal version table has `规划输入` as its first column title, the second column gives the original SHA-256 values, those values match the current planning files, and the signed summary has no applicable design-change row
+- **THEN** `plan-check` exits with code `0` and returns `verdict: "PASS"` with an empty `rowsToConfirm`
+
+#### Scenario: Multiple current version tables block
+- **WHEN** two structurally valid per-file tables are in the current review input body, using `文件` and `规划输入` as first column titles and giving different hashes for the same path
+- **THEN** `plan-check` exits with code `1` and returns `verdict: "BLOCKED"` because it found multiple version tables
+
+#### Scenario: Invalid paths and hashes in a legacy header table block
+- **WHEN** a candidate version table uses a legacy first column title and a data row has an absolute path, a path outside the planning file set, a repeated path, or a value other than a 64-character hexadecimal SHA-256 hash
+- **THEN** `plan-check` exits with code `1` and returns `verdict: "BLOCKED"`
+
+#### Scenario: A matching table outside the review input is insufficient
+- **WHEN** the signed summary has no table in the current review input body and has a matching table in a history subsection or under another level-2 heading
+- **THEN** `plan-check` exits with code `1` and returns `verdict: "BLOCKED"` because the current version table is missing
+
+#### Scenario: Later dated same-round design change blocks a legacy summary
+- **WHEN** the signed summary has no `登记基线序号`, its preamble records R2 and review date `2026-11-27`, and the R2 registration row #1 has date `2026-11-28` and `规划档位 = 方案变更`
+- **AND** all planning hashes match
+- **THEN** `plan-check` exits with code `1` and returns `verdict: "BLOCKED"` naming row #1
+
+#### Scenario: Uncertain same-round registration is not treated as later
+- **WHEN** the signed summary has no `登记基线序号`, the planning files match, and a same-round `方案变更` row has the same date or an order that cannot be established from valid, unambiguous dates
+- **THEN** that row alone does not block `plan-check`, which exits with code `0` and returns `verdict: "PASS"` with an empty `rowsToConfirm`
+- **AND** a substantive edit to a planning file still makes the command exit with code `1` and return `verdict: "BLOCKED"`
 
 ### Requirement: plan-check SHALL compute the task content SHA-256 with the snapshot function
 
