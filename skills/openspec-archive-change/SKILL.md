@@ -67,7 +67,7 @@ Archive a completed change in the experimental workflow.
    - If changes needed: "Sync now (recommended)", "Archive without syncing"
    - If already synced: "Archive now", "Sync anyway", "Cancel"
 
-   只预览差异并取得本次选择，保留已确认的增量及主规格写前与目标版本，不写主规格。跳过且仍有差异时记用户理由。见 `../openspec-technical-review/shared/phase6-verification.md`「归档后同步与独立同步」。
+   只预览差异并取得本次选择，保留已确认的增量及主规格写前与目标版本，不写主规格。跳过且仍有差异时记用户理由。问题文字按 `../openspec-technical-review/shared/user-prompt-contract.md`「预拟草稿规则」写出预拟的跳过理由，选项标签按其「非评审弹窗选项后果表」写。见 `../openspec-technical-review/shared/phase6-verification.md`「归档后同步与独立同步」。
 
 5. **在同一次保护内最后复核并移动**
 

@@ -65,7 +65,7 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
    - 修改新增一个能力（`specs/` 下新的 capability）；
    - 修改新增一个顶层模块（如迁移模块、新服务）。
 
-   选项固定为「创建变更（推荐）」和「继续当前变更」。选「创建变更」时，不写入扩展部分，建议 `/opsx:propose <新变更名>`，只在当前变更中保留与原范围相关的修改。两种选择都追加到变更目录的 `discussion-log.md`（格式见 `../openspec-discussion-sync/SKILL.md`）：日期、触发条件（数字或新增的能力 / 模块）、用户选择。阈值只用于提示，不阻断。
+   选项固定为「创建变更（推荐）」和「继续当前变更」。选项标签按 `../openspec-technical-review/shared/user-prompt-contract.md`「非评审弹窗选项后果表」写。选「创建变更」时，不写入扩展部分，建议 `/opsx:propose <新变更名>`，只在当前变更中保留与原范围相关的修改。两种选择都追加到变更目录的 `discussion-log.md`（格式见 `../openspec-discussion-sync/SKILL.md`）：日期、触发条件（数字或新增的能力 / 模块）、用户选择。阈值只用于提示，不阻断。
 
 5. **Confirm and apply, one artifact at a time**
    - Show each proposed revision and why. Write only after the user confirms.
@@ -79,7 +79,7 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
 
    **受保护的规划登记**：与汇总登记同批写入的规划先准备候选；用户确认后通过 `../openspec-technical-review/scripts/review-write.mjs` 的 `publish` 一次完成，不直接修改文件。按技术评审 `gate-policy.md` 第 4 节复核版本、先阻断，再替换规划与汇总。
 
-   **规划登记（本仓自加）** —— 对首次定稿前已选修复的条件落点、运行假设的变更以及定稿后的规划修改，按 `../openspec-technical-review/shared/gate-policy.md` 第 5 节新增一行登记，写明规划档位；与规划通过共用入口同批写入。写入前保留修改前内容；写入后按第 5 节逐处对照全部差异与登记，核对通过才记录已核对版本。只在本次登记了方案变更时，在 `tasks.md` 写「规划更新内容仍待技术评审和人工确认」，并提示重走受影响维度；不修改签字行。运行假设按 `../openspec-explore/shared/operating-assumptions.md` 判定修改方向：放宽（含同批既有收窄又有放宽或方向无法判断）时，该批相关修改均登记为方案变更，优先于条件落点；保持 `BLOCKED`，全量重审前不得定稿。措辞与收窄只能由用户选择：请用户选择时显示原值、新值与所依据的方向判据行；措辞登记为措辞，收窄登记为范围收窄（修复 Major 且不超出条件原文时为条件落点），不重走；登记行「说明」的写法见 `../openspec-explore/shared/operating-assumptions.md`「修改运行假设」。首次定稿前按原条件逐处核对并记已核对版本，不填写定稿轮，不替换原始评审输入与登记基线。
+   **规划登记（本仓自加）** —— 对首次定稿前已选修复的条件落点、运行假设的变更以及定稿后的规划修改，按 `../openspec-technical-review/shared/gate-policy.md` 第 5 节新增一行登记，写明规划档位；与规划通过共用入口同批写入。写入前保留修改前内容；写入后按第 5 节逐处对照全部差异与登记，核对通过才记录已核对版本。只在本次登记了方案变更时，在 `tasks.md` 写「规划更新内容仍待技术评审和人工确认」，并提示重走受影响维度；不修改签字行。运行假设按 `../openspec-explore/shared/operating-assumptions.md` 判定修改方向：放宽（含同批既有收窄又有放宽或方向无法判断）时，该批相关修改均登记为方案变更，优先于条件落点；保持 `BLOCKED`，全量重审前不得定稿。措辞与收窄只能由用户选择：请用户选择时显示原值、新值与所依据的方向判据行，问题文字与选项按 `../openspec-technical-review/shared/user-prompt-contract.md` 写；措辞登记为措辞，收窄登记为范围收窄（修复 Major 且不超出条件原文时为条件落点），不重走；登记行「说明」的写法见 `../openspec-explore/shared/operating-assumptions.md`「修改运行假设」。首次定稿前按原条件逐处核对并记已核对版本，不填写定稿轮，不替换原始评审输入与登记基线。
 
    **STE 检查（本仓自加，非上游原文）** —— 修改产物后运行 `node <STE> check <changeRoot>`（`<STE>` = `../openspec-ste/scripts/ste-lint.mjs`，相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-ste/scripts/ste-lint.mjs`），按 `../openspec-ste/shared/gate-check.md` 的「Update」列处理结果；找不到脚本时在输出中写明「STE 检查已跳过：未找到 openspec-ste（<原因>）」，不得静默跳过。
 

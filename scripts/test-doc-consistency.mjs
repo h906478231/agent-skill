@@ -1716,3 +1716,165 @@ test('问题卡片：quality 命令镜像与流程文档引用 finding-card.md�
     for (const sentence of CARD_BASE_SENTENCES) assert.ok(!text.includes(sentence), `${file} 复制了基础句：${sentence}`)
   }
 })
+
+/**
+ * 用户提问与手写提示（add-user-prompt-contract）。
+ * 签署字段的手写操作卡、分档核对句、预拟草稿与 8 类非评审弹窗的选项后果只在 user-prompt-contract.md 定义；其他文件只写引用。
+ */
+const USER_PROMPT_CONTRACT = 'skills/openspec-technical-review/shared/user-prompt-contract.md'
+const USER_PROMPT_SECTIONS = ['手写操作卡', '分档核对句表', '预拟草稿规则', '非评审弹窗选项后果表']
+const SIGN_OFF_CARD_LINES = ['【需你亲自修改文件，聊天回复无效】', '文件与位置：', '预查参考值：', '保存文件后运行：']
+const SIGN_OFF_FIELDS = ['Technical Review Approved', '## 变更终点', '确认人', 'Storyboard Approved']
+const SIGN_OFF_TARGETS = ['review-summary.md', 'tasks.md', 'evidence/*.md', 'video/storyboard.md']
+// 4 处签署字段所在的规则文件与命令镜像。
+const SIGN_OFF_REFERRERS = [
+  'skills/openspec-technical-review/SKILL.md',
+  'skills/openspec-technical-review/shared/apply-gate-check.md',
+  'skills/openspec-apply-change/shared/post-implementation-changes.md',
+  'skills/openspec-apply-change/shared/slice-evidence.md',
+  'skills/openspec-explainer-video/SKILL.md',
+  'claude/commands/opsx/review.md',
+  'claude/commands/opsx/apply.md',
+  'claude/commands/opsx/video.md',
+]
+
+test('用户提问契约：user-prompt-contract.md 有 4 节，手写操作卡固定 4 行并覆盖 4 处签署字段', async () => {
+  const contract = await read(USER_PROMPT_CONTRACT)
+  for (const heading of USER_PROMPT_SECTIONS) sectionBody(contract, heading)
+  const card = sectionBody(contract, '手写操作卡')
+  const format = card.split('```text\n')[1]?.split('```')[0]
+  assert.ok(format, '手写操作卡缺少 text 代码块写出的 4 行格式')
+  assert.deepEqual(format.trim().split('\n').map(line => line.split('<')[0]), SIGN_OFF_CARD_LINES)
+  for (const field of SIGN_OFF_FIELDS) assert.ok(card.includes(field), `手写操作卡缺少签署字段：${field}`)
+  assert.match(card, /`git config user\.name`/)
+  assert.ok(card.includes('本机未设置 git 用户名，请填你的名字'), '手写操作卡缺少用户名为空时的写法')
+  assert.match(card, /40 位提交 SHA/)
+  assert.match(card, /8 位哈希/)
+  for (const command of ['/opsx:apply <变更名>', '/opsx:verify <变更名>', '/opsx:video <变更名>']) assert.ok(card.includes(command), `手写操作卡缺少下一步命令：${command}`)
+})
+
+test('用户提问契约：手写操作卡只在对话输出，不写入目标产物，全文不含独立成行的签字行', async () => {
+  const contract = await read(USER_PROMPT_CONTRACT)
+  const card = sectionBody(contract, '手写操作卡')
+  assert.match(card, /只在对话回复中输出/)
+  const boundary = card.split('\n').find(line => line.includes('只在对话回复中输出'))
+  for (const target of SIGN_OFF_TARGETS) assert.ok(boundary.includes(`\`${target}\``), `不写入的产物缺少：${target}`)
+  assert.match(card, /聊天回复不能代替/)
+  const standalone = contract.split('\n').filter(line => /^[\s>*-]*`?Technical Review Approved:/.test(line))
+  assert.deepEqual(standalone, [], 'user-prompt-contract.md 有独立成行的签字行')
+  assert.match(card, /把最后一节 `Technical Review Approved: __________` 的下划线改为/)
+})
+
+test('用户提问契约：4 处签署字段的规则文件与命令镜像引用手写操作卡，不复制格式', async () => {
+  for (const file of SIGN_OFF_REFERRERS) {
+    const text = await read(file)
+    assert.match(text, /user-prompt-contract\.md/, `${file} 没有引用 user-prompt-contract.md`)
+    assert.match(text, /手写操作卡/, `${file} 没有写出手写操作卡`)
+    for (const line of SIGN_OFF_CARD_LINES) assert.ok(!text.includes(line), `${file} 复制了手写操作卡：${line}`)
+  }
+})
+
+const TIER_CHECK_SENTENCES = [
+  ['规划档位', '`措辞`', '请核对本次只修改用词、错别字或排版，需求、场景、决策与任务的含义不变。'],
+  ['规划档位', '`条件落点`', '请核对本次只写入评审已列的条件或你已选的处理，没有增加条件原文之外的新设计。'],
+  ['规划档位', '`范围收窄`', '请核对本次只删除需求、场景或任务（或收窄运行假设），保留部分不再引用删除的内容。'],
+  ['修改档位', '`等价`', '请核对本次代码修改不改变输入、输出、数据写入、外部调用与异常路径。'],
+  ['运行假设方向', '`措辞`', '请核对修改前后的使用人数、签字人关系、威胁模型与规模上限含义不变。'],
+  ['运行假设方向', '`收窄`', '请核对新假设允许的每种使用情况在旧假设下都允许。'],
+]
+const DRAFT_POINTS = [
+  '技术评审定稿前询问开放 Major',
+  '技术评审第 3 轮起收敛检查询问',
+  '技术评审第 1、2 轮存在开放 Blocker 的停驻提示',
+  '修改运行假设选择方向弹窗',
+  '归档存在主规格差异时的同步确认弹窗',
+]
+// 非评审弹窗：选项后果表的小节、选项清单所在的规则文件，以及规则文件中紧接选项清单之前的文字。
+const PROMPT_OPTION_SOURCES = [
+  ['1. 规划档位确认', 'skills/openspec-technical-review/shared/apply-gate-check.md', '规划档位确认的选项为'],
+  ['2. 运行假设方向', OPERATING_ASSUMPTIONS, '选择方向的选项为'],
+  ['3. 实现后修改确认', CHANGE_RULES, '等价确认的选项为'],
+  ['4. 定稿前修 Blocker 减法对比', `${REVIEW_RULES}/gate-policy.md`, '并列展示'],
+  ['5. 范围扩展拆分', 'skills/openspec-update-change/SKILL.md', '选项固定为'],
+  ['6. 发布前四问', 'skills/openspec-propose/shared/task-slicing.md', '发布前四问确认的选项为'],
+  ['7. 归档：主规格差异同步', 'skills/openspec-archive-change/SKILL.md', 'If changes needed:'],
+  ['7. 归档：云舟任务完成', 'skills/openspec-archive-change/shared/yunzhou-task-completion.md', '已登记的代码提交数；选项为'],
+  ['7. 归档：云舟任务未登记提交', 'skills/openspec-archive-change/shared/yunzhou-task-completion.md', '再用 AskUserQuestion 询问，选项为'],
+  ['8. 视频在线语音确认', 'skills/openspec-explainer-video/SKILL.md', '在线语音确认的选项为'],
+]
+// 分档确认、预拟草稿与 8 类弹窗所在的规则文件、命令镜像与流程文档。
+const PROMPT_RULE_REFERRERS = [
+  `${REVIEW_RULES}/apply-gate-check.md`,
+  OPERATING_ASSUMPTIONS,
+  'skills/openspec-update-change/SKILL.md',
+  'skills/openspec-propose/SKILL.md',
+  'skills/openspec-propose/shared/task-slicing.md',
+  'claude/commands/opsx/update.md',
+  'claude/commands/opsx/propose.md',
+  'skills/openspec-apply-change/SKILL.md',
+  CHANGE_RULES,
+  'skills/openspec-archive-change/SKILL.md',
+  'skills/openspec-archive-change/shared/yunzhou-task-completion.md',
+  'skills/openspec-explainer-video/SKILL.md',
+  'claude/commands/opsx/archive.md',
+  PROCESS_DOC,
+]
+const PROMPT_OPTION_HEADER = '| 选项 | 选完后的下一步 |'
+
+/** 取 locator 之后到第一个「。」或换行为止的文字中用「」或 "" 包住的选项名，去掉「（推荐）」与「 (recommended)」。 */
+function optionsAfter(text, locator, file) {
+  const at = text.indexOf(locator)
+  assert.ok(at >= 0, `${file} 缺少：${locator}`)
+  const clause = text.slice(at + locator.length).split(/。|\n/)[0]
+  return [...clause.matchAll(/「([^」]+)」|"([^"]+)"/g)].map(match => (match[1] ?? match[2]).replace(/（推荐）$| \(recommended\)$/, ''))
+}
+
+test('用户提问契约：分档核对句表 6 行与规格一致，预拟草稿规则覆盖 5 处交互点', async () => {
+  const contract = await read(USER_PROMPT_CONTRACT)
+  const tiers = tableRows(sectionBody(contract, '分档核对句表'), '| 分类 | 档位或方向 | 分档核对句 |')
+  assert.deepEqual(tiers, TIER_CHECK_SENTENCES)
+  const tierBody = sectionBody(contract, '分档核对句表')
+  for (const target of ['完整登记行与关联条件原文', '修改文件与修改摘要', '原值、新值与所依据的方向判据行']) assert.ok(tierBody.includes(target), `分档核对句表缺少核对内容：${target}`)
+  const drafts = tableRows(sectionBody(contract, '预拟草稿规则'), '| 交互点 | 预拟草稿包含的字段 | 用户直接点选时写入哪里 |')
+  assert.deepEqual(drafts.map(row => row[0]), DRAFT_POINTS)
+  const draftBody = sectionBody(contract, '预拟草稿规则')
+  assert.match(draftBody, /直接点选[^\n]*按问题文字中的草稿写入/)
+  assert.match(draftBody, /自填文字[^\n]*用用户的输入代替草稿/)
+  assert.match(draftBody, /草稿不写入签署字段/)
+})
+
+test('用户提问契约：非评审弹窗选项后果表与 8 类弹窗所在规则文件的选项清单相同', async () => {
+  const section = sectionBody(await read(USER_PROMPT_CONTRACT), '非评审弹窗选项后果表')
+  const headings = [...section.matchAll(/^### (.+)$/gm)].map(match => match[1])
+  assert.deepEqual(headings, PROMPT_OPTION_SOURCES.map(([heading]) => heading))
+  for (const [heading, file, locator] of PROMPT_OPTION_SOURCES) {
+    const rows = tableRows(subsectionBody(section, heading), PROMPT_OPTION_HEADER)
+    for (const row of rows) assert.ok(row[1], `「${heading}」的 ${row[0]} 没有写选完后的下一步`)
+    const contractOptions = rows.flatMap(row => optionNames(row[0])).sort()
+    const ruleOptions = optionsAfter(await read(file), locator, file).sort()
+    assert.deepEqual(contractOptions, ruleOptions, `非评审弹窗「${heading}」的选项与 ${file} 不同`)
+  }
+  assert.match(section, /`<选项原名>（<选完后的下一步>）`/)
+  assert.match(section, /`<选项原名>（推荐：<选完后的下一步>）`/)
+  assert.match(section, /按标签开头的选项原名/)
+  const planTier = tableRows(subsectionBody(section, '1. 规划档位确认'), PROMPT_OPTION_HEADER).map(row => `${optionNames(row[0])[0]}（${row[1]}）`)
+  assert.deepEqual(planTier, ['确认（继续 apply）', '不确认（停止，重走受影响维度的评审）'])
+})
+
+test('用户提问契约：分档确认、预拟草稿与 8 类弹窗的规则文件引用事实源，不复制表格', async () => {
+  for (const file of PROMPT_RULE_REFERRERS) {
+    const text = await read(file)
+    assert.match(text, /user-prompt-contract\.md/, `${file} 没有引用 user-prompt-contract.md`)
+    for (const [, , sentence] of TIER_CHECK_SENTENCES) assert.ok(!text.includes(sentence), `${file} 复制了分档核对句：${sentence}`)
+    assert.ok(!text.includes(PROMPT_OPTION_HEADER), `${file} 复制了选项后果表`)
+  }
+  const policy = await read(`${REVIEW_RULES}/gate-policy.md`)
+  assert.match(policy.split('\n## 5. ')[1].split('\n## 6. ')[0], /user-prompt-contract\.md`「预拟草稿规则」/, 'gate-policy.md 第 5 节没有引用预拟草稿规则')
+  assert.match(policy.split('\n## 6. ')[1].split('\n## ')[0], /user-prompt-contract\.md`「预拟草稿规则」/, 'gate-policy.md 第 6 节没有引用预拟草稿规则')
+  const step3 = (await read('skills/openspec-technical-review/SKILL.md')).split('### Step 3 —')[1].split('\n## ')[0]
+  assert.match(step3, /第 1、2 轮[^\n]*user-prompt-contract\.md`「预拟草稿规则」/, '技术评审 Step 3 没有为第 1、2 轮停驻提示引用预拟草稿规则')
+  const quality = (await read(QUALITY_SKILL)).split('\n## 前置\n')[1].split('\n## ')[0]
+  assert.match(quality.split('\n4. ')[1].split('\n5. ')[0], /user-prompt-contract\.md/, '质量评审前置第 4 步没有引用 user-prompt-contract.md')
+  const gate = await read(`${REVIEW_RULES}/apply-gate-check.md`)
+  assert.match(gate.split('\n').find(line => line.includes('`NEED_CONFIRM`（退出码 1）')), /user-prompt-contract\.md`「分档核对句表」/, 'apply-gate-check.md 的 NEED_CONFIRM 没有引用分档核对句表')
+})
