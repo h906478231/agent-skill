@@ -178,11 +178,21 @@ test('评审汇总写定稿轮、登记表与两种任务 SHA-256', async () => 
   assert.ok(summaryPrompt.indexOf('定稿与签字后修改') < summaryPrompt.indexOf('人工确认区'))
 })
 
+test('目标关系：角色提示词要求前缀，汇总提示词核对前缀且不计入裁决', async () => {
+  const { reviewPrompts, summaryPrompt } = await run({ change: 'demo', level: 'L1' })
+  assert.ok(reviewPrompts.length > 0)
+  for (const prompt of reviewPrompts) assert.match(prompt, /目标关系前缀[^\n]*\[目标 N\][^\n]*\[原有\][^\n]*\[不命中\][^\n]*硬规则 5/)
+  assert.match(summaryPrompt, /未闭环 Blocker[^\n]*不含[^\n]*\[不命中\][^\n]*\[原有\]/)
+  assert.match(summaryPrompt, /核对目标关系前缀[^\n]*补正/)
+})
+
 test('评审汇总仅从第 3 轮起写五列收敛检查', async () => {
   const { summaryPrompt } = await run({ change: 'demo', level: 'L1' })
   assert.match(summaryPrompt, /收敛检查[^\n]*第 3 轮起/)
   assert.match(summaryPrompt, /轮次 \| 纳入维度数 \| 新增 Blocker \| 新增 Major \| 开放 Blocker/)
   assert.match(summaryPrompt, /第 1、2 轮不写/)
+  assert.doesNotMatch(summaryPrompt, /继续修复/)
+  assert.match(summaryPrompt, /第 3 轮[^\n]*冻结方案/)
   assert.match(summaryPrompt, /gate-policy\.md 第 6 节/)
   assert.ok(summaryPrompt.indexOf('收敛检查') < summaryPrompt.indexOf('人工确认区'))
 })
@@ -715,6 +725,24 @@ test('撤销恢复：两处状态须开放，重算全部纳入维度且保留�
   assert.match(summary, /\| C01 .*\|\s*\| 待处理 \|/)
   assert.doesNotMatch(summary, /SEC-01.*R1:SEC-01:1/)
   assert.match(summary, /^Gate-Verdict: BLOCKED$/m)
+})
+
+test('撤销恢复：前缀为原有的 Blocker 不使维度打回，没有前缀的仍打回', t => {
+  for (const [impact, conclusion, reason] of [['[原有] 记录丢失', '有条件通过', '开放 Major 待条件处理'], ['记录丢失', '打回', '仍有开放 Blocker']]) {
+    const row = original.replace('| 记录丢失 |', `| ${impact} |`)
+    const accepted = acceptedReport.replaceAll(original, row)
+    const f = writerFixture(t, accepted)
+    f.put('review-summary.md', `## 4. 门禁裁决\n\n旧结论\n\n## 5. 各维度结论一览表\n\n| 维度 | 结论 | Blocker | Major | Minor | 本轮范围 |\n|---|---|---|---|---|---|\n| 安全 | 通过 | 0 | 0 | 0 | 重审 |\n\n## 人工确认区\n\n${blocked.split('\n\n')[1]}`)
+    const request = { role: 'security', id: 'SEC-01', decision: 'R1:SEC-01:1', actor: '用户', reason: '已复核', date: '2026-11-25' }
+    assert.equal(f.command('withdraw', { expected: f.snapshot(), ...request }).code, 0)
+    const result = f.command('recover', { expected: f.snapshot(), ...request, roles: ['security'] })
+    assert.equal(result.code, 0, result.text)
+    const summary = f.get('review-summary.md')
+    assert.match(summary, new RegExp(`\\| 安全 \\| ${conclusion} \\| 1 \\| 0 \\| 0 \\|`), impact)
+    assert.ok(summary.includes(reason), `${impact}：门禁原因缺少「${reason}」`)
+    if (conclusion !== '打回') assert.ok(!summary.includes('仍有开放 Blocker'), impact)
+    assert.match(summary, /^Gate-Verdict: BLOCKED$/m)
+  }
 })
 
 test('撤销恢复：另一维度没有开放 Blocker 也保留独立打回理由', t => {

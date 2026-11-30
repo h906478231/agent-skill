@@ -233,22 +233,28 @@ verify SHALL 读取登记表中规划档位为措辞、条件落点、范围收�
 
 从第 3 轮起，汇总 SHALL 在 `review-summary.md` 写「收敛检查」节。表格 SHALL 每轮一行，列为 `轮次 | 纳入维度数 | 新增 Blocker | 新增 Major | 开放 Blocker`。「新增」SHALL 只计本轮的新编号。
 
-裁决为 `BLOCKED`，仍有开放 Blocker，并且本轮新增的 Blocker 与 Major 之和不少于上一轮时，Step 3 SHALL 向用户提供下列选项，每个选项写出重走范围：
+从第 3 轮的评审结果起，方案 SHALL 冻结。裁决为 `BLOCKED` 时，Step 3 SHALL 向用户提供下列选项，每个选项写出重走范围：
 
-- 收窄范围：把开放 Blocker 命中的需求移出本变更，登记为范围收窄。移出的需求不再评审。
+- 收窄范围：把开放 Blocker 命中的需求移出本变更（拆到后续变更），登记为范围收窄。移出的需求不再评审。
+- 移到后续变更：按 `gate-policy.md` 第 4 节写 `deferred` 记录，不改规划，不重走。
 - risk accepted：按 `gate-policy.md` 第 4 节接受开放的 Blocker。
-- 继续修复：回改 design，重走受影响的维度。
 
-一条 Blocker 只有在满足下面的前提时，才能由收窄范围改为 `closed`：该 Blocker「位置」与「涉及代码模块」列出的内容，已从保留的 design、specs、tasks 中移除。闭环依据 SHALL 写「范围收窄 #<登记序号>，已移除：<位置>」。不满足前提的 Blocker SHALL 只提供 risk accepted 与继续修复两个选项。
+Step 3 SHALL 不提供「继续修复」，SHALL 不为闭环开放问题回改 design 或启动新一轮维度评审。第 3 轮起定稿前询问开放 Major 时，SHALL 不提供「修复」，只提供 risk accepted、误报与移到后续变更。
+
+一条 Blocker 只有在满足下面的前提时，才能由收窄范围改为 `closed`：该 Blocker「位置」与「涉及代码模块」列出的内容，已从保留的 design、specs、tasks 中移除。闭环依据 SHALL 写「范围收窄 #<登记序号>，已移除：<位置>」。不满足前提的 Blocker SHALL 只提供移到后续变更与 risk accepted 两个选项。
 
 同轮收窄范围时，Step 3 SHALL 增加登记并保留该轮的评审输入版本与登记基线序号。关闭 Blocker 或重算裁决前，SHALL 逐处核对全部差异并记录已核对版本。未通过核对时 SHALL 保持阻断。实质阻断清零后，SHALL 按本规格处理开放 Major 与待处理条件；存在待处理项时 SHALL 保持 `BLOCKED`，不提示签字。条件处理已核对或没有待处理条件时，仍 SHALL 按 `review-operating-assumptions` 核对待完成的撤销；通过后才发布 `READY_FOR_HUMAN_APPROVAL` 并写定稿轮。
 
 第 1、2 轮 SHALL 不写收敛检查。
 
-#### Scenario: 第 3 轮新增不减少时提供收窄范围
-- **WHEN** R3 的裁决为 `BLOCKED`，R2 新增 1 条 Blocker 与 3 条 Major，R3 新增 2 条 Blocker 与 9 条 Major
+#### Scenario: 第 3 轮仍为 BLOCKED 时只提供三个不改方案的选项
+- **WHEN** R3 的裁决为 `BLOCKED`，R2 新增 4 条 Blocker 与 9 条 Major，R3 新增 1 条 Blocker 与 2 条 Major
 - **THEN** 汇总写出 R1 至 R3 的收敛检查表
-- **AND** Step 3 提供收窄范围、risk accepted、继续修复三个选项
+- **AND** Step 3 提供收窄范围、移到后续变更、risk accepted 三个选项，不提供继续修复
+
+#### Scenario: 第 3 轮起开放 Major 不提供修复
+- **WHEN** R3 实质阻断清零，仍有一条 `[目标 1]` 的开放 Major
+- **THEN** 询问只提供 risk accepted、误报与移到后续变更
 
 #### Scenario: 第 2 轮不写收敛检查
 - **WHEN** R2 的裁决为 `BLOCKED`
@@ -274,9 +280,86 @@ verify SHALL 读取登记表中规划档位为措辞、条件落点、范围收�
 #### Scenario: 根源在保留决策上的 Blocker 不能用收窄范围关闭
 - **WHEN** 一条开放 Blocker 的位置是 design 的决策 D3，D3 同时支撑需求甲与需求乙，用户只把需求甲移出本变更
 - **THEN** 这条 Blocker 保持 `open`
-- **AND** Step 3 对这条 Blocker 只提供 risk accepted 与继续修复
+- **AND** Step 3 对这条 Blocker 只提供移到后续变更与 risk accepted
 
 #### Scenario: 收窄范围后仍有待处理条件时先询问
 - **WHEN** R3 收窄范围后实质阻断清零，但仍有带明确原文的 Major 条件待处理
 - **THEN** 先请用户选择处理，裁决保持 `BLOCKED`，不再提供收窄或接受 Blocker 的选项
 - **AND** 条件处理完成且核对落点后才提示签字
+
+### Requirement: 技术评审的 Blocker 与 Major SHALL 写出目标关系
+
+技术评审的每条 Blocker 与 Major SHALL 在「不修的后果」列开头写一个目标关系前缀，三选一：
+
+| 前缀 | 判据 |
+|---|---|
+| `[目标 N]` | 问题出在 proposal「What Changes」第 N 个顶层条目要做的事上：该条目的修改引入了问题，或不修就达不到该条目 |
+| `[原有]` | 不应用本变更也会发生，本变更没有让它更容易发生 |
+| `[不命中]` | 前两种都不是，例如要求增加目标外的能力或边缘场景的防护 |
+
+写不出 N 时 SHALL 不写 `[目标 N]`。Minor 与两个当轮附录 SHALL 不写前缀。汇总 SHALL 核对前缀，前缀缺失或与判据不符时按判据补正，并在汇总中写出补正的 ID 与依据。
+
+旧报告没有前缀时，汇总 SHALL 把没有前缀的开放 Blocker 与 Major 按 `[目标 N]` 处理，不补判。
+
+#### Scenario: 本次修改引入的问题写目标编号
+- **WHEN** proposal「What Changes」第 2 条新增一个写入步骤，安全维度发现该步骤会写入未校验的外部文本
+- **THEN** 该 finding 的「不修的后果」以 `[目标 2]` 开头
+
+#### Scenario: 原来就有的跨租户问题写原有
+- **WHEN** 变更只修改分页参数，安全维度发现既有查询在本变更之前就缺少租户条件，本变更没有改这条查询
+- **THEN** 该 finding 的「不修的后果」以 `[原有]` 开头
+
+#### Scenario: 写不出目标编号
+- **WHEN** 评审员建议增加评审期间用户再次保存文件的防护，proposal 的任一条目都不涉及这种情况
+- **THEN** 该 finding 写 `[不命中]`，不写 `[目标 N]`
+
+### Requirement: 不命中与原有的 finding SHALL 推荐移到后续变更且不计入裁决
+
+带 `[不命中]` 或 `[原有]` 前缀、闭环状态为 `open` 的 Blocker 与 Major SHALL 不计入维度结论与门禁裁决。它们 SHALL 留在 Findings 表与 Finding 台账中，直到主人选择处理方式。
+
+实质阻断清零后、定稿和提示签字前，主会话 SHALL 把这些条目与开放 Major 一起询问。推荐项 SHALL 为「移到后续变更」，排在「疑似误报检测判为误报」之后。主人选择移到后续变更时 SHALL 按 `gate-policy.md` 第 4 节写 `deferred` 记录。主人改选修复时，该条 SHALL 按 `[目标 N]` 的条目处理并计入裁决：Blocker 回改 design 后重走受影响维度，Major 按现行的条件落点写入。
+
+`mvp-review-standard.md` 的「跨租户数据访问」Blocker SHALL 同样按前缀区分：`[原有]` 的跨租户问题按本需求处理。
+
+#### Scenario: 只有原有 Blocker 时可以定稿
+- **WHEN** R2 只剩一条开放 Blocker，前缀为 `[原有]`，没有其他打回原因
+- **THEN** 该维度结论不因这条 Blocker 打回，门禁不因这条 Blocker 判为 `BLOCKED`
+- **AND** 定稿前询问这条 Blocker，推荐「移到后续变更」
+
+#### Scenario: 主人改选修复
+- **WHEN** 主人对一条 `[不命中]` 的 Major 选择修复
+- **THEN** 该条按 `[目标 N]` 的 Major 处理，用一次 `/opsx:update` 写入条件落点
+
+#### Scenario: 主人确认移到后续变更
+- **WHEN** 主人对一条 `[原有]` 的 Blocker 选择移到后续变更
+- **THEN** 原维度报告写 `deferred` 处理记录与去向，台账状态改为 `deferred`
+- **AND** 规划不修改，不重走评审
+
+### Requirement: 撤销后重算 SHALL 按目标关系计算维度结论
+
+`review-write.mjs` 撤销后重算维度结论时，目标关系前缀为 `[不命中]` 或 `[原有]` 的开放 Blocker SHALL 不使该维度打回。这类 Blocker SHALL 按开放 Major 计算维度结论，门禁裁决项 SHALL 写出待条件处理。Blocker 计数列 SHALL 照常计入这类 Blocker。前缀为 `[目标 N]` 或没有前缀的开放 Blocker SHALL 仍使该维度打回。重算后的门禁裁决 SHALL 仍为 `BLOCKED`。
+
+#### Scenario: 撤销后原有的 Blocker 不使维度打回
+- **WHEN** 用户撤销 SEC-01 的接受风险，SEC-01 是 Blocker，「不修的后果」以 `[原有]` 开头，安全维度没有其他打回原因
+- **THEN** 重算后安全维度的结论为有条件通过，Blocker 计数为 1
+- **AND** 门禁裁决项写待条件处理，不写仍有开放 Blocker，`Gate-Verdict` 为 `BLOCKED`
+
+#### Scenario: 撤销后目标命中的 Blocker 仍使维度打回
+- **WHEN** 用户撤销 SEC-01 的接受风险，SEC-01 是 Blocker，「不修的后果」没有前缀
+- **THEN** 重算后安全维度的结论为打回，Blocker 计数为 1
+
+### Requirement: 预拟草稿 SHALL 覆盖目标关系与第 3 轮的选项
+
+`user-prompt-contract.md`「预拟草稿规则」SHALL 写明：技术评审定稿前询问也覆盖目标关系为不命中或原有的开放 Blocker；技术评审第 3 轮起收敛检查询问的草稿包含 `移到后续变更` 的理由、捡起条件与去向。交互点名称与行数 SHALL 不变。
+
+#### Scenario: 第 3 轮选择移到后续变更
+- **WHEN** 技术评审第 3 轮的收敛检查询问一条开放 Blocker
+- **THEN** 问题文字带有 `risk accepted` 的接受理由与复查触发阈值，以及 `移到后续变更` 的理由、捡起条件与去向
+
+### Requirement: hook 的 BLOCKED 提示 SHALL 按轮次写出处理方式
+
+`check-review-approval.sh` 在 `Gate-Verdict: BLOCKED` 时 SHALL 拒绝 apply，拒绝提示 SHALL 写出两种处理：第 1、2 轮回改 design 并重走门禁；第 3 轮起收窄范围、移到后续变更或接受风险。hook SHALL 不读取轮次。
+
+#### Scenario: 已签字但裁决为 BLOCKED
+- **WHEN** `review-summary.md` 已签字，`Gate-Verdict` 为 `BLOCKED`
+- **THEN** hook 拒绝 apply，提示含「第 3 轮起」与「移到后续变更」

@@ -227,7 +227,7 @@ test('运行假设：技术评审与两轴质量角色引用 ADR-0016', async ()
 
 test('质量评审继续使用双轴触发判据、台账与报告格式', async () => {
   const format = await read(`${REVIEW_RULES}/finding-format.md`)
-  assert.match(format, /触发方式代码、跨轮 Finding 台账和两个当轮附录只适用于技术评审/)
+  assert.match(format, /触发方式代码、目标关系前缀、跨轮 Finding 台账和两个当轮附录只适用于技术评审/)
   assert.match(format, /双轴质量评审[^\n]*\[B1\][^\n]*\[B5\][^\n]*双轴台账/)
 })
 
@@ -538,18 +538,89 @@ test('收敛检查：第 6 节限定触发条件与关闭 Blocker 的前提', as
   assert.ok(section)
   assert.ok(section.includes('| 轮次 | 纳入维度数 | 新增 Blocker | 新增 Major | 开放 Blocker |'))
   assert.match(section, /第 3 轮起/)
-  assert.match(section, /BLOCKED[^\n]*不少于上一轮/)
+  assert.match(section, /第 3 轮[^\n]*结果起冻结方案[^\n]*BLOCKED/)
+  assert.doesNotMatch(section, /不少于上一轮|继续修复/)
+  assert.match(section, /第 3 轮起[^\n]*开放 Major[^\n]*不提供「修复」/)
+  assert.match(await read(`${REVIEW_RULES}/closed-loop-verification.md`), /第 3 轮评审结果之后[^\n]*不再[^\n]*维度评审/)
   assert.match(section, /只计本轮的新编号/)
   assert.match(section, /「位置」[^\n]*「涉及代码模块」[^\n]*保留的 design、specs、tasks/)
   assert.ok(section.includes('范围收窄 #<登记序号>，已移除：<位置>'))
 })
 
-test('收敛检查：Step 3 给出三个选项及重走范围', async () => {
+test('收敛检查：Step 3 给出三个不改方案的选项及重走范围', async () => {
   const text = await read('skills/openspec-technical-review/SKILL.md')
   const step = text.split('### Step 3')[1].split('## 重走门禁')[0]
   assert.ok(step.includes('gate-policy.md` 第 6 节'))
-  for (const pattern of [/收窄范围[^\n]*不重走/, /risk accepted[^\n]*不重走/, /继续修复[^\n]*重走：/]) {
+  for (const pattern of [/收窄范围[^\n]*不重走/, /移到后续变更[^\n]*不重走/, /risk accepted[^\n]*不重走/]) {
     assert.ok(pattern.test(step), `Step 3 缺少收敛选项：${pattern}`)
+  }
+  assert.doesNotMatch(step, /继续修复/)
+})
+
+test('目标关系：finding-format 定义三个前缀，gate-policy 不计入裁决并推荐移到后续变更', async () => {
+  const format = await read(`${REVIEW_RULES}/finding-format.md`)
+  for (const prefix of ['`[目标 N]`', '`[原有]`', '`[不命中]`']) assert.ok(format.includes(prefix), `finding-format.md 缺少前缀：${prefix}`)
+  assert.match(format, /「不修的后果」[^\n]*目标关系前缀/)
+  assert.match(format, /写不出 N 时不得写 `\[目标 N\]`/)
+  assert.match(format, /旧报告没有前缀[^\n]*按 `\[目标 N\]` 处理/)
+  assert.match(format.split('## 维度结论')[1], /未闭环 Blocker 的判据[^\n]*不含[^\n]*`\[不命中\]`[^\n]*`\[原有\]`/)
+  const policy = await read(`${REVIEW_RULES}/gate-policy.md`)
+  assert.match(policy.split('## 1. 门禁裁决')[1].split('\n## 2.')[0], /未闭环 Blocker[^\n]*不含[^\n]*`\[不命中\]`[^\n]*`\[原有\]`/)
+  const finalize = policy.split('### 定稿前处理开放 finding')[1].split('\n### ')[0]
+  assert.match(finalize, /询问每条开放 Major[^\n]*`\[不命中\]`[^\n]*`\[原有\]`[^\n]*Blocker/)
+  assert.match(finalize, /^2\. [^\n]*`\[不命中\]`[^\n]*`\[原有\]`[^\n]*推荐移到后续变更/m)
+  assert.match(finalize, /改选修复[^\n]*按 `\[目标 N\]` 的条目处理/)
+  // quality R1 STD-03：第 5 节的推荐顺序也要写明第 3 轮起按第 6 节，不再推荐修复。
+  assert.match(finalize, /第 3 轮起[^\n]*按第 6 节[^\n]*不提供「修复」/)
+  // quality R1 SPEC-02：定稿前 `修复` 的后果写出原来就有的 Blocker 改选修复时重走。
+  const finalizeCard = subsectionBody(sectionBody(await read(FINDING_CARD), '选项后果表'), '技术评审定稿前')
+  assert.match(finalizeCard, /`修复`[^\n]*原来就有的 Blocker 改选修复时，回改方案并重走受影响的评审维度/)
+  // quality R1 STD-04、SPEC-01：前缀只用于技术评审；Step 2 第 5、9 项按新判据。
+  assert.match(format.split('\n## ')[0], /目标关系前缀[^\n]*只适用于技术评审|只适用于技术评审[^\n]*目标关系前缀/)
+  const step2 = (await read('skills/openspec-technical-review/SKILL.md')).split('### Step 2')[1].split('### Step 3')[0]
+  assert.match(step2.split('\n5. ')[1].split('\n6. ')[0], /不含[^\n]*`\[不命中\]`[^\n]*`\[原有\]`/)
+  assert.match(step2.split('\n9. ')[1].split('\n10. ')[0], /`\[不命中\]`[^\n]*`\[原有\]`[^\n]*Blocker/)
+  assert.match(await read(`${REVIEW_RULES}/mvp-review-standard.md`), /跨租户数据访问[^\n]*`\[原有\]`[^\n]*gate-policy\.md` 第 5 节/)
+})
+
+const MVP_LOCK = 'skills/openspec-explore/shared/mvp-lock.md'
+const MVP_LOCK_REFERRERS = [
+  'skills/openspec-explore/SKILL.md', 'claude/commands/opsx/explore.md',
+  'skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md',
+  'skills/openspec-update-change/SKILL.md', 'claude/commands/opsx/update.md',
+]
+
+test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 只引用', async () => {
+  const lock = await read(MVP_LOCK)
+  for (const line of ['## MVP 锁', '- 确认：', '- 文件上限：', '- 行数上限：', '- 统计起点：', '- 保留行为：', '- 调整记录：']) {
+    assert.ok(lock.includes(line), `mvp-lock.md 缺少模板行：${line}`)
+  }
+  assert.match(lock, /git diff --numstat <统计起点>/)
+  // quality R1 STD-01：累计改动要计入未跟踪的新文件，两条命令都排除 openspec/。
+  for (const cmd of ["git diff --numstat <统计起点> -- . ':(exclude)openspec'", "git ls-files --others --exclude-standard -- . ':(exclude)openspec'"]) assert.ok(lock.includes(cmd), `mvp-lock.md 缺少统计命令：${cmd}`)
+  assert.ok(lock.includes('| 锁的原文 | 拟写内容 | 超出量 |'), 'mvp-lock.md 缺少差异表头')
+  for (const option of ['同意超出', '按锁收回']) assert.ok(lock.includes(`\`${option}\``), `mvp-lock.md 缺少选项：${option}`)
+  assert.match(lock, /没有 MVP 锁时[^\n]*不对比/)
+  for (const file of MVP_LOCK_REFERRERS) {
+    const text = await read(file)
+    assert.match(text, /mvp-lock\.md/, `${file} 没有引用 mvp-lock.md`)
+    assert.ok(!text.includes('- 统计起点：<'), `${file} 复制了 MVP 锁模板`)
+  }
+  const standard = await read(`${REVIEW_RULES}/mvp-review-standard.md`)
+  assert.match(standard, /MVP 锁[^\n]*调整记录[^\n]*Blocker/)
+  assert.match(standard, /没有 MVP 锁时[^\n]*design\.md 中承诺的 MVP 范围/)
+})
+
+test('范围约束：apply 两个副本写出 MVP 锁对比、不自行采纳评审内容与新写法查先例', async () => {
+  for (const file of ['skills/openspec-apply-change/SKILL.md', 'claude/commands/opsx/apply.md']) {
+    const text = await read(file)
+    const block = text.split('**范围约束（本仓自加')[1]?.split('\n\n')[0] ?? ''
+    assert.ok(block, `${file} 缺少「范围约束」段落`)
+    assert.match(block, /mvp-lock\.md`「写入前对比」[^\n]*未跟踪的新文件/, `${file} 缺少 MVP 锁对比`)
+    assert.match(block, /不自行采纳不计入裁决的评审内容[^\n]*「建议」与「假设外观察」[^\n]*Minor[^\n]*`deferred`、`risk-accepted` 或 `false-positive`/, `${file} 缺少不计入裁决的三类内容`)
+    assert.match(block, /「不采纳」[^\n]*「先用 `\/opsx:update` 写入规划」/, `${file} 缺少采纳询问的两个选项`)
+    assert.match(block, /`git grep`[^\n]*有先例时[^\n]*`文件:行号`[^\n]*没有先例时暂停/, `${file} 缺少查先例规则`)
+    assert.match(text, /Pause if[\s\S]*「范围约束」/, `${file} 的 Pause if 没有引用「范围约束」`)
   }
 })
 
@@ -1521,6 +1592,8 @@ const FINDING_CARD = 'skills/openspec-technical-review/shared/finding-card.md'
 const FINDING_CARD_SECTIONS = ['卡片格式', '用词规则', '基础句表', '附加句表', '根因类别含义句', '选项后果表', '流程提示句', '弹窗问题文字']
 const CARD_BASE_SENTENCES = [
   '不能签字，不能 apply。可以修改方案后重走评审。认为问题不成立或愿意承担风险时，告诉 agent 这条的编号和理由，记为误报或接受风险。',
+  '不能签字，不能 apply。方案已冻结，不再修改。可以收窄范围、移到后续变更或接受风险；认为问题不成立时，告诉 agent 这条的编号和理由，记为误报。',
+  '这条与本变更的目标无关，或原来就有，不卡签字。定稿前会问你，推荐移到后续变更；第 1、2 轮你也可以改选修复。',
   '这条暂时不问你。Blocker 处理完后、定稿前，会单独问你怎么处理。',
   '你选一个处理方式后才能签字。选哪一项都可以，不一定要修。',
   'Blocker 处理完后、定稿前，同一维度的 Minor 合并问你一次。回答之后才提示签字。',
@@ -1647,7 +1720,11 @@ test('问题卡片：流程提示句与弹窗问题文字的写法', async () =>
   assert.doesNotMatch(popup, /根因类别字母[^\n]*汇总的卡片中/, '弹窗问题文字仍写根因类别字母写在汇总的卡片中')
   assert.match(popup, /Minor[^\n]*只写一次/)
   assert.match(popup, /超过 4 条[^\n]*推荐处理表/)
-  assert.match(popup, /不能签字[^\n]*连续两轮没有变少/)
+  assert.match(popup, /不能签字[^\n]*已到第 3 轮[^\n]*方案不再修改/)
+  assert.ok(sentences.includes('已到第 3 轮，方案不再修改。会问你选择收窄范围、移到后续变更或接受风险。'))
+  for (const text of [card, await read('workflow/OpenSpec-工作流速览.md'), await read(PROCESS_DOC)]) {
+    assert.doesNotMatch(text, /连续两轮没有变少|不少于上一轮|继续修复/)
+  }
   assert.match(popup, /第 1、2 轮的 Blocker 不加弹窗/)
 })
 
@@ -1837,6 +1914,9 @@ test('用户提问契约：分档核对句表 6 行与规格一致，预拟草�
   for (const target of ['完整登记行与关联条件原文', '修改文件与修改摘要', '原值、新值与所依据的方向判据行']) assert.ok(tierBody.includes(target), `分档核对句表缺少核对内容：${target}`)
   const drafts = tableRows(sectionBody(contract, '预拟草稿规则'), '| 交互点 | 预拟草稿包含的字段 | 用户直接点选时写入哪里 |')
   assert.deepEqual(drafts.map(row => row[0]), DRAFT_POINTS)
+  // converge-review-by-goal 遗留 W2：定稿前询问覆盖不命中或原有的 Blocker；第 3 轮草稿含移到后续变更。
+  assert.match(drafts[0][1], /不命中或原有的开放 Blocker/)
+  assert.match(drafts[1][1], /`移到后续变更` 的理由与捡起条件及去向/)
   const draftBody = sectionBody(contract, '预拟草稿规则')
   assert.match(draftBody, /直接点选[^\n]*按问题文字中的草稿写入/)
   assert.match(draftBody, /自填文字[^\n]*用用户的输入代替草稿/)
