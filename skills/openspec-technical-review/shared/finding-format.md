@@ -3,7 +3,7 @@
 > 本文件是 finding 字段与维度结论的**唯一事实源**。角色提示词、SKILL.md、命令、workflow 脚本一律引用本文件，不复制。
 > 路径：`<SKILL_DIR>/shared/finding-format.md`
 >
-> 触发方式代码、跨轮 Finding 台账和两个当轮附录只适用于技术评审。双轴质量评审继续按 [双轴评审规则](../../openspec-code-quality/shared/dual-axis-review.md) 使用 `[B1]` 至 `[B5]`、双轴台账与各轴报告格式；本文件不替换这些规则。
+> 触发方式代码、目标关系前缀、跨轮 Finding 台账和两个当轮附录只适用于技术评审。双轴质量评审继续按 [双轴评审规则](../../openspec-code-quality/shared/dual-axis-review.md) 使用 `[B1]` 至 `[B5]`、双轴台账与各轴报告格式；本文件不替换这些规则。
 
 ## 设计原则
 

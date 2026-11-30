@@ -227,7 +227,7 @@ test('运行假设：技术评审与两轴质量角色引用 ADR-0016', async ()
 
 test('质量评审继续使用双轴触发判据、台账与报告格式', async () => {
   const format = await read(`${REVIEW_RULES}/finding-format.md`)
-  assert.match(format, /触发方式代码、跨轮 Finding 台账和两个当轮附录只适用于技术评审/)
+  assert.match(format, /触发方式代码、目标关系前缀、跨轮 Finding 台账和两个当轮附录只适用于技术评审/)
   assert.match(format, /双轴质量评审[^\n]*\[B1\][^\n]*\[B5\][^\n]*双轴台账/)
 })
 
@@ -570,6 +570,16 @@ test('目标关系：finding-format 定义三个前缀，gate-policy 不计入�
   assert.match(finalize, /询问每条开放 Major[^\n]*`\[不命中\]`[^\n]*`\[原有\]`[^\n]*Blocker/)
   assert.match(finalize, /^2\. [^\n]*`\[不命中\]`[^\n]*`\[原有\]`[^\n]*推荐移到后续变更/m)
   assert.match(finalize, /改选修复[^\n]*按 `\[目标 N\]` 的条目处理/)
+  // quality R1 STD-03：第 5 节的推荐顺序也要写明第 3 轮起按第 6 节，不再推荐修复。
+  assert.match(finalize, /第 3 轮起[^\n]*按第 6 节[^\n]*不提供「修复」/)
+  // quality R1 SPEC-02：定稿前 `修复` 的后果写出原来就有的 Blocker 改选修复时重走。
+  const finalizeCard = subsectionBody(sectionBody(await read(FINDING_CARD), '选项后果表'), '技术评审定稿前')
+  assert.match(finalizeCard, /`修复`[^\n]*原来就有的 Blocker 改选修复时，回改方案并重走受影响的评审维度/)
+  // quality R1 STD-04、SPEC-01：前缀只用于技术评审；Step 2 第 5、9 项按新判据。
+  assert.match(format.split('\n## ')[0], /目标关系前缀[^\n]*只适用于技术评审|只适用于技术评审[^\n]*目标关系前缀/)
+  const step2 = (await read('skills/openspec-technical-review/SKILL.md')).split('### Step 2')[1].split('### Step 3')[0]
+  assert.match(step2.split('\n5. ')[1].split('\n6. ')[0], /不含[^\n]*`\[不命中\]`[^\n]*`\[原有\]`/)
+  assert.match(step2.split('\n9. ')[1].split('\n10. ')[0], /`\[不命中\]`[^\n]*`\[原有\]`[^\n]*Blocker/)
   assert.match(await read(`${REVIEW_RULES}/mvp-review-standard.md`), /跨租户数据访问[^\n]*`\[原有\]`[^\n]*gate-policy\.md` 第 5 节/)
 })
 
@@ -1541,7 +1551,8 @@ const FINDING_CARD = 'skills/openspec-technical-review/shared/finding-card.md'
 const FINDING_CARD_SECTIONS = ['卡片格式', '用词规则', '基础句表', '附加句表', '根因类别含义句', '选项后果表', '流程提示句', '弹窗问题文字']
 const CARD_BASE_SENTENCES = [
   '不能签字，不能 apply。可以修改方案后重走评审。认为问题不成立或愿意承担风险时，告诉 agent 这条的编号和理由，记为误报或接受风险。',
-  '这条与本变更的目标无关，或原来就有，不卡签字。定稿前会问你，推荐移到后续变更；你也可以改选修复。',
+  '不能签字，不能 apply。方案已冻结，不再修改。可以收窄范围、移到后续变更或接受风险；认为问题不成立时，告诉 agent 这条的编号和理由，记为误报。',
+  '这条与本变更的目标无关，或原来就有，不卡签字。定稿前会问你，推荐移到后续变更；第 1、2 轮你也可以改选修复。',
   '这条暂时不问你。Blocker 处理完后、定稿前，会单独问你怎么处理。',
   '你选一个处理方式后才能签字。选哪一项都可以，不一定要修。',
   'Blocker 处理完后、定稿前，同一维度的 Minor 合并问你一次。回答之后才提示签字。',
