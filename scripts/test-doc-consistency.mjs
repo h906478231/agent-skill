@@ -596,6 +596,8 @@ test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 
     assert.ok(lock.includes(line), `mvp-lock.md 缺少模板行：${line}`)
   }
   assert.match(lock, /git diff --numstat <统计起点>/)
+  // quality R1 STD-01：累计改动要计入未跟踪的新文件，两条命令都排除 openspec/。
+  for (const cmd of ["git diff --numstat <统计起点> -- . ':(exclude)openspec'", "git ls-files --others --exclude-standard -- . ':(exclude)openspec'"]) assert.ok(lock.includes(cmd), `mvp-lock.md 缺少统计命令：${cmd}`)
   assert.ok(lock.includes('| 锁的原文 | 拟写内容 | 超出量 |'), 'mvp-lock.md 缺少差异表头')
   for (const option of ['同意超出', '按锁收回']) assert.ok(lock.includes(`\`${option}\``), `mvp-lock.md 缺少选项：${option}`)
   assert.match(lock, /没有 MVP 锁时[^\n]*不对比/)
@@ -614,7 +616,7 @@ test('范围约束：apply 两个副本写出 MVP 锁对比、不自行采纳评
     const text = await read(file)
     const block = text.split('**范围约束（本仓自加')[1]?.split('\n\n')[0] ?? ''
     assert.ok(block, `${file} 缺少「范围约束」段落`)
-    assert.match(block, /mvp-lock\.md`「写入前对比」[^\n]*git diff --numstat <统计起点>/, `${file} 缺少 MVP 锁对比`)
+    assert.match(block, /mvp-lock\.md`「写入前对比」[^\n]*未跟踪的新文件/, `${file} 缺少 MVP 锁对比`)
     assert.match(block, /不自行采纳不计入裁决的评审内容[^\n]*「建议」与「假设外观察」[^\n]*Minor[^\n]*`deferred`、`risk-accepted` 或 `false-positive`/, `${file} 缺少不计入裁决的三类内容`)
     assert.match(block, /「不采纳」[^\n]*「先用 `\/opsx:update` 写入规划」/, `${file} 缺少采纳询问的两个选项`)
     assert.match(block, /`git grep`[^\n]*有先例时[^\n]*`文件:行号`[^\n]*没有先例时暂停/, `${file} 缺少查先例规则`)
