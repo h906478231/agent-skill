@@ -538,19 +538,39 @@ test('收敛检查：第 6 节限定触发条件与关闭 Blocker 的前提', as
   assert.ok(section)
   assert.ok(section.includes('| 轮次 | 纳入维度数 | 新增 Blocker | 新增 Major | 开放 Blocker |'))
   assert.match(section, /第 3 轮起/)
-  assert.match(section, /BLOCKED[^\n]*不少于上一轮/)
+  assert.match(section, /第 3 轮[^\n]*结果起冻结方案[^\n]*BLOCKED/)
+  assert.doesNotMatch(section, /不少于上一轮|继续修复/)
+  assert.match(section, /第 3 轮起[^\n]*开放 Major[^\n]*不提供「修复」/)
+  assert.match(await read(`${REVIEW_RULES}/closed-loop-verification.md`), /第 3 轮评审结果之后[^\n]*不再[^\n]*维度评审/)
   assert.match(section, /只计本轮的新编号/)
   assert.match(section, /「位置」[^\n]*「涉及代码模块」[^\n]*保留的 design、specs、tasks/)
   assert.ok(section.includes('范围收窄 #<登记序号>，已移除：<位置>'))
 })
 
-test('收敛检查：Step 3 给出三个选项及重走范围', async () => {
+test('收敛检查：Step 3 给出三个不改方案的选项及重走范围', async () => {
   const text = await read('skills/openspec-technical-review/SKILL.md')
   const step = text.split('### Step 3')[1].split('## 重走门禁')[0]
   assert.ok(step.includes('gate-policy.md` 第 6 节'))
-  for (const pattern of [/收窄范围[^\n]*不重走/, /risk accepted[^\n]*不重走/, /继续修复[^\n]*重走：/]) {
+  for (const pattern of [/收窄范围[^\n]*不重走/, /移到后续变更[^\n]*不重走/, /risk accepted[^\n]*不重走/]) {
     assert.ok(pattern.test(step), `Step 3 缺少收敛选项：${pattern}`)
   }
+  assert.doesNotMatch(step, /继续修复/)
+})
+
+test('目标关系：finding-format 定义三个前缀，gate-policy 不计入裁决并推荐移到后续变更', async () => {
+  const format = await read(`${REVIEW_RULES}/finding-format.md`)
+  for (const prefix of ['`[目标 N]`', '`[原有]`', '`[不命中]`']) assert.ok(format.includes(prefix), `finding-format.md 缺少前缀：${prefix}`)
+  assert.match(format, /「不修的后果」[^\n]*目标关系前缀/)
+  assert.match(format, /写不出 N 时不得写 `\[目标 N\]`/)
+  assert.match(format, /旧报告没有前缀[^\n]*按 `\[目标 N\]` 处理/)
+  assert.match(format.split('## 维度结论')[1], /未闭环 Blocker 的判据[^\n]*不含[^\n]*`\[不命中\]`[^\n]*`\[原有\]`/)
+  const policy = await read(`${REVIEW_RULES}/gate-policy.md`)
+  assert.match(policy.split('## 1. 门禁裁决')[1].split('\n## 2.')[0], /未闭环 Blocker[^\n]*不含[^\n]*`\[不命中\]`[^\n]*`\[原有\]`/)
+  const finalize = policy.split('### 定稿前处理开放 finding')[1].split('\n### ')[0]
+  assert.match(finalize, /询问每条开放 Major[^\n]*`\[不命中\]`[^\n]*`\[原有\]`[^\n]*Blocker/)
+  assert.match(finalize, /^2\. [^\n]*`\[不命中\]`[^\n]*`\[原有\]`[^\n]*推荐移到后续变更/m)
+  assert.match(finalize, /改选修复[^\n]*按 `\[目标 N\]` 的条目处理/)
+  assert.match(await read(`${REVIEW_RULES}/mvp-review-standard.md`), /跨租户数据访问[^\n]*`\[原有\]`[^\n]*gate-policy\.md` 第 5 节/)
 })
 
 test('签字读取规则：gate-policy 定义行首键名与最后一行，apply 走脚本', async () => {
@@ -1521,6 +1541,7 @@ const FINDING_CARD = 'skills/openspec-technical-review/shared/finding-card.md'
 const FINDING_CARD_SECTIONS = ['卡片格式', '用词规则', '基础句表', '附加句表', '根因类别含义句', '选项后果表', '流程提示句', '弹窗问题文字']
 const CARD_BASE_SENTENCES = [
   '不能签字，不能 apply。可以修改方案后重走评审。认为问题不成立或愿意承担风险时，告诉 agent 这条的编号和理由，记为误报或接受风险。',
+  '这条与本变更的目标无关，或原来就有，不卡签字。定稿前会问你，推荐移到后续变更；你也可以改选修复。',
   '这条暂时不问你。Blocker 处理完后、定稿前，会单独问你怎么处理。',
   '你选一个处理方式后才能签字。选哪一项都可以，不一定要修。',
   'Blocker 处理完后、定稿前，同一维度的 Minor 合并问你一次。回答之后才提示签字。',
@@ -1647,7 +1668,11 @@ test('问题卡片：流程提示句与弹窗问题文字的写法', async () =>
   assert.doesNotMatch(popup, /根因类别字母[^\n]*汇总的卡片中/, '弹窗问题文字仍写根因类别字母写在汇总的卡片中')
   assert.match(popup, /Minor[^\n]*只写一次/)
   assert.match(popup, /超过 4 条[^\n]*推荐处理表/)
-  assert.match(popup, /不能签字[^\n]*连续两轮没有变少/)
+  assert.match(popup, /不能签字[^\n]*已到第 3 轮[^\n]*方案不再修改/)
+  assert.ok(sentences.includes('已到第 3 轮，方案不再修改。会问你选择收窄范围、移到后续变更或接受风险。'))
+  for (const text of [card, await read('workflow/OpenSpec-工作流速览.md'), await read(PROCESS_DOC)]) {
+    assert.doesNotMatch(text, /连续两轮没有变少|不少于上一轮|继续修复/)
+  }
   assert.match(popup, /第 1、2 轮的 Blocker 不加弹窗/)
 })
 

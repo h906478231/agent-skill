@@ -178,11 +178,21 @@ test('评审汇总写定稿轮、登记表与两种任务 SHA-256', async () => 
   assert.ok(summaryPrompt.indexOf('定稿与签字后修改') < summaryPrompt.indexOf('人工确认区'))
 })
 
+test('目标关系：角色提示词要求前缀，汇总提示词核对前缀且不计入裁决', async () => {
+  const { reviewPrompts, summaryPrompt } = await run({ change: 'demo', level: 'L1' })
+  assert.ok(reviewPrompts.length > 0)
+  for (const prompt of reviewPrompts) assert.match(prompt, /目标关系前缀[^\n]*\[目标 N\][^\n]*\[原有\][^\n]*\[不命中\][^\n]*硬规则 5/)
+  assert.match(summaryPrompt, /未闭环 Blocker[^\n]*不含[^\n]*\[不命中\][^\n]*\[原有\]/)
+  assert.match(summaryPrompt, /核对目标关系前缀[^\n]*补正/)
+})
+
 test('评审汇总仅从第 3 轮起写五列收敛检查', async () => {
   const { summaryPrompt } = await run({ change: 'demo', level: 'L1' })
   assert.match(summaryPrompt, /收敛检查[^\n]*第 3 轮起/)
   assert.match(summaryPrompt, /轮次 \| 纳入维度数 \| 新增 Blocker \| 新增 Major \| 开放 Blocker/)
   assert.match(summaryPrompt, /第 1、2 轮不写/)
+  assert.doesNotMatch(summaryPrompt, /继续修复/)
+  assert.match(summaryPrompt, /第 3 轮[^\n]*冻结方案/)
   assert.match(summaryPrompt, /gate-policy\.md 第 6 节/)
   assert.ok(summaryPrompt.indexOf('收敛检查') < summaryPrompt.indexOf('人工确认区'))
 })

@@ -667,7 +667,7 @@ OpenSpec Explore
       │  含业务影响地图、代码改动范围（v2.0）                     │
       │                                                        │
       ├─ BLOCKED ─→ 按 gate-policy.md 第 6 节判断收敛选项        │
-      │             继续修复 → /opsx:update（卡点②）→ 重走门禁 ⟲ │
+      │             前两轮修复 → /opsx:update（卡点②）→ 重走 ⟲   │
       │                                                        │
       ├─【可选】/opsx:explain                                   │
       │         → review/finding-details/<ID>.md（详细解析）     │
@@ -958,7 +958,7 @@ finding 的 10 个字段、五条硬规则与「建议修复」的写法由 `ski
 
 | 条件 | 裁决结果 | 下一步 |
 |------|---------|--------|
-| 任一维度 `verdict = 打回` **或** 有未闭环Blocker | 🚫 BLOCKED | 按门禁规则第 6 节判断收敛选项；继续修复时填写闭环记录并重走 |
+| 任一维度 `verdict = 打回` **或** 有未闭环Blocker | 🚫 BLOCKED | 按门禁规则第 6 节判断收敛选项；第 1、2 轮回改方案时填写闭环记录并重走 |
 | 无实质阻断，条件尚待选择或落地 | 🚫 BLOCKED | 按门禁规则第 5 节先处理，不提示签字 |
 | 条件均已处理、无开放 Blocker 或待完成的撤销 | ✅ READY_FOR_HUMAN_APPROVAL | 写定稿轮，提示人工签字 |
 
@@ -1442,7 +1442,7 @@ jq --version
 **定稿前后采用不同规则**。是否重走与如何留痕，见 [门禁规则第 2、3、5 节](../skills/openspec-technical-review/shared/gate-policy.md#2-什么时候重走门禁)。
 
 - [第 5 节「定稿与签字后修改」](../skills/openspec-technical-review/shared/gate-policy.md#5-定稿与签字后修改)：处理开放 finding，登记规划修改。apply 按[前置门禁规则](../skills/openspec-technical-review/shared/apply-gate-check.md)核对签字及规划输入版本，再由 `admit` 复核条件和原快照；仅更新任务进度不需要重新签字。
-- [第 6 节「收敛检查」](../skills/openspec-technical-review/shared/gate-policy.md#6-收敛检查)：轮次达到触发条件时，先展示选项，再由用户决定是否继续修复。
+- [第 6 节「收敛检查」](../skills/openspec-technical-review/shared/gate-policy.md#6-收敛检查)：第 3 轮起冻结方案，只展示收窄范围、移到后续变更与 risk accepted 三个选项，由用户选择。
 
 **判断口诀**：宁可多跑一个维度，不可漏跑被牵连的维度。
 
