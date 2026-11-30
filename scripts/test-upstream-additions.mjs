@@ -25,6 +25,7 @@ const PROPOSE_FACT_RESEARCH_RULE = '变更目录有 `research.md` 时，同时�
 
 const ANCHORS = {
   'skills/openspec-explore/SKILL.md': [
+    '**MVP 锁（本仓自加',
     'Phase 1: 需求澄清 - 应用第一性原理',
     '**区分表面需求与底层问题**',
     'Phase 2: 方案探索 - 交叉验证',
@@ -35,6 +36,7 @@ const ANCHORS = {
     EXPLORE_FACT_RESEARCH_RULE,
   ],
   'claude/commands/opsx/explore.md': [
+    '**MVP 锁（本仓自加',
     'Phase 1: 需求澄清 - 应用第一性原理',
     '**区分表面需求与底层问题**',
     'Phase 2: 方案探索 - 交叉验证',
@@ -44,6 +46,7 @@ const ANCHORS = {
     EXPLORE_FACT_RESEARCH_RULE,
   ],
   'skills/openspec-propose/SKILL.md': [
+    '**MVP 锁（本仓自加',
     '先按下文 Output 一节的门禁提示',
     '**Task slicing discipline',
     '**云舟任务关联（本仓自加',
@@ -57,6 +60,7 @@ const ANCHORS = {
     'follow the slicing rules in `shared/task-slicing.md`',
   ],
   'claude/commands/opsx/propose.md': [
+    '**MVP 锁（本仓自加',
     '先按下文 Output 一节的门禁提示',
     '**任务切片纪律',
     '**云舟任务关联（本仓自加',
@@ -80,6 +84,7 @@ const ANCHORS = {
     '**变更模型检查（本仓自加',
   ],
   'skills/openspec-apply-change/SKILL.md': [
+    '**范围约束（本仓自加',
     '**Technical Review Gate check (BLOCKING',
     'shared/apply-gate-check.md',
     '**STE 检查（BLOCKING，本仓自加',
@@ -93,6 +98,7 @@ const ANCHORS = {
     '在新会话中先运行 `/opsx:progress`',
   ],
   'claude/commands/opsx/apply.md': [
+    '**范围约束（本仓自加',
     '**技术评审门禁校验（BLOCKING',
     'shared/apply-gate-check.md',
     '**STE 检查（BLOCKING，本仓自加',
@@ -106,12 +112,14 @@ const ANCHORS = {
     '在新会话中先运行 `/opsx:progress`',
   ],
   'skills/openspec-update-change/SKILL.md': [
+    '**MVP 锁对比（本仓自加',
     'keep the repository-mandated blocks intact',
     '**范围扩展拆分提示（本仓自加',
     '**STE 检查（本仓自加',
     '**变更模型检查（本仓自加',
   ],
   'claude/commands/opsx/update.md': [
+    '**MVP 锁对比（本仓自加',
     'keep the repository-mandated blocks intact',
     '**范围扩展拆分提示（本仓自加',
     '**STE 检查（本仓自加',

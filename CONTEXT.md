@@ -164,6 +164,10 @@ _Avoid_: 根因分级、根因档位
 技术评审的 Blocker 与 Major 写在「不修的后果」列开头的前缀，表示问题与本变更 proposal「What Changes」的关系：`[目标 N]`、`[原有]`、`[不命中]`。后两种不计入裁决，定稿前推荐移到后续变更。判据见 `skills/openspec-technical-review/shared/finding-format.md` 硬规则 5。它不等于根因类别。
 _Avoid_: 目标标签、命中标记
 
+**MVP Lock（MVP 锁）**:
+用户在 explore 中确认最小方案时写在 `proposal.md` 的一节：确认人与原话、文件数或行数上限、统计起点提交、要保留的现有行为、调整记录。propose、update、apply 写入前逐项对比，超出部分单独询问用户；MVP 评审以它为基线。格式见 `skills/openspec-explore/shared/mvp-lock.md`。
+_Avoid_: 范围锁、MVP 约束清单
+
 **Operating Assumptions（运行假设）**:
 design.md 中固定三行的区块：用户、威胁模型、规模上限。是技术评审判断 finding 是否成立的边界，L2/L3 与命中升级信号的 MVP 必须写。
 _Avoid_: 运行前提、评审前提

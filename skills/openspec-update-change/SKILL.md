@@ -60,6 +60,8 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
    - Revise only files that already exist (`existingOutputPaths`). Do NOT create artifacts that don't exist yet, and do NOT invent new files under a glob artifact - note them and point the user to `/opsx:propose` to create them.
    - If the change is already coherent, say so and make no edits.
 
+   **MVP 锁对比（本仓自加，非上游原文）** —— `proposal.md` 有「MVP 锁」一节时，写入任何修改之前按 `../openspec-explore/shared/mvp-lock.md`「写入前对比」逐项对比；超出的部分不写入，单独询问用户并列出差异。与「范围扩展拆分提示」分别判断。
+
    **范围扩展拆分提示（本仓自加，非上游原文）** —— 只在 apply 已开始时执行，判据是 `tasks.md` 开头存在 `基线任务数：N（YYYY-MM-DD 首次 apply）` 行；没有该行，说明还没开始 apply，跳过本检查。写入任何修改**之前**，比较修改后的 checkbox 总数与 N。满足以下任一条件时，用 AskUserQuestion 提示拆分：
    - 新增任务数 > N × 50%（例：N = 30，新增 16 项 → 提示；新增 3 项修复任务 → 不提示）；
    - 修改新增一个能力（`specs/` 下新的 capability）；

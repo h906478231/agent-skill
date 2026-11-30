@@ -583,6 +583,45 @@ test('目标关系：finding-format 定义三个前缀，gate-policy 不计入�
   assert.match(await read(`${REVIEW_RULES}/mvp-review-standard.md`), /跨租户数据访问[^\n]*`\[原有\]`[^\n]*gate-policy\.md` 第 5 节/)
 })
 
+const MVP_LOCK = 'skills/openspec-explore/shared/mvp-lock.md'
+const MVP_LOCK_REFERRERS = [
+  'skills/openspec-explore/SKILL.md', 'claude/commands/opsx/explore.md',
+  'skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md',
+  'skills/openspec-update-change/SKILL.md', 'claude/commands/opsx/update.md',
+]
+
+test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 只引用', async () => {
+  const lock = await read(MVP_LOCK)
+  for (const line of ['## MVP 锁', '- 确认：', '- 文件上限：', '- 行数上限：', '- 统计起点：', '- 保留行为：', '- 调整记录：']) {
+    assert.ok(lock.includes(line), `mvp-lock.md 缺少模板行：${line}`)
+  }
+  assert.match(lock, /git diff --numstat <统计起点>/)
+  assert.ok(lock.includes('| 锁的原文 | 拟写内容 | 超出量 |'), 'mvp-lock.md 缺少差异表头')
+  for (const option of ['同意超出', '按锁收回']) assert.ok(lock.includes(`\`${option}\``), `mvp-lock.md 缺少选项：${option}`)
+  assert.match(lock, /没有 MVP 锁时[^\n]*不对比/)
+  for (const file of MVP_LOCK_REFERRERS) {
+    const text = await read(file)
+    assert.match(text, /mvp-lock\.md/, `${file} 没有引用 mvp-lock.md`)
+    assert.ok(!text.includes('- 统计起点：<'), `${file} 复制了 MVP 锁模板`)
+  }
+  const standard = await read(`${REVIEW_RULES}/mvp-review-standard.md`)
+  assert.match(standard, /MVP 锁[^\n]*调整记录[^\n]*Blocker/)
+  assert.match(standard, /没有 MVP 锁时[^\n]*design\.md 中承诺的 MVP 范围/)
+})
+
+test('范围约束：apply 两个副本写出 MVP 锁对比、不自行采纳评审内容与新写法查先例', async () => {
+  for (const file of ['skills/openspec-apply-change/SKILL.md', 'claude/commands/opsx/apply.md']) {
+    const text = await read(file)
+    const block = text.split('**范围约束（本仓自加')[1]?.split('\n\n')[0] ?? ''
+    assert.ok(block, `${file} 缺少「范围约束」段落`)
+    assert.match(block, /mvp-lock\.md`「写入前对比」[^\n]*git diff --numstat <统计起点>/, `${file} 缺少 MVP 锁对比`)
+    assert.match(block, /不自行采纳不计入裁决的评审内容[^\n]*「建议」与「假设外观察」[^\n]*Minor[^\n]*`deferred`、`risk-accepted` 或 `false-positive`/, `${file} 缺少不计入裁决的三类内容`)
+    assert.match(block, /「不采纳」[^\n]*「先用 `\/opsx:update` 写入规划」/, `${file} 缺少采纳询问的两个选项`)
+    assert.match(block, /`git grep`[^\n]*有先例时[^\n]*`文件:行号`[^\n]*没有先例时暂停/, `${file} 缺少查先例规则`)
+    assert.match(text, /Pause if[\s\S]*「范围约束」/, `${file} 的 Pause if 没有引用「范围约束」`)
+  }
+})
+
 test('签字读取规则：gate-policy 定义行首键名与最后一行，apply 走脚本', async () => {
   const policy = await read(`${REVIEW_RULES}/gate-policy.md`)
   for (const word of ['行首', '最后一行']) assert.ok(policy.includes(word), `缺少读取规则：${word}`)

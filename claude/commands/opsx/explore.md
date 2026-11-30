@@ -63,6 +63,7 @@ Depending on what the user brings, you might:
 - Sketch tradeoffs
 - **Recommend a path with reasoning**：必须回答"为什么不选其他方案"
 - **回溯验证**：推荐方案是否解决了第一性原理分析中识别的底层问题
+- **MVP 锁（本仓自加，非上游原文）**：用户确认最小方案时，按 skill `openspec-explore` 的 `shared/mvp-lock.md` 在 `proposal.md` 写「MVP 锁」一节；还没有 `proposal.md` 时，在对话中给出锁的原文，由 propose 原样写入。
 
 **Visualize**
 ```
