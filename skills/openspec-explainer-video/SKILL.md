@@ -62,7 +62,7 @@ node <CM> layout <changeRoot> --repo <repo>
 
 - 不覆盖已有分镜。
 - 先运行第 4 节检查，并按报告的 `signature` 处理：
-  - `unsigned`：显示检查结果并停止，等待人工签署。
+  - `unsigned`：显示检查结果并停止，等待人工签署。按 `../openspec-technical-review/shared/user-prompt-contract.md`「手写操作卡」在对话中输出手写操作卡。
   - `stale`：说明分镜代码块在签署后有变化，停止并要求重新审阅和签署。
   - `invalid`：说明签署行格式错误，停止并显示正确格式。
   - `signed`：继续第 5 节。
@@ -96,6 +96,8 @@ node <VIDEO> doctor --repo <repo> --tts <piper|edge>
 若分镜使用 `tts: edge`，每次准备增加 `--allow-online-tts` 前必须用 AskUserQuestion 询问，问题中明确写：
 
 > 旁白文本将离开本机，发送到微软 Edge 在线语音服务。是否允许本次渲染？
+
+在线语音确认的选项为「允许本次渲染」与「拒绝」。选项标签按 `../openspec-technical-review/shared/user-prompt-contract.md`「非评审弹窗选项后果表」写。
 
 - 用户拒绝或没有确认：不增加参数，不渲染。可以建议改回 `tts: piper`；改变分镜后需要重新签署。
 - 用户确认：只授权本次渲染，增加 `--allow-online-tts`。先前会话或先前渲染的确认不能复用。

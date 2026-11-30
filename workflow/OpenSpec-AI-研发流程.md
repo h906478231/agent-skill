@@ -946,7 +946,7 @@ openspec-technical-review/
 
 ### finding 统一字段
 
-finding 的 10 个字段、五条硬规则与「建议修复」的写法由 `skills/openspec-technical-review/shared/finding-format.md` 统一定义，本文档不复制（见上方「事实源划分」）。这些字段的设计目标是让**没参与设计的人**也能读懂问题、评估影响、执行修复。汇总另为每条开放问题写问题卡片，写出现在卡住什么、在哪一步、会看到什么、什么时候碰到、你可以怎么选；卡片与弹窗问题文字的固定句子由 `skills/openspec-technical-review/shared/finding-card.md` 定义，以原始报告为准。
+finding 的 10 个字段、五条硬规则与「建议修复」的写法由 `skills/openspec-technical-review/shared/finding-format.md` 统一定义，本文档不复制（见上方「事实源划分」）。这些字段的设计目标是让**没参与设计的人**也能读懂问题、评估影响、执行修复。汇总另为每条开放问题写问题卡片，写出现在卡住什么、在哪一步、会看到什么、什么时候碰到、你可以怎么选；卡片与弹窗问题文字的固定句子由 `skills/openspec-technical-review/shared/finding-card.md` 定义，以原始报告为准。签署字段停驻时的手写操作卡、分档确认的核对句、预拟草稿与其余 8 类流程弹窗的选项标签由 `skills/openspec-technical-review/shared/user-prompt-contract.md` 定义。
 
 ---
 

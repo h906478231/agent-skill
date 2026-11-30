@@ -31,6 +31,7 @@ tags: [workflow, review, gate, experimental, cross-validation]
 | 上轮闭环验证、登记覆盖与重走时的评审范围 | `shared/closed-loop-verification.md` |
 | 门禁裁决、重走范围、牵连关系、驳回留痕、定稿前处理、固定评审输入与登记核对（第 5 节）、同轮收窄重算（第 6 节） | `shared/gate-policy.md` |
 | 纳入范围的各维度的审查清单 | `roles/<role>.md` |
+| 停在签字时在对话中输出的手写操作卡、分档核对句、预拟草稿与非评审弹窗的选项标签 | `shared/user-prompt-contract.md` |
 
 报告发布、登记、处理和撤销共用 `openspec-technical-review` 的 `scripts/review-write.mjs`，按 `shared/gate-policy.md` 第 4 节执行；角色只返回候选。
 

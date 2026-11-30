@@ -18,7 +18,7 @@ tags: [workflow, video, explainer]
 
 - 先运行变更模型布局；没有变更模型或检查不通过时停止，不写分镜。
 - AI 只编写分镜，不编写 Manim 代码；签署行只写 `Storyboard Approved: ____`，**不得代签**。
-- 分镜检查通过但未签署时停止，等待用户审阅并手工签署；签署后修改分镜代码块会使签署失效。
+- 分镜检查通过但未签署时停止，按 skill `openspec-technical-review` 的 `shared/user-prompt-contract.md`「手写操作卡」在对话中输出手写操作卡，等待用户审阅并手工签署；签署后修改分镜代码块会使签署失效。
 - 渲染前运行 `doctor`；缺失依赖时只显示安装指引，不自动安装。
 - 分镜选择 `tts: edge` 时，每次增加 `--allow-online-tts` 前都用 **AskUserQuestion** 询问，并写明「旁白文本将离开本机，发送到微软 Edge 在线语音服务」。用户未确认时不渲染。
 

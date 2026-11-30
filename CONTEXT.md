@@ -171,3 +171,7 @@ _Avoid_: 范围外问题
 **Finding Card（问题卡片）**:
 技术评审与质量评审汇总中为每条开放问题写的转述：Blocker 与 Major 写现在卡住什么、在哪一步、会看到什么、什么时候碰到、你可以怎么选，Minor 写 1 行。固定句子见 `skills/openspec-technical-review/shared/finding-card.md`。它不替代原始报告的 finding，两者不一致时以原始报告为准。与托管的决策卡片无关。
 _Avoid_: finding 卡片、白话卡片、风险卡片
+
+**Sign-off Card（手写操作卡）**:
+流程停在签署字段、等用户填写时，agent 在对话回复中输出的 4 行提示：首行写明要亲自修改文件、聊天回复无效，再写文件与位置、预查参考值（用户名、日期、候选提交 SHA 或分镜哈希）与保存文件后运行的命令。只在对话中输出，不写入任何变更产物。格式见 `skills/openspec-technical-review/shared/user-prompt-contract.md`。与问题卡片、决策卡片无关。
+_Avoid_: 签字卡片、签署卡片、操作提示卡

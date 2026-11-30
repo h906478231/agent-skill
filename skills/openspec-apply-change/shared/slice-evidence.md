@@ -218,6 +218,8 @@ node <GATE> regress --baseline docs/test-baseline.txt --actual <实际失败清�
 | `确认人` | **只能由用户填写**，agent 不得代填，规则与签字行相同。agent 登记时留空，等用户确认 |
 | `日期` | 登记日期 |
 
+登记后 `确认人` 留空，按 `../../openspec-technical-review/shared/user-prompt-contract.md`「手写操作卡」在对话中输出手写操作卡，等用户填写。
+
 `evidence` 只对声明了 `Environment:` 的切片读取登记表：
 
 - **情况 1**：证据新鲜或经豁免，并且有一行登记指纹等于证据的 `Fingerprint`。这一行的确认人不为空时，切片判为 `pending-environment`，问题写入 `warnings`；确认人为空时判为 `incomplete`，切片全部勾选后记 CRITICAL。

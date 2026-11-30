@@ -200,11 +200,11 @@ finding 字段、五条硬规则（影响业务功能 / 涉及代码模块 / 一
 
 输出汇总后，不进入 apply。实质 Blocker 或其他打回原因尚存时，不询问开放 Major；清零后按 `shared/gate-policy.md` 第 5 节处理开放 Major 与 Minor，不在此复制处理选项、推荐项或提问规则。
 
-弹窗的问题文字按 `shared/finding-card.md`「弹窗问题文字」写，选项标签与后果按其「选项后果表」写。技术评审第 1、2 轮的 Blocker 不加弹窗：汇总的卡片写出可以选择的处理方式。
+弹窗的问题文字按 `shared/finding-card.md`「弹窗问题文字」写，选项标签与后果按其「选项后果表」写。技术评审第 1、2 轮的 Blocker 不加弹窗：汇总的卡片写出可以选择的处理方式，停驻提示按 `shared/user-prompt-contract.md`「预拟草稿规则」写出回复模板、预拟理由与复查触发阈值。弹窗问题文字中的理由与阈值也按该节预先拟好。
 
 需要用户选择或写入所选修复时，经共用写入入口先发布 `BLOCKED` 并释放保护。用户决定按第 4 节留痕；选择修复的条件用一次 `/opsx:update` 落地，首次定稿前也登记并核对。运行假设放宽按方案变更登记并全量重审，措辞与收窄由用户选择、不重走，方向判据见 `../openspec-explore/shared/operating-assumptions.md`；处理、核对和重审未完不提示签字。
 
-复核全部纳入维度、当前运行假设、条件落点和待完成撤销后，经共用入口发布 `READY_FOR_HUMAN_APPROVAL` 并写定稿轮，才提示用户审阅报告并在人工确认区写 `Technical Review Approved`。不得代签或直接进入 apply。
+复核全部纳入维度、当前运行假设、条件落点和待完成撤销后，经共用入口发布 `READY_FOR_HUMAN_APPROVAL` 并写定稿轮，才提示用户审阅报告并在人工确认区写 `Technical Review Approved`。提示签字时按 `shared/user-prompt-contract.md`「手写操作卡」在对话中输出手写操作卡。不得代签或直接进入 apply。
 
 若门禁为 `BLOCKED`，先判断是否命中 `shared/gate-policy.md` 第 6 节的收敛检查。命中时向用户列出：
 
