@@ -460,19 +460,22 @@ function recoverySummary(root, body, roles) {
   if (included) requireThat(same([...included].sort(), [...roles].sort()), '无法按全部纳入维度重算')
   const risks = []
   const impacts = new Map()
-  const totals = { Blocker: 0, Major: 0, Minor: 0 }
+  const totals = { Blocker: 0, Major: 0, Minor: 0, untargeted: 0 }
   const returned = []
   for (const role of roles) {
     const report = text(root, rolePath(role))
     const { findings } = roleData(report)
     requireThat(report && findings.part.start !== -1, `无法重算维度：${role}`)
     const counts = { Blocker: 0, Major: 0, Minor: 0 }
+    // 目标关系为不命中或原有的 Blocker 照常计数，但不使维度打回（gate-policy.md 第 1 节）。
+    let untargeted = 0
     for (const row of findings.byId.values()) {
       const grade = row.cells[1]
       if (row.cells[9] && row.cells[9] !== 'open') continue
       requireThat(['Blocker', 'Major', 'Minor'].includes(grade), `无法核对严重级别：${role} ${row.cells[0]}`)
       counts[grade]++
       totals[grade]++
+      if (grade === 'Blocker' && /^\[(不命中|原有)\]/.test(row.cells[7])) { untargeted++; totals.untargeted++ }
       risks.push(row.line)
       const feature = row.cells[2]
       const impact = impacts.get(feature) ?? { Blocker: 0, Major: 0, Minor: 0, ids: [] }
@@ -491,7 +494,7 @@ function recoverySummary(root, body, roles) {
       returned.push(`- ${label}维度仍为打回（见 [维度报告](${rolePath(role)})）。${why ?? ''}`)
     }
     if (row) {
-      const conclusion = counts.Blocker || roleConclusion === '打回' ? '打回' : counts.Major || roleConclusion === '有条件通过' ? '有条件通过' : '通过'
+      const conclusion = counts.Blocker > untargeted || roleConclusion === '打回' ? '打回' : counts.Major || untargeted || roleConclusion === '有条件通过' ? '有条件通过' : '通过'
       const updated = [row.cells[0], conclusion, counts.Blocker, counts.Major, counts.Minor, ...row.cells.slice(5)]
       dimensionTable.lines[dimensionTable.lines.indexOf(row.line, dimensionTable.start)] = `| ${updated.join(' | ')} |`
     }
@@ -508,8 +511,8 @@ function recoverySummary(root, body, roles) {
     body = part.lines.join('\n')
   }
   const reasons = []
-  if (totals.Blocker) reasons.push('仍有开放 Blocker')
-  if (totals.Major) reasons.push('开放 Major 待条件处理')
+  if (totals.Blocker > totals.untargeted) reasons.push('仍有开放 Blocker')
+  if (totals.Major || totals.untargeted) reasons.push('开放 Major 待条件处理')
   if (pendingRows(body).length) reasons.push('仍有待完成的撤销')
   if (returned.length) reasons.push('仍有维度打回')
   replaceSection(h => h === '门禁裁决', [

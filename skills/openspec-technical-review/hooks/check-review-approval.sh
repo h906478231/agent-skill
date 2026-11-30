@@ -136,7 +136,7 @@ normalize_spaces() {
 VERDICT="$(normalize_spaces < "$SUMMARY" | LC_ALL=C grep -E '^[-*>[:space:]]*Gate-Verdict(:|：)' | tail -n 1 \
   | LC_ALL=C sed -E 's/.*Gate-Verdict(:|：)//; s/^[^A-Za-z_]*//; s/[^A-Za-z_].*$//' || true)"
 if [ "$VERDICT" = "BLOCKED" ]; then
-  deny "变更 [$CHANGE_NAME] 的技术评审裁决为 BLOCKED（review-summary.md 的 Gate-Verdict 行）：未闭环 Blocker 必须先回 design.md 闭环并重走门禁，签字不能替代闭环。禁止 apply。"
+  deny "变更 [$CHANGE_NAME] 的技术评审裁决为 BLOCKED（review-summary.md 的 Gate-Verdict 行）：未闭环 Blocker 要先处理：第 1、2 轮回 design.md 闭环并重走门禁；第 3 轮起收窄范围、移到后续变更或接受风险。签字不能替代处理。禁止 apply。"
 fi
 
 # 签字行只认行首键名，取最后一行：人工确认区在正文之后，历史引用不能覆盖本轮签字。

@@ -1914,6 +1914,9 @@ test('用户提问契约：分档核对句表 6 行与规格一致，预拟草�
   for (const target of ['完整登记行与关联条件原文', '修改文件与修改摘要', '原值、新值与所依据的方向判据行']) assert.ok(tierBody.includes(target), `分档核对句表缺少核对内容：${target}`)
   const drafts = tableRows(sectionBody(contract, '预拟草稿规则'), '| 交互点 | 预拟草稿包含的字段 | 用户直接点选时写入哪里 |')
   assert.deepEqual(drafts.map(row => row[0]), DRAFT_POINTS)
+  // converge-review-by-goal 遗留 W2：定稿前询问覆盖不命中或原有的 Blocker；第 3 轮草稿含移到后续变更。
+  assert.match(drafts[0][1], /不命中或原有的开放 Blocker/)
+  assert.match(drafts[1][1], /`移到后续变更` 的理由与捡起条件及去向/)
   const draftBody = sectionBody(contract, '预拟草稿规则')
   assert.match(draftBody, /直接点选[^\n]*按问题文字中的草稿写入/)
   assert.match(draftBody, /自填文字[^\n]*用用户的输入代替草稿/)

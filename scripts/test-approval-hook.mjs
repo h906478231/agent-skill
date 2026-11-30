@@ -117,6 +117,9 @@ test('Gate-Verdict: BLOCKED 时即使已签字也拦截', (t) => {
   for (const line of VERDICT_LINES.blocked) {
     assert.equal(runHook(t, `Gate-Level: L2\n${line}\n${SIGNATURE_LINES.signed[0]}`).denied, true, JSON.stringify(line))
   }
+  // converge-review-by-goal 遗留 W3：提示按轮次写出两种处理，与第 3 轮冻结方案一致。
+  const { stdout } = runHook(t, `Gate-Level: L2\n${VERDICT_LINES.blocked[0]}\n${SIGNATURE_LINES.signed[0]}`)
+  assert.match(stdout, /第 1、2 轮[^"]*design\.md[^"]*第 3 轮起[^"]*移到后续变更/)
 })
 
 test('CRLF 换行的 summary 中 Gate-Verdict: BLOCKED 仍拦截', (t) => {
