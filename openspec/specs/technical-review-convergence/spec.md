@@ -334,3 +334,32 @@ Step 3 SHALL 不提供「继续修复」，SHALL 不为闭环开放问题回改 
 - **WHEN** 主人对一条 `[原有]` 的 Blocker 选择移到后续变更
 - **THEN** 原维度报告写 `deferred` 处理记录与去向，台账状态改为 `deferred`
 - **AND** 规划不修改，不重走评审
+
+### Requirement: 撤销后重算 SHALL 按目标关系计算维度结论
+
+`review-write.mjs` 撤销后重算维度结论时，目标关系前缀为 `[不命中]` 或 `[原有]` 的开放 Blocker SHALL 不使该维度打回。这类 Blocker SHALL 按开放 Major 计算维度结论，门禁裁决项 SHALL 写出待条件处理。Blocker 计数列 SHALL 照常计入这类 Blocker。前缀为 `[目标 N]` 或没有前缀的开放 Blocker SHALL 仍使该维度打回。重算后的门禁裁决 SHALL 仍为 `BLOCKED`。
+
+#### Scenario: 撤销后原有的 Blocker 不使维度打回
+- **WHEN** 用户撤销 SEC-01 的接受风险，SEC-01 是 Blocker，「不修的后果」以 `[原有]` 开头，安全维度没有其他打回原因
+- **THEN** 重算后安全维度的结论为有条件通过，Blocker 计数为 1
+- **AND** 门禁裁决项写待条件处理，不写仍有开放 Blocker，`Gate-Verdict` 为 `BLOCKED`
+
+#### Scenario: 撤销后目标命中的 Blocker 仍使维度打回
+- **WHEN** 用户撤销 SEC-01 的接受风险，SEC-01 是 Blocker，「不修的后果」没有前缀
+- **THEN** 重算后安全维度的结论为打回，Blocker 计数为 1
+
+### Requirement: 预拟草稿 SHALL 覆盖目标关系与第 3 轮的选项
+
+`user-prompt-contract.md`「预拟草稿规则」SHALL 写明：技术评审定稿前询问也覆盖目标关系为不命中或原有的开放 Blocker；技术评审第 3 轮起收敛检查询问的草稿包含 `移到后续变更` 的理由、捡起条件与去向。交互点名称与行数 SHALL 不变。
+
+#### Scenario: 第 3 轮选择移到后续变更
+- **WHEN** 技术评审第 3 轮的收敛检查询问一条开放 Blocker
+- **THEN** 问题文字带有 `risk accepted` 的接受理由与复查触发阈值，以及 `移到后续变更` 的理由、捡起条件与去向
+
+### Requirement: hook 的 BLOCKED 提示 SHALL 按轮次写出处理方式
+
+`check-review-approval.sh` 在 `Gate-Verdict: BLOCKED` 时 SHALL 拒绝 apply，拒绝提示 SHALL 写出两种处理：第 1、2 轮回改 design 并重走门禁；第 3 轮起收窄范围、移到后续变更或接受风险。hook SHALL 不读取轮次。
+
+#### Scenario: 已签字但裁决为 BLOCKED
+- **WHEN** `review-summary.md` 已签字，`Gate-Verdict` 为 `BLOCKED`
+- **THEN** hook 拒绝 apply，提示含「第 3 轮起」与「移到后续变更」
