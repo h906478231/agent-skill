@@ -121,7 +121,7 @@ The view SHALL list each directory in `<planningHome.changesDir>/archive/` in `a
 
 ### Requirement: The progress view SHALL write a table by default and JSON with --json
 
-Without `--json`, the view SHALL write one line per active change with the columns change, tier, change state, stage, tasks, open questions, blocker and next step. The blocker column SHALL show one blocker and the total count when there is more than one. Below the lines the view SHALL write the warnings and one line with the number of archived changes and the latest archived change. With `--json`, the view SHALL write one JSON object with `root`, `active`, `implementing`, `archived` and `changeStateVersion` (the number `1` when the contract is available).
+Without `--json`, the view SHALL write one line per active change with the columns change, summary (做什么), tier, change state, stage, tasks, open questions, blocker and next step. The summary column SHALL show `—` when the summary is `null`. The blocker column SHALL show one blocker and the total count when there is more than one. Below the lines the view SHALL write the warnings and one line with the number of archived changes and the latest archived change. With `--json`, the view SHALL write one JSON object with `root`, `active`, `implementing`, `archived` and `changeStateVersion` (the number `1` when the contract is available).
 
 暂缓条目 SHALL 在同一行显示暂缓状态，在备注中显示原因与时间，不得从 `active` 隐藏。`implementing` SHALL 保留原判据生成的全部名称。多变更提示 SHALL 只统计其中未通过 `paused` 文件契约检查的条目，不得把历史实现事实的数组改成占用过滤结果。
 
@@ -196,3 +196,31 @@ When `openspec status` or `facts` fails or does not finish in 60 seconds for one
 - **WHEN** DDD 的状态文件损坏，另一个变更状态符合文件契约
 - **THEN** DDD 仍显示原阶段与状态错误，另一个变更照常显示
 - **AND** 进度视图退出 0，不写文件
+### Requirement: 进度视图 SHALL 显示每个变更做什么
+
+`progress.mjs` SHALL 为每个活跃变更读取 `<changeRoot>/proposal.md`，按以下顺序取摘要，写入条目的 `summary` 字段：
+
+1. 行首为 `> 一句话：` 的行，取冒号之后的文字。
+2. 没有该行时，取 `## What Changes` 小节的第一个列表项，删除列表标记、`**` 与反引号。
+
+摘要 SHALL 截断到 30 个字符，超出时以「…」结尾。文件读不到或两种来源都没有时，`summary` SHALL 为 `null`，条目的 `error` 与其他字段 SHALL 不变。摘要 SHALL 只用于显示，SHALL 不参与阶段、规则、卡点与下一步的推导。
+
+#### Scenario: 有摘要行
+- **WHEN** 活跃变更的 `proposal.md` 有一行 `> 一句话：进度视图增加做什么列`
+- **THEN** 该条目的 `summary` 为 `进度视图增加做什么列`，表格的「做什么」列显示这段文字
+
+#### Scenario: 旧提案取 What Changes 第一条
+- **WHEN** 活跃变更的 `proposal.md` 没有摘要行，`## What Changes` 的第一项为 `1. **W1**：` 开头、删除标记后长 45 字的文字
+- **THEN** 该条目的 `summary` 为删除标记后的前 30 个字符加「…」
+
+#### Scenario: 没有 proposal
+- **WHEN** 活跃变更的目录没有 `proposal.md`
+- **THEN** 该条目的 `summary` 为 `null`，表格的「做什么」列显示「—」，阶段与下一步不变
+
+### Requirement: propose SHALL 在 proposal 开头写一句话摘要
+
+propose 与 ff 创建 `proposal.md` 时 SHALL 在 `## Why` 之前写一行 `> 一句话：<本变更做什么，不超过 30 字>`。有 `云舟任务：<taskId>` 行时，摘要行 SHALL 写在它之后，云舟任务行的写法 SHALL 不变。
+
+#### Scenario: 来自云舟任务的变更
+- **WHEN** propose 为云舟任务 123 创建 `proposal.md`
+- **THEN** 第一行为 `云舟任务：123`，之后是摘要行，再之后是 `## Why`
