@@ -14,13 +14,23 @@ explore 中主人确认最小方案时，agent SHALL 在 `proposal.md` 写「MVP
 - 统计起点：写锁时的 `git rev-parse HEAD` 输出。
 - 要保留的现有行为，逐条编号。主人没有提出保留行为时写「无」。
 
+行数上限 SHALL 是一个总行数：新增行数加删除行数。原地修改一行 SHALL 计 2 行。agent 估算上限时 SHALL 写估算总行数的 1.5 倍，向上取整；主人给出具体上限时 SHALL 按主人的数值写。旧格式 `+<A>/−<B>` 的锁 SHALL 按 A + B 读作总行数上限。
+
 格式 SHALL 只在 `skills/openspec-explore/shared/mvp-lock.md` 定义，其他 skill 引用该文件。
 
 变更还没有 `proposal.md` 时，explore SHALL 在对话中给出锁的原文；propose 创建 `proposal.md` 时 SHALL 原样写入。agent SHALL 不自行修改锁的上限与保留行为。
 
 #### Scenario: 确认最小方案后写锁
-- **WHEN** explore 中主人回复「按最小方案进行修改」，最小方案为 3 个文件、约 50 行，保留三项现有行为
-- **THEN** `proposal.md` 有「MVP 锁」一节，写出确认人、日期、原话、文件上限 3、行数上限、统计起点与三条保留行为
+- **WHEN** explore 中主人回复「按最小方案进行修改」，最小方案为 3 个文件、估算修改 40 行，保留三项现有行为
+- **THEN** `proposal.md` 有「MVP 锁」一节，写出确认人、日期、原话、文件上限 3、行数上限 60 行（新增 + 删除）、统计起点与三条保留行为
+
+#### Scenario: 原地修改计入总行数
+- **WHEN** 行数上限为 30 行，累计修改为新增 10 行、删除 12 行，其中 8 行是原地修改
+- **THEN** 累计总行数为 22 行，没有超出上限，不询问主人
+
+#### Scenario: 旧格式的锁
+- **WHEN** 一个已有的锁写 `行数上限：+15/−6`，累计修改为新增 12 行、删除 7 行
+- **THEN** 总行数上限按 21 行计算，累计 19 行没有超出，不询问主人
 
 #### Scenario: 还没有 proposal 时由 propose 写入
 - **WHEN** explore 中主人确认最小方案，变更目录还没有 `proposal.md`
@@ -51,7 +61,9 @@ explore 中主人确认最小方案时，agent SHALL 在 `proposal.md` 写「MVP
 
 ### Requirement: apply 写代码前 SHALL 对比 MVP 锁
 
-`proposal.md` 有「MVP 锁」一节时，apply 在每个任务写代码之前 SHALL 对比：
+`proposal.md` 有「MVP 锁」一节时，apply 在首个任务写代码之前 SHALL 估算全部未勾选任务的文件数与总行数，加上累计修改后对比上限。估算超出时，apply SHALL 不写任何任务的代码，暂停并询问主人。
+
+apply 在每个任务写代码之前 SHALL 对比：
 
 - 累计修改加上本任务拟改的文件与行数，是否超出上限。累计修改是已跟踪文件的修改（`git diff --numstat <统计起点> -- . ':(exclude)openspec'`）加上未跟踪的新文件（`git ls-files --others --exclude-standard -- . ':(exclude)openspec'` 列出的文件与行数）。统计范围按锁中写明的是否含测试文件，两者都不统计 `openspec/` 目录。
 - 本任务拟写的代码是否改变任一条保留行为。
@@ -59,8 +71,13 @@ explore 中主人确认最小方案时，agent SHALL 在 `proposal.md` 写「MVP
 存在超出项时，apply SHALL 不写该任务的代码，暂停并询问主人，列出差异。主人同意后在锁中增加调整记录再继续。
 
 #### Scenario: 累计行数将超出上限
-- **WHEN** 行数上限为 +60/−20，累计修改为 +55，本任务预计再加 15 行
+- **WHEN** 行数上限为 80 行，累计修改为 70 行，本任务预计再改 15 行
 - **THEN** apply 暂停，不写该任务的代码，询问主人并写出累计值、预计值与上限
+
+#### Scenario: 首个任务之前估算已超出
+- **WHEN** 行数上限为 60 行，还没有累计修改，全部 3 个未勾选任务估算共改 75 行
+- **THEN** apply 在首个任务写代码之前询问主人，写出估算值与上限
+- **AND** 主人回复之前，apply 不写任何任务的代码
 
 #### Scenario: 未跟踪的新文件计入累计修改
 - **WHEN** 文件上限为 3，已跟踪文件改了 2 个，本变更还创建了 1 个未跟踪文件，本任务拟再改 1 个文件

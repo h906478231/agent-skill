@@ -140,7 +140,7 @@ node <GATE> review <changeRoot>
 
 - 按 Blocker → Major → Sonar 排序，每次 `AskUserQuestion` 最多 4 题。一批回答后，先写入这一批的记录与任务，再询问下一批：中途停止时，已回答的不会丢失。
 - 旧报告的 SPEC finding 没有根因前缀时，按 `shared/dual-axis-review.md`「根因类别」先补判，再提问。补判或纠正类别时，按 ID 更新「根因类别记录」；该条仍在 Findings 表时同步更新前缀。
-- `header` 写 finding ID（Sonar 行写规则编号）。问题文字按 `../openspec-technical-review/shared/finding-card.md`「弹窗问题文字」写，不超过 300 字：第一行写 finding ID、级别与基础句，再写在哪一步、会看到什么、什么时候碰到、根因类别含义句（Sonar 除外）、拟好的 risk accepted 理由与触发阈值、误报理由（Sonar 行写拟好的接受理由与误报理由）。`文件:行号` 只写在汇总的卡片中，根因类别字母只写在原始报告中。建议改规划文字时，写出 `<文件>:<行号>` 与拟改文字，交给 `/opsx:update`。
+- `header` 写 finding ID（Sonar 行写规则编号）。问题文字按 `../openspec-technical-review/shared/finding-card.md`「弹窗问题文字」写，不超过 300 字（不含本例后果行）：第一行写 finding ID、级别与基础句，再写在哪一步、会看到什么、什么时候碰到、根因类别含义句（Sonar 除外）、拟好的 risk accepted 理由与触发阈值、误报理由（Sonar 行写拟好的接受理由与误报理由）。`文件:行号` 只写在汇总的卡片中，根因类别字母只写在原始报告中。建议改规划文字时，写出 `<文件>:<行号>` 与拟改文字，交给 `/opsx:update`。
 - 理由写在问题文本中，不只写在选项说明中：有的运行方式只显示问题文本与选项标签。
 
 **选项**

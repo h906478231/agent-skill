@@ -174,7 +174,7 @@ test('视图为每个活跃变更输出一个条目，字段齐全，不写变�
   for (const item of view.active) {
     assert.deepEqual(Object.keys(item).sort(),
       ['blockers', 'change', 'changeDirectory', 'changeState', 'error', 'next', 'notes', 'openQuestions', 'reviewStale', 'rule', 'stage',
-        'tasks', 'tier', 'warnings'],
+        'summary', 'tasks', 'tier', 'warnings'],
       item.change)
     assert.equal(item.error, null, `${item.change}：${item.error}`)
     // 没有状态文件的变更按继续推进读取，目录身份来自门禁（add-change-pause design D4）。
@@ -370,6 +370,39 @@ test('不带 --json 时输出表格：变更名、阶段与下一步在同一行
   const lines = result.out.trimEnd().split('\n')
   assert.ok(lines.some(line => line.includes('alpha') && line.includes('apply') && line.includes('/opsx:apply alpha')), result.out)
   assert.equal(lines[lines.length - 1], '已归档 2 个（最近：2026-10-28 newer）')
+})
+
+// 「做什么」列（add-progress-summary-column）：摘要只用于显示，不参与推导。
+test('做什么：有摘要行时取摘要行；旧提案取 What Changes 第一条并截断到 30 字；没有 proposal 时为 null', t => {
+  const p = project()
+  t.after(p.cleanup)
+  change(p, 's-line', { tier: 'L0', tasks: [true, false],
+    files: { 'proposal.md': '> 一句话：进度视图增加做什么列\n\n## Why\n\n测试。\n\n## What Changes\n\n- 其他内容\n' } })
+  change(p, 's-legacy', { tier: 'L0', tasks: [true, false], files: { 'proposal.md':
+    '## Why\n\n测试。\n\n## What Changes\n\n1. **W1**：`review-write.mjs` 撤销后重算维度结论时前缀为不命中或原有的开放问题不使该维度打回\n2. 第二条\n' } })
+  change(p, 's-none', { tier: 'L0', tasks: [true, false] })
+  rmSync(join(p.repo, 'openspec/changes/s-none/proposal.md'))
+  const found = viewOf(p).active
+  const summary = name => found.find(item => item.change === name).summary
+  assert.equal(summary('s-line'), '进度视图增加做什么列')
+  assert.equal(summary('s-legacy'), 'W1：review-write.mjs 撤销后重算维度结论时…')
+  assert.equal(summary('s-none'), null)
+  assert.equal(found.find(item => item.change === 's-none').error, null)
+})
+
+test('做什么：表格在变更列之后显示做什么列，没有摘要时显示「—」', t => {
+  const p = project()
+  t.after(p.cleanup)
+  change(p, 's-line', { tier: 'L0', tasks: [true, false],
+    files: { 'proposal.md': '> 一句话：进度视图增加做什么列\n\n## Why\n\n测试。\n' } })
+  change(p, 's-none', { tier: 'L0', tasks: [true, false] })
+  rmSync(join(p.repo, 'openspec/changes/s-none/proposal.md'))
+  const result = p.run()
+  assert.equal(result.code, 0, result.err)
+  const lines = result.out.split('\n')
+  assert.ok(lines[0].startsWith('| 变更 | 做什么 | 分级 |'), result.out)
+  assert.ok(lines.some(line => line.startsWith('| s-line | 进度视图增加做什么列 | L0 |')), result.out)
+  assert.ok(lines.some(line => line.startsWith('| s-none | — |')), result.out)
 })
 
 test('一个变更的 facts 失败时该条目写出原因、阶段为 null，其他变更照常推导，退出码 0', t => {

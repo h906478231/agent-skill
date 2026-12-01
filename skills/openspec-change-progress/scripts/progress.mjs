@@ -6,7 +6,8 @@
  * 数据来源（add-change-progress-view design D1、D2）：
  *   - openspec list / status --json：活跃变更、任务勾选数、规划产物是否齐全、changeRoot 与归档目录；
  *   - 门禁脚本 implementation-gate.mjs facts：分级、技术评审裁决与签字、切片证据、双轴评审、verify 报告的指纹与结论字段、
- *     Open Questions 条数。这些读取规则只在门禁脚本中实现，本脚本不解析变更目录的文件。
+ *     Open Questions 条数。这些读取规则只在门禁脚本中实现，本脚本不解析变更目录的文件；
+ *   - 唯一例外是 proposal.md 的一句话摘要（「做什么」列，add-progress-summary-column design D2）：只用于显示，不参与推导。
  * 推导规则见下方 RULES 常量，它是推导规则的唯一事实源，SKILL.md 只说明如何运行与阅读输出。
  *
  * 用法：node progress.mjs [--json] [--gate <path>]（在项目目录中运行）
@@ -66,6 +67,15 @@ const resumeCommand = name => `node <AUTOPILOT>/autopilot.mjs resume ${name}`
 
 /** 门禁脚本的用法文本中表示支持 facts 子命令的词：facts 之前的版本没有它（design D6 版本预检，评审 ARCH-02）。 */
 const FACTS_COMMAND = /\bfacts\b/
+
+/** proposal 开头的一句话摘要行（add-progress-summary-column design D1）。 */
+const SUMMARY_LINE = /^>\s*一句话：\s*(.+)$/m
+
+/** 旧提案没有摘要行时的来源：What Changes 小节的第一个列表项（-、* 或编号开头）。 */
+const FIRST_LIST_ITEM = /^\s*(?:[-*]|\d+\.)\s+(.+)$/m
+
+/** 「做什么」列的最大字符数（design D2）：超出时截断并以「…」结尾，保持每个变更只占一行。 */
+const SUMMARY_MAX_CHARS = 30
 
 /** 已归档变更的目录名：openspec archive 生成的 YYYY-MM-DD-<变更名>。 */
 const ARCHIVE_DIR_NAME = /^(\d{4}-\d{2}-\d{2})-(.+)$/
@@ -419,13 +429,14 @@ function nextFor(name, changeState, ruleNext) {
  */
 function inspect(name, tasks, gate, root) {
   // 门禁读取失败的条目没有可用的状态与目录身份，两项为 null（design D4）。
-  const entry = { change: name, tier: null, stage: null, tasks, openQuestions: null, rule: null,
+  const entry = { change: name, summary: null, tier: null, stage: null, tasks, openQuestions: null, rule: null,
     blockers: [], warnings: [], notes: [], reviewStale: null, next: null, error: null, changeState: null, changeDirectory: null }
   const status = execJson('openspec', ['status', '--change', name, '--json'])
   if (status.error) return { entry: { ...entry, error: `openspec status 失败：${status.error}` }, changesDir: null, contract: null }
   const changesDir = (status.value.planningHome && status.value.planningHome.changesDir) || null
+  const summary = summaryOf(status.value.changeRoot)
   const facts = execJson(process.execPath, [gate, 'facts', status.value.changeRoot, '--repo', root])
-  if (facts.error) return { entry: { ...entry, error: `facts 失败：${facts.error}` }, changesDir, contract: null }
+  if (facts.error) return { entry: { ...entry, summary, error: `facts 失败：${facts.error}` }, changesDir, contract: null }
 
   const artifacts = status.value.artifacts || []
   const done = id => artifacts.some(artifact => artifact.id === id && artifact.status === 'done')
@@ -438,13 +449,36 @@ function inspect(name, tasks, gate, root) {
   const historical = isHistorical(facts.value.tier, tasks) ? [HISTORICAL_NOTE] : []
   const { contract, changeState, changeDirectory } = stateOf(facts.value)
   return {
-    entry: { ...entry, tier: facts.value.tier, stage: rule.stage, openQuestions: facts.value.openQuestions, rule: rule.id,
+    entry: { ...entry, summary, tier: facts.value.tier, stage: rule.stage, openQuestions: facts.value.openQuestions, rule: rule.id,
       blockers: rule.blockers(ctx), warnings: facts.value.archive.warnings, notes: [...historical, ...facts.value.archive.notes],
       reviewStale: reviewStaleOf(facts.value.archive.review), next: nextFor(name, changeState, rule.next(name, ctx)),
       changeState, changeDirectory },
     changesDir,
     contract,
   }
+}
+
+/**
+ * 读取变更做什么（design D2）：先取摘要行，没有时取 What Changes 第一个列表项并删除 `**` 与反引号，截断到 SUMMARY_MAX_CHARS。
+ * 摘要只用于显示，读不到 proposal 时返回 null，不写入条目的 error，也不影响阶段推导。
+ * @param {string} changeRoot openspec status 给出的变更目录。
+ * @returns {string|null} 摘要；proposal 读不到或两种来源都没有时为 null。
+ */
+function summaryOf(changeRoot) {
+  let text
+  try {
+    text = readFileSync(path.join(changeRoot, 'proposal.md'), 'utf8')
+  } catch {
+    // 只用于显示的列：proposal 缺失或不可读时显示「—」，其他列照常推导（design D2 第 4 条）。
+    return null
+  }
+  const line = SUMMARY_LINE.exec(text)
+  const section = text.split(/^## What Changes\s*$/m)[1]?.split(/^## /m)[0] ?? ''
+  const item = FIRST_LIST_ITEM.exec(section)
+  const raw = line ? line[1] : item ? item[1].replace(/\*\*|`/g, '') : ''
+  const chars = Array.from(raw.trim())
+  if (!chars.length) return null
+  return chars.length > SUMMARY_MAX_CHARS ? `${chars.slice(0, SUMMARY_MAX_CHARS).join('')}…` : chars.join('')
 }
 
 /** 多变更提示只统计未暂缓的已实现条目；implementing 数组本身保留全部历史名称（design D4）。 */
@@ -491,15 +525,15 @@ function blockerCell(item) {
 }
 
 /**
- * 渲染 Markdown 表格（design D5）：列为变更、分级、变更状态、阶段、任务、待决定、卡点、下一步；表格下方列出告警与变更状态备注，
+ * 渲染 Markdown 表格（design D5）：列为变更、做什么、分级、变更状态、阶段、任务、待决定、卡点、下一步；表格下方列出告警与变更状态备注，
  * 未暂缓的已实现变更超过 MAX_IMPLEMENTING 时输出提示（add-change-pause design D4），最后一行写已归档变更数与最近一个。
  */
 function renderTable(view) {
   const lines = []
   if (view.active.length) {
-    lines.push('| 变更 | 分级 | 变更状态 | 阶段 | 任务 | 待决定 | 卡点 | 下一步 |', '|---|---|---|---|---|---|---|---|')
+    lines.push('| 变更 | 做什么 | 分级 | 变更状态 | 阶段 | 任务 | 待决定 | 卡点 | 下一步 |', '|---|---|---|---|---|---|---|---|---|')
     for (const item of view.active) {
-      const row = [item.change, item.tier || '—', item.changeState?.state || '—', item.stage || '—', `${item.tasks.done}/${item.tasks.total}`,
+      const row = [item.change, item.summary || '—', item.tier || '—', item.changeState?.state || '—', item.stage || '—', `${item.tasks.done}/${item.tasks.total}`,
         item.openQuestions ? item.openQuestions.pending : '—', blockerCell(item), item.next || '—']
       lines.push(`| ${row.map(cell).join(' | ')} |`)
     }

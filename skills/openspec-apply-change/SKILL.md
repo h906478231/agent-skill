@@ -91,7 +91,7 @@ Implement tasks from an OpenSpec change.
    **切片新鲜证据（本仓自加，非上游原文）** —— 切片声明了 `Evidence:` 行时，勾选任务前必须先写证据：读取本 skill 的 `shared/slice-evidence.md`（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-apply-change/shared/slice-evidence.md`）并遵守。要点：运行任务相关的单个测试文件 + 类型检查 / 编译（按项目约定选命令）→ 用 `node <GATE> fingerprint <changeRoot>` 取实现指纹（`<GATE>` = `../openspec-technical-review/scripts/implementation-gate.mjs`）→ 创建或更新 `evidence/slice-<id>.md` → `Result: PASS` 后才勾选。未运行的命令不得写 PASS。`Environment:` 切片的集成测试在本地无法运行时，按「待环境补测」登记，用户确认后不阻断归档。
 
    **范围约束（本仓自加，非上游原文）** —— 每个任务写代码之前执行下列三条：
-   - `proposal.md` 有「MVP 锁」一节时，按 `../openspec-explore/shared/mvp-lock.md`「写入前对比」用累计改动（已跟踪文件的改动加未跟踪的新文件，都不含 `openspec/`）加本任务预计的文件与行数对比上限，并核对保留行为；超出时不写该任务的代码，暂停并询问用户。
+   - `proposal.md` 有「MVP 锁」一节时，按 `../openspec-explore/shared/mvp-lock.md`「写入前对比」用累计改动（已跟踪文件的改动加未跟踪的新文件，都不含 `openspec/`）加本任务预计的文件与行数对比上限，并核对保留行为；超出时不写该任务的代码，暂停并询问用户。首个任务写代码之前另外估算全部未勾选任务的总改动，估算已超出时不写任何任务的代码，先询问用户。
    - 只实现 `tasks.md` 与 `design.md` 写明的内容，不自行采纳不计入裁决的评审内容：技术评审维度报告的「建议」与「假设外观察」附录、Minor finding、闭环状态为 `deferred`、`risk-accepted` 或 `false-positive` 的 finding 的「建议修复」。认为需要采纳时暂停，询问「不采纳」或「先用 `/opsx:update` 写入规划」。
    - 新增 `tasks.md` 与 `design.md` 没有写明的函数、类或模块，或使用仓库中没有用过的代码结构之前，先用 `git grep` 查同类写法：有先例时按先例实现，在任务完成输出中写出先例的 `文件:行号`；没有先例时暂停，询问「使用新写法」「改用指定的现有写法」或「回到 `/opsx:update`」。
 

@@ -601,6 +601,12 @@ test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 
   assert.ok(lock.includes('| 锁的原文 | 拟写内容 | 超出量 |'), 'mvp-lock.md 缺少差异表头')
   for (const option of ['同意超出', '按锁收回']) assert.ok(lock.includes(`\`${option}\``), `mvp-lock.md 缺少选项：${option}`)
   assert.match(lock, /没有 MVP 锁时[^\n]*不对比/)
+  // limit-mvp-lock-total-lines：行数上限只限总行数，原地修改计 2 行，旧格式按 A + B 读，写锁时留 1.5 倍余量，apply 首个任务之前先估算。
+  assert.ok(lock.includes('- 行数上限：<N> 行（新增 + 删除，'), 'mvp-lock.md 的行数上限不是总行数')
+  assert.match(lock, /原地修改一行计 2 行/)
+  assert.match(lock, /`\+<A>\/−<B>`[^\n]*A \+ B/)
+  assert.match(lock, /1\.5 倍[^\n]*向上取整/)
+  assert.match(lock.split('\n').find(line => line.startsWith('| apply |')) ?? '', /首个任务写代码之前[^|]*估算全部未勾选任务/, 'mvp-lock.md 的 apply 行缺少首个任务之前的估算')
   for (const file of MVP_LOCK_REFERRERS) {
     const text = await read(file)
     assert.match(text, /mvp-lock\.md/, `${file} 没有引用 mvp-lock.md`)
@@ -611,12 +617,22 @@ test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 
   assert.match(standard, /没有 MVP 锁时[^\n]*design\.md 中承诺的 MVP 范围/)
 })
 
+// add-progress-summary-column：propose 的 3 个副本在 proposal 产物规则中写一句话摘要行，进度视图的「做什么」列读这一行。
+test('一句话摘要：propose 的 3 个副本写出摘要行的格式、位置与云舟任务行的先后', async () => {
+  for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) {
+    const line = (await read(file)).split('\n').find(text => text.includes('`> 一句话：<本变更做什么，不超过 30 字>`'))
+    assert.ok(line, `${file} 缺少一句话摘要行规则`)
+    assert.match(line, /`## Why` 之前[^\n]*`云舟任务：<taskId>`[^\n]*之后/, `${file} 没有写摘要行的位置`)
+  }
+})
+
 test('范围约束：apply 两个副本写出 MVP 锁对比、不自行采纳评审内容与新写法查先例', async () => {
   for (const file of ['skills/openspec-apply-change/SKILL.md', 'claude/commands/opsx/apply.md']) {
     const text = await read(file)
     const block = text.split('**范围约束（本仓自加')[1]?.split('\n\n')[0] ?? ''
     assert.ok(block, `${file} 缺少「范围约束」段落`)
     assert.match(block, /mvp-lock\.md`「写入前对比」[^\n]*未跟踪的新文件/, `${file} 缺少 MVP 锁对比`)
+    assert.match(block, /首个任务写代码之前[^\n]*估算全部未勾选任务[^\n]*不写任何任务的代码/, `${file} 缺少首个任务之前的估算`)
     assert.match(block, /不自行采纳不计入裁决的评审内容[^\n]*「建议」与「假设外观察」[^\n]*Minor[^\n]*`deferred`、`risk-accepted` 或 `false-positive`/, `${file} 缺少不计入裁决的三类内容`)
     assert.match(block, /「不采纳」[^\n]*「先用 `\/opsx:update` 写入规划」/, `${file} 缺少采纳询问的两个选项`)
     assert.match(block, /`git grep`[^\n]*有先例时[^\n]*`文件:行号`[^\n]*没有先例时暂停/, `${file} 缺少查先例规则`)
@@ -1746,6 +1762,10 @@ test('问题卡片：流程提示句与弹窗问题文字的写法', async () =>
     assert.doesNotMatch(text, /连续两轮没有变少|不少于上一轮|继续修复/)
   }
   assert.match(popup, /第 1、2 轮的 Blocker 不加弹窗/)
+  // add-option-case-consequence：每个选项一行本例后果，写在问题文字中，不计入 300 字；选项后果表说明本例后果行不得与表矛盾。
+  assert.ok(popup.includes('`选 <选项原名>：改 <文件>；<评审>；预计多 <N> 轮。`'), '弹窗问题文字缺少本例后果行的格式')
+  assert.match(popup, /不超过 300 字（不含本例后果行）/)
+  assert.match(sectionBody(card, '选项后果表'), /本例后果行[^\n]*不得与本表[^\n]*矛盾/, '选项后果表缺少本例后果行的说明')
 })
 
 test('问题卡片：技术评审 Step 2、Step 3 与 workflow 汇总提示词引用 finding-card.md，不复制基础句表', async () => {
@@ -1798,6 +1818,7 @@ test('问题卡片：质量评审 Step 3 写卡片，Step 4–6 用流程提示�
   const limit = six.split('\n').find(line => line.includes('不超过 300 字'))
   assert.ok(limit, 'Step 6 缺少 300 字上限')
   assert.match(limit, /finding ID/)
+  assert.match(limit, /不超过 300 字（不含本例后果行）/, 'Step 6 的 300 字上限没有排除本例后果行')
   assert.doesNotMatch(limit, /写出[^\n]*`文件:行号`/)
   assert.doesNotMatch(limit, /写出[^\n]*根因类别（Sonar 除外）/)
   assert.ok(six.includes(CARD_LOCATION_RULE), `Step 6 缺少：${CARD_LOCATION_RULE}`)
@@ -1957,6 +1978,7 @@ test('用户提问契约：非评审弹窗选项后果表与 8 类弹窗所在�
   assert.match(section, /`<选项原名>（<选完后的下一步>）`/)
   assert.match(section, /`<选项原名>（推荐：<选完后的下一步>）`/)
   assert.match(section, /按标签开头的选项原名/)
+  assert.match(section, /本例后果行[^\n]*finding-card\.md`「弹窗问题文字」/, '非评审弹窗没有引用本例后果行的写法')
   const planTier = tableRows(subsectionBody(section, '1. 规划档位确认'), PROMPT_OPTION_HEADER).map(row => `${optionNames(row[0])[0]}（${row[1]}）`)
   assert.deepEqual(planTier, ['确认（继续 apply）', '不确认（停止，重走受影响维度的评审）'])
 })
