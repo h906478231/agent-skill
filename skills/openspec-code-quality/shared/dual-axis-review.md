@@ -62,7 +62,7 @@ C2 与 C3 按 `../openspec-technical-review/shared/gate-policy.md` 第 5 节的�
 | `误报` | 按 `gate-policy.md` 第 4 节在 `review/spec-fidelity.md` 写驳回记录 | 不重走 |
 
 - C2 只使该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted`；使全部 Scenario 不成立时，推荐 `收窄范围`。
-- `改变技术决策` 不作为推荐项。选项说明按 `gate-policy.md` 第 3 节列出要重走的维度。没有 `review-summary.md` 时，说明写「无技术评审，只修改规划」；update 不写登记行。
+- 变更没有 `review-summary.md`，缺陷是规划内两处或多处写法互相矛盾，代码不需要修改时，推荐 `改变技术决策`；其他情况下 `改变技术决策` 不作为推荐项。选项说明按 `gate-policy.md` 第 3 节列出要重走的维度。没有 `review-summary.md` 时，说明写「无技术评审，只修改规划」；update 不写登记行。
 - 需要 `/opsx:update` 的选项不由 quality 修改规划或关闭 finding。写完同一批的其他回复后停止，提示用户运行 `/opsx:update`。选择「收窄范围」时，在提示中写明 finding ID 与要移出的需求、场景或任务，供 update 写入 `proposal.md`「不做」。
 
 ### C2 收窄范围后的闭环
@@ -73,6 +73,16 @@ C2 与 C3 按 `../openspec-technical-review/shared/gate-policy.md` 第 5 节的�
 4. 收窄记录缺失或无法对应、内容未移出、保留部分仍有引用，或该 finding 仍有影响范围内的内容时，保持 `open`，不修改报告中该条的状态或覆盖行，按 Step 6 的通用规则决定是否询问。
 
 这项核对只读当前规划，可在「无需新一轮」的路径执行。quality 不修改规划，也不生成新基线。
+
+### C2 改变技术决策后的闭环（没有技术评审时）
+
+1. 条件：变更没有 `review-summary.md`，台账中该 C2 finding 为 `open`，用户在 Step 6 选择了「改变技术决策」，`/opsx:update` 已修改规划，`classify` 显示代码没有变化。
+2. 主 agent 派一个独立的 Spec Fidelity 子 agent，只复核这一条：只读 `review/spec-fidelity.md` 与规划，核对 update 的修改与该 finding 指出的问题一一对应、问题已消除、规划中没有残留旧说法。
+3. 通过：移除 Findings 表中该行，台账改为 `closed`，闭环依据写规划的 `文件:行号`，在 `## 处理记录` 写处理方式、决定人与日期、来源、落点与复核结果。
+4. 不通过：保持 `open`，报回原因，按 Step 6 再询问。
+5. 复核发现新的 Major 或 Blocker 时，不写入，停下询问用户。
+
+这项核对可在「无需新一轮」的路径执行，不生成新基线，不复核其他 finding。
 
 ## 固定基线
 

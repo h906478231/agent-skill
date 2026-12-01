@@ -123,7 +123,7 @@ node <GATE> review <changeRoot>
 
 每次运行都执行：Step 4 校验之后执行；Sonar 状态为 `已配置` 时在 Step 5 之后执行；前置第 4 步输出「无需新一轮」时也执行（不生成新基线）。决策来源：agent-skills 仓库 ADR-0009。
 
-**询问前**：按 `shared/dual-axis-review.md`「C2 收窄范围后的闭环」核对已分类的开放 C2。完成闭环后，即使没有用户回答，也更新本轴结论、刷新汇总并运行 `node <GATE> review <changeRoot>`。然后只询问仍需处理的 finding。
+**询问前**：按 `shared/dual-axis-review.md`「C2 收窄范围后的闭环」与「C2 改变技术决策后的闭环（没有技术评审时）」核对已分类的开放 C2。完成闭环后，即使没有用户回答，也更新本轴结论、刷新汇总并运行 `node <GATE> review <changeRoot>`。然后只询问仍需处理的 finding。
 
 **询问对象**
 
@@ -154,7 +154,7 @@ node <GATE> review <changeRoot>
 | C2 | `risk accepted`、`收窄范围`、`改变技术决策`、`误报` |
 | Sonar 行 | `修复`、`误报`、`接受` |
 
-C2 只使该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted`；使全部 Scenario 不成立时，推荐 `收窄范围`。`改变技术决策` 不作为推荐项。选项说明按「根因类别」列出要重走的维度；没有 `review-summary.md` 时写「无技术评审，只修改规划」。
+C2 只使该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted`；使全部 Scenario 不成立时，推荐 `收窄范围`。没有 `review-summary.md`、缺陷是规划内两处或多处写法互相矛盾、代码不需要修改时，推荐 `改变技术决策`；其他情况下 `改变技术决策` 不作为推荐项。选项说明按「根因类别」列出要重走的维度；没有 `review-summary.md` 时写「无技术评审，只修改规划」。
 
 有 `review-summary.md` 时，A、B、C1 的 `修复` 选项写明规划档位为条件落点、不重走技术评审，标签写 `修复（条件落点，不重走评审；先运行 /opsx:update 写入修复任务）`。
 

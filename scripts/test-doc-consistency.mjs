@@ -1385,7 +1385,7 @@ test('quality 根因类别：C2 选项由双轴规则定义，Step 6 不写规�
     assert.match(text, /`risk accepted`、`收窄范围`、`改变技术决策`、`误报`/)
     assert.match(text, /部分 Scenario[^\n]*推荐 `risk accepted`/)
     assert.match(text, /全部 Scenario[^\n]*推荐 `收窄范围`/)
-    assert.match(text, /`改变技术决策` 不作为推荐项/)
+    assert.match(text, /没有 `review-summary\.md`[^\n]*互相矛盾[^\n]*代码不需要修改[^\n]*推荐 `改变技术决策`[^\n]*其他情况[^\n]*不作为推荐项/)
     assert.match(text, /无技术评审，只修改规划/)
   }
   assert.match(rule, /\| `收窄范围` \|[^\n]*\/opsx:update[^\n]*\| 不重走 \|/)
@@ -1407,11 +1407,21 @@ test('quality 根因类别：C2 收窄范围后无需新基线即可核对闭环
   assert.match(scopeClosure, /规格覆盖矩阵[^\n]*保留[^\n]*仍在范围内/)
   assert.match(scopeClosure, /无法对应[^\n]*仍有引用[^\n]*保持 `open`[^\n]*不修改报告/)
   assert.match(scopeClosure, /不修改规划[^\n]*不生成新基线/)
+  const decisionClosure = sectionBody(rules, '根因类别').split('\n### C2 改变技术决策后的闭环（没有技术评审时）\n')[1]
+  assert.ok(decisionClosure, '缺少 C2 改变技术决策后的闭环规则')
+  assert.match(decisionClosure, /没有 `review-summary\.md`[^\n]*改变技术决策[^\n]*代码没有变化/)
+  assert.match(decisionClosure, /独立的 Spec Fidelity 子 agent[^\n]*只复核这一条/)
+  assert.match(decisionClosure, /通过[^\n]*`closed`[^\n]*`文件:行号`[^\n]*处理记录/)
+  assert.match(decisionClosure, /不通过[^\n]*保持 `open`[^\n]*报回原因/)
+  assert.match(decisionClosure, /新的 Major 或 Blocker[^\n]*停下询问用户/)
 
   const skill = await read(QUALITY_SKILL)
   const step = sectionBody(skill, '执行步骤').split('\n### Step 6')[1]
   assert.match(step, /「无需新一轮」[^\n]*也执行[^\n]*不生成新基线/)
   assert.match(step, /询问前[^\n]*「C2 收窄范围后的闭环」[^\n]*即使没有用户回答[^\n]*刷新汇总[^\n]*review/)
+  assert.match(step, /询问前[^\n]*「C2 改变技术决策后的闭环（没有技术评审时）」/)
+  assert.match(await read(QUALITY_COMMAND), /无需新一轮[^\n]*已收窄范围的 C2 与没有技术评审时已改变技术决策的 C2/)
+  assert.match(subsectionBody(sectionBody(await read(FINDING_CARD), '选项后果表'), '质量评审收尾：C2'), /\| `改变技术决策` \|[^\n]*没有技术评审时[^\n]*独立的 Spec Fidelity 只复核这一条并关闭/)
   for (const text of [sectionBody(skill, '前置'), sectionBody(rules, '修复与重跑')]) {
     assert.doesNotMatch(text, /无需新一轮[^\n]*报告保持不变/)
   }
