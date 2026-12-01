@@ -7,7 +7,7 @@
 
 ### Requirement: 在工作树中归档后 SHALL 复制回主检出
 
-archive 在完成清单与云舟任务两个步骤之后 SHALL 判断是否在工作树中归档：`git rev-parse --git-dir` 与 `git rev-parse --git-common-dir` 解析为不同的绝对路径，并且归档目录被 git 忽略。两条都满足时，archive SHALL 把归档目录与 `archive-sync.md` 列出、未被 git 跟踪的主规格复制到主检出（`--git-common-dir` 的上一级目录）。在主检出运行 `git ls-files -- <主规格路径>` 有输出的主规格被 git 跟踪，archive SHALL 不复制它，在摘要中写明合并分支时由 git 带到主检出。
+archive 在完成清单与云舟任务两个步骤之后 SHALL 判断是否在工作树中归档：`git rev-parse --git-dir` 与 `git rev-parse --git-common-dir` 解析为不同的绝对路径，并且归档目录被 git 忽略。两条都满足时，archive SHALL 把归档目录与 `archive-sync.md` 列出、未被 git 跟踪的主规格复制到主检出（`--git-common-dir` 的上一级目录）。在工作树运行 `git ls-files -- <规划目录>/specs` 有输出时，本项目用 git 跟踪主规格，archive SHALL 不复制任何主规格，在摘要中写明合并分支时由 git 带到主检出。
 
 复制前 archive SHALL 逐项核对：
 
@@ -23,7 +23,7 @@ archive 在完成清单与云舟任务两个步骤之后 SHALL 判断是否在�
 - **THEN** archive 把归档目录与该主规格复制到主检出，逐字节核对一致，摘要写出复制的文件数与核对结果
 
 #### Scenario: 主规格已被 git 跟踪
-- **WHEN** 在工作树中归档 `demo`，主检出运行 `git ls-files -- openspec/specs/demo-cap/spec.md` 有输出
+- **WHEN** 在工作树中归档 `demo`，新增主规格 `demo-cap/spec.md` 还没有提交，工作树运行 `git ls-files -- openspec/specs` 有输出
 - **THEN** archive 只复制归档目录，不复制该主规格
 - **AND** 摘要写明该主规格已被 git 跟踪，合并分支时由 git 带到主检出
 
@@ -34,6 +34,10 @@ archive 在完成清单与云舟任务两个步骤之后 SHALL 判断是否在�
 #### Scenario: 在主检出中归档
 - **WHEN** 在主检出中归档 `demo`，`--git-dir` 与 `--git-common-dir` 相同
 - **THEN** archive 不执行复制，归档摘要不写复制结果；移交事项检查照常执行
+
+#### Scenario: 项目不跟踪主规格
+- **WHEN** 在 lokra 的工作树中归档 `demo`，`openspec/` 整体被忽略，工作树运行 `git ls-files -- openspec/specs` 没有输出
+- **THEN** archive 按核对表复制主规格
 
 ### Requirement: 归档时 SHALL 检查移交事项写入对方提案
 
