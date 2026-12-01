@@ -127,7 +127,7 @@ node <GATE> review <changeRoot>
 
 **询问对象**
 
-- 两轴 `## Finding 台账` 中状态为 `open` 的 Blocker 与 Major。裁决为 `PASSED` 时也询问：进度视图只看裁决，不询问的 Major 会不经决定走到 archive。Minor 不询问。
+- 两轴 `## Finding 台账` 中状态为 `open` 的 Blocker 与 Major。裁决为 `PASSED` 时也询问：进度视图只看裁决，不询问的 Major 会不经决定走到 archive。Minor 不询问，Standards 结论中列为条件的 Minor 除外（选项按根因类别 A）。
 - `review/sonar.md` 中「处理」不是「误报」「接受」的行：本次修改行上的问题与质量门失败的条件。
 
 **跳过**
@@ -189,7 +189,7 @@ C2 只使该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted
 
 - 裁决规则见 `shared/dual-axis-review.md`「裁决规则」：**任一轴存在未闭环 Blocker 即 `BLOCKED`，不得 `/opsx:archive`**。
 - 未闭环的 Blocker 与 Major 由 Step 6 按根因类别询问用户。只为代码修复新增任务，不修改 `proposal.md`、`design.md`、`specs/` 或 `tasks.md` 中已有的规划内容；需要改规划时只提示 `/opsx:update`。Major 要经用户决定，不等于必须修复。
-- 「有条件通过」的每个条件必须对应 `tasks.md` 的一个勾选项，或者（只需修改规划产物时）对应该产物的 `<文件>:<行号>`，或者已按 Step 6 记为 risk accepted、误报；**都没有时视同 Blocker**。条件只能来自 Major，或来自只需修改规划产物的 Minor；要改代码才能修复的 Minor 不列为条件，保持 `open`、不阻断归档，修不修由用户决定。
+- 「有条件通过」的每个条件必须对应 `tasks.md` 的一个勾选项，或者（只需修改规划产物时）对应该产物的 `<文件>:<行号>`，或者已按 Step 6 记为 risk accepted、误报；**都没有时视同 Blocker**。条件只能来自 Major，或来自只需修改规划产物的 Minor；要改代码才能修复的 Minor 不列为条件，保持 `open`、不阻断归档，修不修由用户决定。例外：Standards 的 Minor 违反项目约定时可以列为条件，限两类：仓库中没有先例的新写法（`git grep` 找不到同类写法）、注释与代码不一致；列为条件时，Standards 在结论段写出该 finding ID，结论为「有条件通过」，Step 6 询问该条。
 - Blocker 只能按 `shared/dual-axis-review.md`「Blocker 判据（B1–B5）」判定；只在依赖故障或边界输入下出现的问题定为 Major。
 - 修复即改代码：修复后用 `--since` **重新生成增量基线、两轴都重跑**（只审查 delta；等价增量轮只跑 Standards，见 Step 2），对上轮 Blocker 逐条核实 —— 要指到具体行确认已落地，只看提交说明不算闭环。
 - 已闭环项写入本轴 `## Finding 台账`（`closed` + 闭环轮次 + `文件:行号` 或测试名），不再放进 Findings 表；报告原地覆盖，**禁止**生成 `-roundN` 副本（规则见 `../openspec-technical-review/shared/closed-loop-verification.md`「实现后双轴评审的差异」）。

@@ -1344,6 +1344,7 @@ test('quality 询问处理方式：SKILL.md Step 6 写出询问对象、跳过�
   for (const [label, pattern] of [
     ['询问对象含 PASSED 时的 Major', /裁决为 `PASSED` 时也询问/],
     ['Minor 不询问', /Minor 不询问/],
+    ['列为条件的 Minor 询问', /Minor 不询问，Standards 结论中列为条件的 Minor 除外/],
     ['已有未勾选修复任务时跳过', /未勾选的任务写有该 finding ID/],
     ['每批最多 4 题', /最多 4 题/],
     ['问题文本不超过 300 字', /不超过 300 字/],
@@ -1354,6 +1355,10 @@ test('quality 询问处理方式：SKILL.md Step 6 写出询问对象、跳过�
     ['用户名来源', /git config user\.name/],
     ['签署字段不按回复写入', /签署字段不按回复写入/],
   ]) assert.match(body, pattern, `Step 6 缺少：${label}`)
+})
+
+test('quality 条件来源：Standards 违反项目约定的两类 Minor 可以列为条件', async () => {
+  for (const file of [DUAL_AXIS_RULES, QUALITY_SKILL, 'skills/openspec-code-quality/roles/standards.md', QUALITY_COMMAND]) assert.match(await read(file), /例外：Standards 的 Minor 违反项目约定时可以列为条件，限两类：仓库中没有先例的新写法[^\n]*注释与代码不一致[^\n]*结论段写出该 finding ID[^\n]*有条件通过/, file)
 })
 
 test('quality 根因类别：共用规则定义判据，并按 ID 跨轮保留类别', async () => {
