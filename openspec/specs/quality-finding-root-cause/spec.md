@@ -66,7 +66,8 @@ C2 的推荐项 SHALL 按下面的规则确定：
 
 - 缺陷只让该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted`。
 - 缺陷让该 Requirement 的全部 Scenario 都不成立时，推荐 `收窄范围`。
-- `改变技术决策` SHALL 不作为推荐项。
+- 变更没有 `review-summary.md`，缺陷是规划内两处或多处写法互相矛盾，代码不需要修改时，推荐 `改变技术决策`。
+- 其他情况下，`改变技术决策` SHALL 不作为推荐项。
 
 `改变技术决策` 的选项说明 SHALL 写出要重走的维度。变更有 `review-summary.md` 时，维度 SHALL 按 `gate-policy.md` 第 3 节确定。变更没有 `review-summary.md` 时，说明 SHALL 写「无技术评审，只修改规划」，update SHALL 不写登记行。选 `收窄范围` 或 `改变技术决策` 时，Step 6 SHALL 不写入该条，写完同一批的其他回复后停止，提示 `/opsx:update`。
 
@@ -106,6 +107,10 @@ C2 的推荐项 SHALL 按下面的规则确定：
 #### Scenario: 旧报告没有根因前缀
 - **WHEN** 上一轮 `review/spec-fidelity.md` 有一条没有根因前缀的开放 Major
 - **THEN** Step 6 先判定该条的类别，再按该类别写出选项
+
+#### Scenario: 规划自相矛盾时推荐改变技术决策
+- **WHEN** 变更没有 `review-summary.md`，一条 `[根因 C2]` 的 Major 指出 MVP 锁的保留行为与 design 的决策互相矛盾，代码不需要修改
+- **THEN** Step 6 的推荐项是 `改变技术决策`
 
 ### Requirement: 质量评审 SHALL 不写规划产物
 
@@ -168,3 +173,20 @@ Spec Fidelity 报告中状态为 `risk-accepted` 的 SPEC finding，有 `gate-po
 - **WHEN** 双轴质量评审把一条 C2 标为 `closed`，重跑覆盖 `review/spec-fidelity.md` 时将该条移出 Findings 表
 - **THEN** 「根因类别记录」仍保留该条的 ID 与 `[根因 C2]`
 - **AND** 归档后，完成清单仍列出该 ID 及其 `closed` 状态
+
+### Requirement: 没有技术评审时改变技术决策 SHALL 由独立复核关闭
+
+变更没有 `review-summary.md`，用户对一条开放的 C2 finding 选择 `改变技术决策`，`/opsx:update` 已修改规划，代码没有变化时，quality SHALL 派一个独立的 Spec Fidelity 子 agent，只复核这一条的规划落点。该路径 SHALL 可以在「无需新一轮」时执行，SHALL 不生成新基线，SHALL 不复核其他 finding。
+
+- 核对通过时，该条 SHALL 移出 Findings 表，台账 SHALL 改为 `closed`，闭环依据 SHALL 写规划的 `文件:行号`，报告 SHALL 写处理记录。
+- 核对不通过时，该条 SHALL 保持 `open`，原因 SHALL 报回用户。
+- 复核发现新的 Major 或 Blocker 时，quality SHALL 不写入，停下询问用户。
+
+#### Scenario: 代码不变时由独立复核关闭
+- **WHEN** 用户对 SPEC-01（C2）选择 `改变技术决策`，update 修改了 `proposal.md:46` 与 `spec.md:14`，重跑 quality 输出「无需新一轮」
+- **THEN** 独立的 Spec Fidelity 子 agent 核对通过，SPEC-01 的台账为 `closed`，闭环依据写这两处 `文件:行号`
+- **AND** 本轮没有生成新基线
+
+#### Scenario: 复核不通过
+- **WHEN** 复核发现规划中仍有与 SPEC-01 矛盾的旧说法
+- **THEN** SPEC-01 保持 `open`，报回旧说法的位置
