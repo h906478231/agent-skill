@@ -68,8 +68,8 @@ const resumeCommand = name => `node <AUTOPILOT>/autopilot.mjs resume ${name}`
 /** 门禁脚本的用法文本中表示支持 facts 子命令的词：facts 之前的版本没有它（design D6 版本预检，评审 ARCH-02）。 */
 const FACTS_COMMAND = /\bfacts\b/
 
-/** proposal 开头的一句话摘要行（add-progress-summary-column design D1）。 */
-const SUMMARY_LINE = /^>\s*一句话：\s*(.+)$/m
+/** proposal 开头的一句话摘要行（add-progress-summary-column design D1）。只匹配行内空白：\s 会跨过换行，摘要行为空时会取到下一行。 */
+const SUMMARY_LINE = /^>[ \t]*一句话：[ \t]*(\S.*)$/m
 
 /** 旧提案没有摘要行时的来源：What Changes 小节的第一个列表项（-、* 或编号开头）。 */
 const FIRST_LIST_ITEM = /^\s*(?:[-*]|\d+\.)\s+(.+)$/m
