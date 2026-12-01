@@ -56,7 +56,7 @@
 - **可以并行的阶段**：grill、explore、propose、update、review 只写 `openspec/`，不改变实现指纹，几个变更可以同时进行。
 - **检测**：`/opsx:progress` 发现两个以上变更已开始实现时输出提示，不阻断任何命令。已开始实现指阶段为 quality、verify、archive，或阶段为 apply 并且已有勾选任务。阶段为 apply、没有勾选任务的变更不计入（L0 与 MVP 变更 propose 后直接进入 apply 阶段），所以已开始改代码、还没勾选任务的变更检测不到。apply 不做这项检查。
 - **暂缓的历史变更**：用 `/opsx:autopilot <变更名> --pause <原因>` 暂缓的变更仍列在 `implementing` 中（保留历史事实），`/opsx:progress` 的提示不再统计它，托管入口也不因它拒绝其他变更。暂缓只改变基于阶段推导的占用判断，不隔离代码；它的托管批次、运行锁与未完成核对仍阻止其他变更进入托管。签字与门禁要求不变。
-- **要并行实现时**（还没有在真实变更上试过）：用 `git worktree` 给第二个变更单独的检出，只在 worktree 的 `openspec/changes/` 下链接该变更的目录（`ln -s <主检出>/openspec/changes/<变更名>`），合并回主检出后在主检出中运行 `/opsx:archive`。不把整个 `openspec/` 换成链接：worktree 中的 `openspec/specs/` 是 git 跟踪的文件，换成链接后 git 把它们看成删除。不用 openspec 的 store 模式。
+- **要并行实现时**：用 `git worktree add` 给第二个变更单独的检出，从 propose 到 archive 都在工作树中运行。`openspec/` 被 git 忽略时，archive 按 `../../openspec-archive-change/shared/worktree-copy-back.md` 把归档目录与未被 git 跟踪的主规格复制回主检出，复制前后核对。2026-11-30 至 12-01 有 4 个变更按这个做法完成。不用 openspec 的 store 模式。
 
 ## 全景流程图
 

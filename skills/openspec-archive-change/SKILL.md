@@ -99,6 +99,10 @@ Archive a completed change in the experimental workflow.
 
    归档成功、并且变更关联了云舟任务时（变更名为 `yunzhou-<taskId>`，或 `proposal.md` 有一行 `云舟任务：<taskId>`），读取 `shared/yunzhou-task-completion.md`（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-archive-change/shared/yunzhou-task-completion.md`），按其步骤执行：用户确认后才把任务标记为完成，并回读确认。没有关联时跳过本步，不询问。
 
+9. **归档后：复制回主检出与移交事项检查（本仓自加，非上游原文）**
+
+   归档成功后，读取 `shared/worktree-copy-back.md`（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-archive-change/shared/worktree-copy-back.md`），按其规则执行：在工作树中归档、并且归档目录不被 git 跟踪时，把归档目录与未被 git 跟踪的主规格复制回主检出，复制前后核对，有冲突时不写入并询问用户；检查交给其他变更的事项是否写入对方提案，没有时在摘要中提示。
+
 **Output On Success**
 
 ```

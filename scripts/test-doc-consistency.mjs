@@ -1605,6 +1605,30 @@ test('apply 只执行已有实施任务关联的条件，不为行号和处理�
 })
 
 
+// archive-worktree-copy-back：在工作树中归档后复制回主检出，规则只在 worktree-copy-back.md 定义，两个副本只引用。
+test('工作树归档：worktree-copy-back.md 写出检测、复制前核对、跟踪的主规格不复制、冲突、复制后核对与移交事项检查', async () => {
+  const rule = await read('skills/openspec-archive-change/shared/worktree-copy-back.md')
+  for (const [label, pattern] of [
+    ['工作树检测', /`git rev-parse --git-dir`[^\n]*`git rev-parse --git-common-dir`/],
+    ['归档目录被忽略', /`git check-ignore -q <归档目录>`/],
+    ['跟踪的主规格不复制', /`git ls-files -- <主规格路径>`[^\n]*有输出[^\n]*不复制/],
+    ['写前版本', /`before`/],
+    ['冲突时全部不写入', /冲突[^\n]*全部不写入/],
+    ['复制后核对', /`diff -r`[^\n]*`cmp`/],
+    ['移交事项', /`deferred`[^\n]*「去向」/],
+    ['移交只提示', /不阻断[^\n]*不修改对方/],
+  ]) assert.match(rule, pattern, `worktree-copy-back.md 缺少：${label}`)
+  for (const file of ['skills/openspec-archive-change/SKILL.md', 'claude/commands/opsx/archive.md']) {
+    const text = await read(file)
+    assert.match(text, /9\. \*\*归档后：复制回主检出与移交事项检查（本仓自加/, `${file} 缺少第 9 步`)
+    assert.match(text, /worktree-copy-back\.md/, `${file} 没有引用 worktree-copy-back.md`)
+    assert.ok(!text.includes('git check-ignore'), `${file} 复制了复制规则`)
+  }
+  const phases = sectionBody(await read('skills/openspec-technical-review/shared/phases.md'), '同一检出只实现一个变更')
+  assert.match(phases, /`git worktree add`[^\n]*worktree-copy-back\.md/, 'phases.md 没有写已用过的并行做法')
+  assert.doesNotMatch(phases, /还没有在真实变更上试过|ln -s <主检出>/, 'phases.md 仍有未实测的建议')
+})
+
 test('两个归档入口都报告已同步、不需同步、未选择同步和待补同步', async () => {
   for (const file of ['skills/openspec-archive-change/SKILL.md', 'claude/commands/opsx/archive.md']) {
     assert.match(await read(file), /主规格状态：已同步、不需同步、未选择同步或待补同步/, file)

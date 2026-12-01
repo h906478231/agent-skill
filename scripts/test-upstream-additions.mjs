@@ -134,6 +134,7 @@ const ANCHORS = {
     '**门禁类问题必须阻断，不得只告警**',
     '**归档后：完成清单（本仓自加',
     '**归档后：云舟任务（本仓自加',
+    '**归档后：复制回主检出与移交事项检查（本仓自加',
   ],
   'claude/commands/opsx/archive.md': [
     'Implementation gate result',
@@ -144,6 +145,7 @@ const ANCHORS = {
     '**门禁类问题必须阻断，不得只告警**',
     '**归档后：完成清单（本仓自加',
     '**归档后：云舟任务（本仓自加',
+    '**归档后：复制回主检出与移交事项检查（本仓自加',
   ],
   'skills/openspec-verify-change/SKILL.md': [
     '**核心机制：交叉验证 III',
