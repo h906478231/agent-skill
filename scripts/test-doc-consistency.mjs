@@ -623,6 +623,9 @@ test('一句话摘要：propose 的 3 个副本写出摘要行的格式、位置
     const line = (await read(file)).split('\n').find(text => text.includes('`> 一句话：<本变更做什么，不超过 30 字>`'))
     assert.ok(line, `${file} 缺少一句话摘要行规则`)
     assert.match(line, /`## Why` 之前[^\n]*`云舟任务：<taskId>`[^\n]*之后/, `${file} 没有写摘要行的位置`)
+    // fix-progress-summary-leftovers SPEC-01：云舟任务关联写出完整顺序，不再写「空一行后再写 ## Why」。
+    const yunzhou = (await read(file)).split('\n').find(text => text.includes('云舟任务关联'))
+    assert.match(yunzhou, /空一行写一句话摘要行，再空一行写 `## Why`/, `${file} 的云舟任务关联没有写出摘要行的顺序`)
   }
 })
 

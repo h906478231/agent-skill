@@ -200,7 +200,7 @@ When `openspec status` or `facts` fails or does not finish in 60 seconds for one
 
 `progress.mjs` SHALL 为每个活跃变更读取 `<changeRoot>/proposal.md`，按以下顺序取摘要，写入条目的 `summary` 字段：
 
-1. 行首为 `> 一句话：` 的行，取冒号之后的文字。
+1. 行首为 `> 一句话：` 的行，取冒号之后的文字。冒号之后为空或只有空白时，SHALL 按没有该行处理，SHALL 不取下一行的文字。
 2. 没有该行时，取 `## What Changes` 小节的第一个列表项，删除列表标记、`**` 与反引号。
 
 摘要 SHALL 截断到 30 个字符，超出时以「…」结尾。文件读不到或两种来源都没有时，`summary` SHALL 为 `null`，条目的 `error` 与其他字段 SHALL 不变。摘要 SHALL 只用于显示，SHALL 不参与阶段、规则、卡点与下一步的推导。
@@ -208,6 +208,10 @@ When `openspec status` or `facts` fails or does not finish in 60 seconds for one
 #### Scenario: 有摘要行
 - **WHEN** 活跃变更的 `proposal.md` 有一行 `> 一句话：进度视图增加做什么列`
 - **THEN** 该条目的 `summary` 为 `进度视图增加做什么列`，表格的「做什么」列显示这段文字
+
+#### Scenario: 摘要行为空
+- **WHEN** 活跃变更的 `proposal.md` 有一行 `> 一句话：`，冒号之后为空，下一个非空行为 `## Why`，`## What Changes` 的第一项为 `- 回退内容`
+- **THEN** 该条目的 `summary` 为 `回退内容`
 
 #### Scenario: 旧提案取 What Changes 第一条
 - **WHEN** 活跃变更的 `proposal.md` 没有摘要行，`## What Changes` 的第一项为 `1. **W1**：` 开头、删除标记后长 45 字的文字
@@ -219,8 +223,9 @@ When `openspec status` or `facts` fails or does not finish in 60 seconds for one
 
 ### Requirement: propose SHALL 在 proposal 开头写一句话摘要
 
-propose 与 ff 创建 `proposal.md` 时 SHALL 在 `## Why` 之前写一行 `> 一句话：<本变更做什么，不超过 30 字>`。有 `云舟任务：<taskId>` 行时，摘要行 SHALL 写在它之后，云舟任务行的写法 SHALL 不变。
+propose 与 ff 创建 `proposal.md` 时 SHALL 在 `## Why` 之前写一行 `> 一句话：<本变更做什么，不超过 30 字>`。有 `云舟任务：<taskId>` 行时，摘要行 SHALL 写在它之后，云舟任务行的写法 SHALL 不变。propose 3 个副本的「云舟任务关联」SHALL 写出同一顺序：第一行为云舟任务行，空一行为摘要行，再空一行为 `## Why`。
 
 #### Scenario: 来自云舟任务的变更
 - **WHEN** propose 为云舟任务 123 创建 `proposal.md`
 - **THEN** 第一行为 `云舟任务：123`，之后是摘要行，再之后是 `## Why`
+- **AND** 「云舟任务关联」不再写「空一行后再写 `## Why`」

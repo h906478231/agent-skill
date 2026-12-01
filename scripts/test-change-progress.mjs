@@ -382,11 +382,15 @@ test('做什么：有摘要行时取摘要行；旧提案取 What Changes 第一
     '## Why\n\n测试。\n\n## What Changes\n\n1. **W1**：`review-write.mjs` 撤销后重算维度结论时前缀为不命中或原有的开放问题不使该维度打回\n2. 第二条\n' } })
   change(p, 's-none', { tier: 'L0', tasks: [true, false] })
   rmSync(join(p.repo, 'openspec/changes/s-none/proposal.md'))
+  // fix-progress-summary-leftovers STD-01：摘要行冒号后为空时不跨行取下一行，回退到 What Changes 第一条。
+  change(p, 's-empty', { tier: 'L0', tasks: [true, false],
+    files: { 'proposal.md': '> 一句话：\n\n## Why\n\n测试。\n\n## What Changes\n\n- 回退内容\n' } })
   const found = viewOf(p).active
   const summary = name => found.find(item => item.change === name).summary
   assert.equal(summary('s-line'), '进度视图增加做什么列')
   assert.equal(summary('s-legacy'), 'W1：review-write.mjs 撤销后重算维度结论时…')
   assert.equal(summary('s-none'), null)
+  assert.equal(summary('s-empty'), '回退内容')
   assert.equal(found.find(item => item.change === 's-none').error, null)
 })
 
