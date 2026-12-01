@@ -1611,7 +1611,7 @@ test('工作树归档：worktree-copy-back.md 写出检测、复制前核对、�
   for (const [label, pattern] of [
     ['工作树检测', /`git rev-parse --git-dir`[^\n]*`git rev-parse --git-common-dir`/],
     ['归档目录被忽略', /`git check-ignore -q <归档目录>`/],
-    ['跟踪的主规格不复制', /`git ls-files -- <主规格路径>`[^\n]*有输出[^\n]*不复制/],
+    ['跟踪的主规格不复制', /在工作树运行 `git ls-files -- <规划目录>\/specs`[^\n]*有输出[^\n]*不复制任何主规格/],
     ['写前版本', /`before`/],
     ['冲突时全部不写入', /冲突[^\n]*全部不写入/],
     ['复制后核对', /`diff -r`[^\n]*`cmp`/],
