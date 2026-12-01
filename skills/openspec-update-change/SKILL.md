@@ -62,12 +62,14 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
 
    **MVP 锁对比（本仓自加，非上游原文）** —— `proposal.md` 有「MVP 锁」一节时，写入任何修改之前按 `../openspec-explore/shared/mvp-lock.md`「写入前对比」逐项对比；超出的部分不写入，单独询问用户并列出差异。与「范围扩展拆分提示」分别判断。
 
-   **范围扩展拆分提示（本仓自加，非上游原文）** —— 只在 apply 已开始时执行，判据是 `tasks.md` 开头存在 `基线任务数：N（YYYY-MM-DD 首次 apply）` 行；没有该行，说明还没开始 apply，跳过本检查。写入任何修改**之前**，比较修改后的 checkbox 总数与 N。满足以下任一条件时，用 AskUserQuestion 提示拆分：
+   **范围扩展拆分提示（本仓自加，非上游原文）** —— apply 已开始时，判据是 `tasks.md` 开头存在 `基线任务数：N（YYYY-MM-DD 首次 apply）` 行；写入任何修改**之前**，比较修改后的 checkbox 总数与 N。满足以下任一条件时，用 AskUserQuestion 提示拆分：
    - 新增任务数 > N × 50%（例：N = 30，新增 16 项 → 提示；新增 3 项修复任务 → 不提示）；
    - 修改新增一个能力（`specs/` 下新的 capability）；
    - 修改新增一个顶层模块（如迁移模块、新服务）。
 
    选项固定为「创建变更（推荐）」和「继续当前变更」。选项标签按 `../openspec-technical-review/shared/user-prompt-contract.md`「非评审弹窗选项后果表」写。选「创建变更」时，不写入扩展部分，建议 `/opsx:propose <新变更名>`，只在当前变更中保留与原范围相关的修改。两种选择都追加到变更目录的 `discussion-log.md`（格式见 `../openspec-discussion-sync/SKILL.md`）：日期、触发条件（数字或新增的能力 / 模块）、用户选择。阈值只用于提示，不阻断。
+
+   apply 之前，`tasks.md` 没有基线任务数行、有 `首版规模：design.md <N> 行，任务 <M> 项（YYYY-MM-DD propose）` 行时：写入任何修改之前，比较修改后的 `design.md` 行数与 checkbox 数，任一项大于首版的 2 倍时用同一弹窗提示，只提示不阻断。问题文字写出首版与修改后的规模；本例后果行写出代价：`创建变更` 写移出部分从 propose 开始、本变更预计多 0 轮；`继续当前变更` 写修改后的任务数，有 `review-summary.md` 时写「到第 3 轮冻结前预计再审 <3 − 已完成轮数，至少 1> 轮」，没有时写「不涉及评审」。两种行都没有时跳过本检查。
 
 5. **Confirm and apply, one artifact at a time**
    - Show each proposed revision and why. Write only after the user confirms.

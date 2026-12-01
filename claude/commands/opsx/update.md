@@ -57,7 +57,7 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
 
    **MVP 锁对比（本仓自加，非上游原文）** —— `proposal.md` 有「MVP 锁」一节时，写入任何修改之前按 skill `openspec-explore` 的 `shared/mvp-lock.md`「写入前对比」逐项对比；超出的部分不写入，单独询问用户并列出差异。与「范围扩展拆分提示」分别判断。
 
-   **范围扩展拆分提示（本仓自加）** —— `tasks.md` 开头有 `基线任务数：N（…首次 apply）` 行时，写入修改前比较：新增任务 > N × 50%，或新增能力，或新增顶层模块 → 用 AskUserQuestion 提示「创建变更（推荐）/ 继续当前变更」（选项标签按 skill `openspec-technical-review` 的 `shared/user-prompt-contract.md` 写），选择追加到 `discussion-log.md`。只提示，不阻断。规则见 skill `openspec-update-change` 的同名小节。
+   **范围扩展拆分提示（本仓自加）** —— `tasks.md` 开头有 `基线任务数：N（…首次 apply）` 行时，写入修改前比较：新增任务 > N × 50%，或新增能力，或新增顶层模块 → 用 AskUserQuestion 提示「创建变更（推荐）/ 继续当前变更」（选项标签按 skill `openspec-technical-review` 的 `shared/user-prompt-contract.md` 写），选择追加到 `discussion-log.md`；没有基线任务数行、有 `首版规模` 行时（apply 之前），修改后的 `design.md` 行数或 checkbox 数大于首版的 2 倍也用同一弹窗提示，本例后果行写出两种选择的代价。只提示，不阻断。规则见 skill `openspec-update-change` 的同名小节。
 
 5. **Confirm and apply, one artifact at a time**
    - Show each proposed revision and why. Write only after the user confirms.

@@ -617,6 +617,14 @@ test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 
   assert.match(standard, /没有 MVP 锁时[^\n]*design\.md 中承诺的 MVP 范围/)
 })
 
+test('规划膨胀：propose 写首版规模行，update 在 apply 之前超过 2 倍时提示拆分', async () => {
+  for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) assert.match(await read(file), /一级标题的下一行写 `首版规模：design\.md <N> 行，任务 <M> 项（YYYY-MM-DD propose）`/, file)
+  for (const file of ['skills/openspec-update-change/SKILL.md', 'claude/commands/opsx/update.md']) assert.match(await read(file), /没有基线任务数行、有 `首版规模[^\n]*`design\.md` 行数[^\n]*checkbox 数[^\n]*大于首版的 2 倍[^\n]*同一弹窗/, file)
+  const update = await read('skills/openspec-update-change/SKILL.md')
+  assert.match(update, /`继续当前变更`[^\n]*有 `review-summary\.md` 时写「到第 3 轮冻结前预计再审 <3 − 已完成轮数，至少 1> 轮」，没有时写「不涉及评审」/)
+  assert.match(update, /两种行都没有时跳过本检查/)
+})
+
 // add-progress-summary-column：propose 的 3 个副本在 proposal 产物规则中写一句话摘要行，进度视图的「做什么」列读这一行。
 test('一句话摘要：propose 的 3 个副本写出摘要行的格式、位置与云舟任务行的先后', async () => {
   for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) {
