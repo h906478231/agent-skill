@@ -1358,6 +1358,7 @@ test('quality 询问处理方式：SKILL.md Step 6 写出询问对象、跳过�
 })
 
 test('quality 条件来源：Standards 违反项目约定的两类 Minor 可以列为条件', async () => {
+  for (const file of [DUAL_AXIS_RULES, QUALITY_COMMAND]) assert.match(await read(file), /Minor 不(?:询)?问，Standards 结论中列为条件的 Minor 除外/, file)
   for (const file of [DUAL_AXIS_RULES, QUALITY_SKILL, 'skills/openspec-code-quality/roles/standards.md', QUALITY_COMMAND]) assert.match(await read(file), /例外：Standards 的 Minor 违反项目约定时可以列为条件，限两类：仓库中没有先例的新写法[^\n]*注释与代码不一致[^\n]*结论段写出该 finding ID[^\n]*有条件通过/, file)
 })
 
@@ -1686,6 +1687,7 @@ const CARD_BASE_SENTENCES = [
   '不能 archive。本次收尾时会单独问你怎么处理。',
   '这条不卡 archive。本次收尾时会单独问你。你不选择，这条就没有经过任何人决定进入归档。',
   '这条不卡 archive，也不问你。归档后写入完成清单的「没做与遗留」。',
+  '这条不卡 archive。Standards 把它列为条件，本次收尾时会单独问你。你不选择，这条就没有经过任何人决定进入归档。',
 ]
 const CARD_EXTRA_SENTENCES = [
   '这条沿用上一轮的结论，本轮没有重新评审。',
