@@ -2160,6 +2160,9 @@ const LEGACY_VERDICT = { verdict: null, criticalCount: null, legacy: true }
 /** 没有 verify 报告时 facts.verification 中的结论字段。 */
 const NO_REPORT_VERDICT = { verdict: null, criticalCount: null, legacy: null }
 
+/** 变更目录没有 `.openspec.yaml` 时 facts.verification 的旧变更判定（exempt-legacy-change-verification design D1）。 */
+const UNDATED = { predatesVerifyRule: null }
+
 /** 写 design.md：lines 为 Open Questions 一节的正文。前后各有一节带列表项，确认只统计该节。 */
 const writeDesign = (f, lines, heading = '## Open Questions') => f.write('openspec/changes/demo/design.md',
   ['## Context', '', '- 背景说明', '', heading, '', ...lines, '', '## 评审意见闭环记录', '', '- 不是待决定事项', ''].join('\n'))
@@ -2465,7 +2468,7 @@ test('facts：verify 报告的指纹等于当前指纹时 current 为 true', t =
   const current = fingerprintOf(f)
   writeVerification(f, current)
   assert.deepEqual(factsOf(f).verification, { exists: true, fingerprint: current, current: true, expectedFingerprint: current,
-    ...LEGACY_VERDICT })
+    ...LEGACY_VERDICT, ...UNDATED })
 })
 
 test('facts：verify 报告之后源文件有修改时 current 为 false；没有报告或报告没有指纹时 current 为 null', t => {
@@ -2476,13 +2479,26 @@ test('facts：verify 报告之后源文件有修改时 current 为 false；没�
   const changed = fingerprintOf(f)
   assert.notEqual(changed, reported)
   assert.deepEqual(factsOf(f).verification, { exists: true, fingerprint: reported, current: false, expectedFingerprint: changed,
-    ...LEGACY_VERDICT })
+    ...LEGACY_VERDICT, ...UNDATED })
   writeVerification(f, null)
   assert.deepEqual(factsOf(f).verification, { exists: true, fingerprint: null, current: null, expectedFingerprint: changed,
-    ...LEGACY_VERDICT })
+    ...LEGACY_VERDICT, ...UNDATED })
   rmSync(join(f.changeRoot, 'verification.md'))
   assert.deepEqual(factsOf(f).verification, { exists: false, fingerprint: null, current: null, expectedFingerprint: changed,
-    ...NO_REPORT_VERDICT })
+    ...NO_REPORT_VERDICT, ...UNDATED })
+})
+
+test('facts：.openspec.yaml 的 created 早于 2026-10-23 时 predatesVerifyRule 为 true，当天与之后为 false，日期不合法时为 null', t => {
+  const f = fixture(t)
+  // 期望值取自 spec legacy-change-archive 的两个场景，分界日期是提交 4576ce7 的日期。
+  const predates = created => {
+    f.write('openspec/changes/demo/.openspec.yaml', `schema: spec-driven\ncreated: ${created}\n`)
+    return factsOf(f).verification.predatesVerifyRule
+  }
+  assert.equal(predates('2026-10-20'), true)
+  assert.equal(predates('2026-10-23'), false)
+  assert.equal(predates('2026-11-01'), false)
+  assert.equal(predates('2026-10'), null)
 })
 
 test('facts：verify 报告的 Fingerprint 字段用加粗、全角冒号或反引号时也能读出；指纹后接说明文字时为 null', t => {
@@ -2492,12 +2508,12 @@ test('facts：verify 报告的 Fingerprint 字段用加粗、全角冒号或反�
   for (const line of [`- **Fingerprint**: ${current}`, `- Fingerprint：${current}`, `- Fingerprint: \`${current}\``]) {
     writeReport(line)
     assert.deepEqual(factsOf(f).verification, { exists: true, fingerprint: current, current: true, expectedFingerprint: current,
-      ...LEGACY_VERDICT }, line)
+      ...LEGACY_VERDICT, ...UNDATED }, line)
   }
   // 说明文字让值不再是合法指纹：与其他指纹字段的校验相同，不截取前面的哈希部分。
   writeReport(`- Fingerprint: ${current} （终点指纹）`)
   assert.deepEqual(factsOf(f).verification, { exists: true, fingerprint: null, current: null, expectedFingerprint: current,
-    ...LEGACY_VERDICT })
+    ...LEGACY_VERDICT, ...UNDATED })
 })
 
 test('facts：声明了变更终点时与终点指纹比较，终点之后其他提交修改源文件不影响 current', t => {

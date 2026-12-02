@@ -73,14 +73,14 @@ Archive a completed change in the experimental workflow.
 - **未闭环 Blocker**：`review-summary.md` 的「已确认风险详细清单」中未闭环 Blocker 必须为 0（闭合判定见 skill `openspec-technical-review` 的 `shared/closed-loop-verification.md`）。
 - **代码质量评审（历史变更）**：若存在 `review/code-quality.md`，结论不得为「打回」，未闭环 Blocker 必须为 0。
 - **双轴评审与切片证据**：运行 skill `openspec-technical-review` 的 `scripts/implementation-gate.mjs archive <changeRoot>`，退出码非 0 即拒绝归档，并列出 `blockers`（任一轴未闭环 Blocker、MVP 与 L2/L3 缺少或不一致的评审报告、缺失 / 不完整 / 失败 / 过期的切片证据，以及 `verify 报告：` 开头的阻断项：verify 结论为 `FAIL`、`Critical-Count` 大于 0 或字段无法识别）；`notes` 中的不适用理由、待环境补测切片（负责人、补测计划）与 verify 旧报告的说明写入归档摘要，待环境补测不阻断。完整口径见该 skill 的 `shared/implementation-gate-check.md`「Archive」一节，历史变更不追溯。
-- **Phase 6 验证**：读取最近一次 `/opsx:verify` 报告 `<changeRoot>/verification.md`，不读对话；没有该文件时拒绝归档，提示先运行 `/opsx:verify`。报告的 CRITICAL 项必须已清零：报告写有 `Verify-Verdict` 与 `Critical-Count` 时，门禁已按两个字段阻断，这里是第 2 道检查，字段写 `PASS` 与 `0`、正文却列出 CRITICAL 时拒绝归档，提示重跑 `/opsx:verify`；没有结论字段的旧报告照旧读取正文确认。「评审条件」小节不得有未闭环的条件（条件对应已勾选的任务、写明条件的 `<文件>:<行号>` 或未撤销的有效处理记录），有未闭环条件时拒绝归档并写出条件编号。`overview.md` 的 `⚠️ 未落地` 行不作为归档依据。
-- **验证结论留痕**：把 `verification.md` 的 `Fingerprint`、`Verify-Verdict`、`Critical-Count` 与 Final Assessment 写入归档摘要；没有结论字段的旧报告写「旧格式，没有结论字段」。
+- **Phase 6 验证**：读取最近一次 `/opsx:verify` 报告 `<changeRoot>/verification.md`，不读对话；没有该文件时拒绝归档，提示先运行 `/opsx:verify`。旧变更例外：没有该文件，并且门禁 `facts` 的 `verification.predatesVerifyRule` 为 `true`（`.openspec.yaml` 的 `created` 早于 2026-10-23）时，不拒绝归档，用一次询问取得用户「验证已通过」的明确确认：问题文字写出变更名、`created` 与分界日期，选项为 `验证已通过`（继续归档）与 `先运行 /opsx:verify`（停止归档）；用户原话写入 `discussion-log.md`，其他前置校验照常执行。报告的 CRITICAL 项必须已清零：报告写有 `Verify-Verdict` 与 `Critical-Count` 时，门禁已按两个字段阻断，这里是第 2 道检查，字段写 `PASS` 与 `0`、正文却列出 CRITICAL 时拒绝归档，提示重跑 `/opsx:verify`；没有结论字段的旧报告照旧读取正文确认。「评审条件」小节不得有未闭环的条件（条件对应已勾选的任务、写明条件的 `<文件>:<行号>` 或未撤销的有效处理记录），有未闭环条件时拒绝归档并写出条件编号。`overview.md` 的 `⚠️ 未落地` 行不作为归档依据。
+- **验证结论留痕**：把 `verification.md` 的 `Fingerprint`、`Verify-Verdict`、`Critical-Count` 与 Final Assessment 写入归档摘要；没有结论字段的旧报告写「旧格式，没有结论字段」。旧变更写「旧变更，没有 verification.md，用户确认验证已通过：<原话>」。
 
 阶段顺序与门禁口径的唯一事实源见 skill `openspec-technical-review` 的 `shared/phases.md`。
 
 5. **在同一次保护内最后复核并移动**
 
-   按 `openspec-technical-review/shared/phase6-verification.md` 的共用规则调用 `review-write.mjs archive`。复用通过前置校验的快照，重新核对报告版本及 verify 同范围的实现指纹、条件和有效处理记录。失败不移动、不开始同步，成功才在保护内写所需记录并移动，不另行 `mv`。 本仓默认归档目标在 `openspec/changes/archive/`；独立规划仓沿用 `planningHome.changesDir`。
+   按 `openspec-technical-review/shared/phase6-verification.md` 的共用规则调用 `review-write.mjs archive`。复用通过前置校验的快照，重新核对报告版本及 verify 同范围的实现指纹、条件和有效处理记录。失败不移动、不开始同步，成功才在保护内写所需记录并移动，不另行 `mv`。旧变更按前置校验取得用户确认后，请求带 `legacyVerification`（用户原话），脚本只在没有 `verification.md` 并且是旧变更时免去 verify 报告核对。 本仓默认归档目标在 `openspec/changes/archive/`；独立规划仓沿用 `planningHome.changesDir`。
 
 6. **Display summary**
 

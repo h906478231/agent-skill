@@ -201,6 +201,14 @@ const RULES = Object.freeze([
     next: name => `/opsx:quality ${name}`,
   },
   {
+    // 依据：exempt-legacy-change-verification design D2，verification.md 规则之前创建的旧变更没有 verify 报告时，取得用户确认后归档。
+    // 排在 R9 之前，编号不重排（R1–R11 已写在测试与 skill 中）。门禁副本没有 predatesVerifyRule 时值为 undefined，不命中，照旧走 R9。
+    id: 'R12', stage: 'archive',
+    when: ({ facts }) => !facts.verification.exists && facts.verification.predatesVerifyRule === true,
+    blockers: () => ['旧变更：取得验证确认后可归档'],
+    next: name => `/opsx:archive ${name}`,
+  },
+  {
     // 依据：verify 报告的 Fingerprint 记录它核对的实现。facts 按 verify 写指纹的规则给出应写的指纹（声明了变更终点时为终点指纹），
     // 没有报告或指纹不一致时要重新 verify（评审 ARCH-01）。
     id: 'R9', stage: 'verify',

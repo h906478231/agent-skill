@@ -1594,6 +1594,17 @@ test('verify 结论字段：archive 写出门禁的阻断项前缀、字段与�
   }
 })
 
+test('旧变更归档：archive 保留拒绝原句并写出旧变更确认分支与受保护移动的用户原话，进度视图写出 R12', async () => {
+  // 期望文字取自 spec legacy-change-archive「归档技能写出旧变更分支」与 design D3、D4（exempt-legacy-change-verification）。
+  for (const file of ARCHIVE_FILES) {
+    const text = await read(file)
+    for (const expected of ['没有该文件时拒绝归档', 'verification.predatesVerifyRule', '验证已通过', '`legacyVerification`']) {
+      assert.ok(text.includes(expected), `${file} 缺少「${expected}」`)
+    }
+  }
+  assert.ok((await read('skills/openspec-change-progress/SKILL.md')).includes('`R12`'), '进度视图 skill 应写出规则编号 R12')
+})
+
 /** 进度视图的规则文本与两个脚本（add-verify-verdict design D6）：verify 结论由门禁脚本读取，进度视图不解析报告。 */
 const PROGRESS_SKILL = 'skills/openspec-change-progress/SKILL.md'
 const VERDICT_READERS = [PROGRESS_SKILL, 'CONTEXT.md', 'skills/openspec-change-progress/scripts/progress.mjs', GATE_SCRIPT]

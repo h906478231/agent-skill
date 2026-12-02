@@ -144,6 +144,10 @@ before(() => {
     files: { 'evidence/slice-01.md': evidence(current), 'verification.md': `# Verify 报告\n\n- Fingerprint: ${current} （终点指纹）\n` } })
   change(p, 'r11-archive', { tier: 'L0', slice: true, tasks: all(2),
     files: { 'evidence/slice-01.md': evidence(current), 'verification.md': `# Verify 报告\n\n- Fingerprint: ${current}\n` } })
+  // created 早于 2026-10-23 的旧变更没有 verify 报告时命中 R12；当天创建的按新变更处理，仍命中 R9（exempt-legacy-change-verification）。
+  const dated = created => ({ '.openspec.yaml': `schema: spec-driven\ncreated: ${created}\n` })
+  change(p, 'r12-legacy', { tasks: all(2), files: dated('2026-10-20') })
+  change(p, 'r9-same-day', { tasks: all(2), files: dated('2026-10-23') })
   // verify 报告写有结论字段（add-verify-verdict design D6）：FAIL 时门禁 archive 有阻断项，R10 命中；PASS 时 R11 直接归档。
   const verdictReport = (verdict, count) =>
     `# Verify 报告\n\n- Fingerprint: ${current}\n- Verify-Verdict: ${verdict}\n- Critical-Count: ${count}\n`
@@ -170,7 +174,7 @@ const entry = name => {
 
 test('视图为每个活跃变更输出一个条目，字段齐全，不写变更目录，不改 git 的提交、索引与工作区', () => {
   assert.equal(view.root, rules.repo)
-  assert.equal(view.active.length, 17)
+  assert.equal(view.active.length, 19)
   for (const item of view.active) {
     assert.deepEqual(Object.keys(item).sort(),
       ['blockers', 'change', 'changeDirectory', 'changeState', 'error', 'next', 'notes', 'openQuestions', 'reviewStale', 'rule', 'stage',
@@ -276,6 +280,14 @@ test('R9：verify 报告有 Fingerprint 行但值不是合法指纹时，卡点�
   assert.deepEqual(item.blockers, ['verify 报告没有合法的 Fingerprint（没有该行，或值不是 git-tree 指纹）'])
 })
 
+test('R12：旧变更任务全部勾选、没有 verify 报告时阶段为 archive，卡点为取得验证确认，当天创建的仍为 R9', () => {
+  const item = entry('r12-legacy')
+  // 卡点与下一步取自 spec legacy-change-archive「进度视图标出旧变更」。
+  assert.deepEqual([item.rule, item.stage, item.blockers, item.next],
+    ['R12', 'archive', ['旧变更：取得验证确认后可归档'], '/opsx:archive r12-legacy'])
+  assert.deepEqual([entry('r9-same-day').rule, entry('r9-same-day').blockers], ['R9', ['没有 verify 报告']])
+})
+
 test('R10：verify 报告的结论为 FAIL 时阶段为 verify，卡点为「verify 报告：」开头的阻断项', () => {
   const item = entry('r10-verdict')
   assert.equal(item.stage, 'verify')
@@ -312,7 +324,7 @@ test('Open Questions 的待决定条数只展示，不改变阶段、规则与�
 
 test('implementing 列出已开始实现的变更：有勾选任务的 apply 阶段与 apply 之后的阶段；apply 之前的阶段不计入', () => {
   assert.deepEqual([...view.implementing].sort(), ['oq-none', 'oq-two', 'r10-verdict', 'r11-archive', 'r11-verdict',
-    'r6-historical', 'r6-l0', 'r7-stale', 'r8-quality', 'r9-note', 'r9-verify'])
+    'r12-legacy', 'r6-historical', 'r6-l0', 'r7-stale', 'r8-quality', 'r9-note', 'r9-same-day', 'r9-verify'])
 })
 
 test('已归档变更只列名称与日期，不运行门禁：证据过期也不写卡点；目录名不是日期格式时日期为 null', () => {
