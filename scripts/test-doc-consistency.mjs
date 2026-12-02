@@ -1605,6 +1605,17 @@ test('旧变更归档：archive 保留拒绝原句并写出旧变更确认分支
   assert.ok((await read('skills/openspec-change-progress/SKILL.md')).includes('`R12`'), '进度视图 skill 应写出规则编号 R12')
 })
 
+test('归档任务扫描：前置校验第一项列出写着「归档前」与「未运行」的行，询问可以停止归档，不阻断归档', async () => {
+  // 期望文字取自 spec archive-task-scan 与 design D1、D2（list-risky-tasks-before-archive）。
+  for (const file of ARCHIVE_FILES) {
+    const text = await read(file)
+    for (const expected of ["grep -n '归档前' <changeRoot>/tasks.md | grep -v '归档前置'", "'未运行|没有运行' <changeRoot>/tasks.md", '在第 4 步询问之前执行', '`tasks.md:<行号>`', '`停止归档`', '`继续归档`', '不阻断归档']) {
+      assert.ok(text.includes(expected), `${file} 缺少「${expected}」`)
+    }
+    assert.ok(text.indexOf('- **任务扫描**') > 0 && text.indexOf('- **任务扫描**') < text.indexOf('- **技术评审签字**'), `${file} 的任务扫描应排在前置校验第一项`)
+  }
+})
+
 /** 进度视图的规则文本与两个脚本（add-verify-verdict design D6）：verify 结论由门禁脚本读取，进度视图不解析报告。 */
 const PROGRESS_SKILL = 'skills/openspec-change-progress/SKILL.md'
 const VERDICT_READERS = [PROGRESS_SKILL, 'CONTEXT.md', 'skills/openspec-change-progress/scripts/progress.mjs', GATE_SCRIPT]

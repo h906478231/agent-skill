@@ -120,6 +120,7 @@ All artifacts complete. All tasks complete.
 
 前置校验开始前保存 `review-write.mjs snapshot` 供最后复核使用。移动目录之前必须检查下列项，任一不通过时**拒绝归档**（不是告警后继续）：
 
+- **任务扫描**（在第 4 步询问之前执行，也在其他各项之前，只列出，不阻断归档）：在变更的 `tasks.md` 中运行 `grep -n '归档前' <changeRoot>/tasks.md | grep -v '归档前置'` 与 `grep -nE '未运行|没有运行' <changeRoot>/tasks.md`。有结果时，在本次归档的第一个询问（旧变更的「验证已通过」确认，或第 4 步规格同步的选择）的问题文字中，在其他内容之前逐行写出 `tasks.md:<行号>` 与原文（超过 10 行时只写前 10 行并写出总行数），并加选项 `停止归档`；本次归档没有询问时，移动之前单独询问一次，选项为 `继续归档` 与 `停止归档`。用户选 `停止归档` 时不移动；选其他选项时照常归档，归档摘要写出列出的行数与行号。没有结果时不写这一项，询问不变。
 - **技术评审签字**：若 `review-summary.md` 存在，必须有 `Technical Review Approved:` 签字行；缺签字或裁决为 BLOCKED 时拒绝。
 - **未闭环 Blocker**：`review-summary.md` 的「已确认风险详细清单」中未闭环 Blocker 必须为 0（闭合判定见 `../openspec-technical-review/shared/closed-loop-verification.md`）。
 - **代码质量评审（历史变更）**：若存在 `review/code-quality.md`，结论不得为「打回」，未闭环 Blocker 必须为 0。
