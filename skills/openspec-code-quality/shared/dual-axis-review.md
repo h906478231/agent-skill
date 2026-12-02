@@ -253,8 +253,8 @@ Code Review Verdict: BLOCKED
 | 两份原始报告齐全、基线一致、finding 均可定位，且两轴都没有未闭环 Blocker | `PASSED` |
 
 - 原始报告缺失、基线不一致、finding 无法定位或前缀与轴不符，说明**评审本身不完整**，不得给出 `PASSED`，补齐后重跑。
-- **未闭环的 Blocker 与 Major 由用户决定处理方式**：quality 收尾时用 `AskUserQuestion` 按「根因类别」逐条询问，裁决为 `PASSED` 时也询问；Minor 不询问，Standards 结论中列为条件的 Minor 除外（步骤见 `../SKILL.md`「Step 6」）。quality 不改已有规划内容；规划修改只走 `/opsx:update`。
-- 「有条件通过」的每个条件必须对应 `tasks.md` 的一个勾选项，或者（只需修改规划产物时）对应该产物的 `<文件>:<行号>`，或者已记为 risk accepted、误报；都没有时视同 Blocker（沿用 `../openspec-technical-review/shared/gate-policy.md`）。
+- **未闭环的 Blocker 与 Major 由用户决定处理方式**：quality 收尾时用 `AskUserQuestion` 按「根因类别」逐条询问，裁决为 `PASSED` 时也询问；Minor 不询问，两轴结论中列为条件的 Minor 除外（步骤见 `../SKILL.md`「Step 6」）。quality 不改已有规划内容；规划修改只走 `/opsx:update`。
+- 「有条件通过」的每个条件必须对应 `tasks.md` 的一个勾选项，或者（只需修改规划产物时）对应该产物的 `<文件>:<行号>`，或者已记为 risk accepted、误报；来自 Major 的条件都没有时视同 Blocker（沿用 `../openspec-technical-review/shared/gate-policy.md`），来自 Minor 的条件只询问，用户回答之前与之后都不阻断归档。
 - **条件的来源**：条件只能来自 Major，或来自只需修改规划产物的 Minor（经 `/opsx:update` 修改，不改变实现指纹）。要改代码才能修复的 Minor 不列为条件，只有这类 Minor 时结论写「通过」。例外：Standards 的 Minor 违反项目约定时可以列为条件，限两类：仓库中没有先例的新写法（`git grep` 找不到同类写法）、注释与代码不一致；列为条件时，Standards 在结论段写出该 finding ID，结论为「有条件通过」，Step 6 询问该条。这类 Minor 保持 `open`，不阻断归档，由完成清单的「没做与遗留」列出；用户决定修复时，按「修复与重跑」新增任务再做。
 - 误报与 risk accepted 按 `gate-policy.md` 第 4 节在**对应轴的原始报告**里具名留痕，并把该 finding 的闭环状态改为 `false-positive` / `risk-accepted`（保留该行）。驳回人、接受人由 agent 按用户对该 finding ID 的回复写入，记录末尾加一行 `> 来源：AskUserQuestion，交互会话`；用户名取项目的 `git config user.name`。
 - **任一轴未闭环 Blocker 未清零时不得 `/opsx:archive`**。

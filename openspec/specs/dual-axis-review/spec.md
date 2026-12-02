@@ -76,7 +76,7 @@ The workflow SHALL store the original reports separately and MAY create a summar
 
 ### Requirement: 违反项目约定的 Minor SHALL 可以列为条件
 
-Standards Review 的 Minor 属于下列两类之一时，SHALL 可以列为「有条件通过」的条件：仓库中没有先例的新写法（`git grep` 找不到同类写法），注释与代码不一致。列为条件时，Standards SHALL 在结论段写出该 finding ID，结论 SHALL 为「有条件通过」。该条件 SHALL 对应任务、规划行号或处理记录，都没有时 SHALL 视同 Blocker。quality Step 6 SHALL 询问列为条件的 Minor。其他要改代码才能修复的 Minor SHALL 仍不列为条件，SHALL 不询问。
+Standards Review 的 Minor 属于下列两类之一时，SHALL 可以列为「有条件通过」的条件：仓库中没有先例的新写法（`git grep` 找不到同类写法），注释与代码不一致。列为条件时，Standards SHALL 在结论段写出该 finding ID，结论 SHALL 为「有条件通过」。quality Step 6 SHALL 询问列为条件的 Minor。其他要改代码才能修复的 Minor SHALL 仍不列为条件，SHALL 不询问。
 
 #### Scenario: 注释与代码不一致列为条件
 - **WHEN** Standards 发现类注释没有随代码更新，定为 Minor 并列为条件
@@ -86,3 +86,21 @@ Standards Review 的 Minor 属于下列两类之一时，SHALL 可以列为「�
 #### Scenario: 其他 Minor 不列为条件
 - **WHEN** Standards 只有一条变量命名的 Minor
 - **THEN** 结论为「通过」，Step 6 不询问该条
+
+### Requirement: 列为条件的 Minor SHALL 只询问，SHALL 不阻断归档
+
+两轴的评审员把 Minor 列为「有条件通过」的条件时，SHALL 在结论段写出该 finding ID。quality Step 6 SHALL 询问两轴结论中列为条件的 Minor，选项 SHALL 按该条的根因类别准备。来自 Minor 的条件 SHALL 不视同 Blocker：用户回答之前与之后，该条件 SHALL 都不阻断归档。来自 Major 的条件没有对应任务、规划行号或处理记录时 SHALL 仍视同 Blocker。
+
+#### Scenario: Spec Fidelity 列为条件的 Minor 在收尾时询问
+- **WHEN** Spec Fidelity 发现一条场景措辞与实现不一致的 Minor，根因为 C3，结论为「有条件通过」并写出该 finding ID
+- **THEN** quality Step 6 询问该条，选项为 `修复`、`risk accepted`、`误报`
+- **AND** 用户选 `修复` 时，quality 提示运行 `/opsx:update` 修改措辞，不新增代码任务，不重走技术评审
+
+#### Scenario: 用户不回答时 Minor 条件不阻断归档
+- **WHEN** Spec Fidelity 列为条件的 Minor 在 Step 6 没有得到回答，两轴都没有开放的 Blocker
+- **THEN** 双轴裁决为 `PASSED`，该条件不阻断 `/opsx:archive`
+- **AND** 该条保持 `open`，由完成清单的「没做与遗留」列出
+
+#### Scenario: 没有列为条件的 Minor 不询问
+- **WHEN** Spec Fidelity 有一条要改代码才能修复的 Minor，结论为「通过」
+- **THEN** quality Step 6 不询问该条
