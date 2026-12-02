@@ -225,6 +225,12 @@ test('运行假设：技术评审与两轴质量角色引用 ADR-0016', async ()
   }
 })
 
+test('安全评审基线：从项目 config.yaml 的 context 与 CONTEXT.md 读取，不写死 lokra', async () => {
+  const role = await read('skills/openspec-technical-review/roles/security.md')
+  assert.doesNotMatch(role, /lokra|Sa-Token|LokraEncUtil/i)
+  assert.match(role, /基线：先读项目 `openspec\/config\.yaml` 的 `context` 与项目根 `CONTEXT\.md`[^\n]*两处都没有写明时，只按下方审查清单审查，不套用其他项目的基线/)
+})
+
 test('质量评审继续使用双轴触发判据、台账与报告格式', async () => {
   const format = await read(`${REVIEW_RULES}/finding-format.md`)
   assert.match(format, /触发方式代码、目标关系前缀、跨轮 Finding 台账和两个当轮附录只适用于技术评审/)
