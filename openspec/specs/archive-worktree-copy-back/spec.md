@@ -19,16 +19,16 @@ archive 在完成清单与云舟任务两个步骤之后 SHALL 判断是否在�
 两条判断有一条不满足时，archive SHALL 不复制；移交事项检查照常执行。
 
 #### Scenario: 在工作树中归档
-- **WHEN** 在工作树中归档 `demo`，主检出没有 `changes/archive/2026-12-01-demo`，主规格 `demo-cap/spec.md` 未被 git 跟踪并且等于写前版本
+- **WHEN** 在工作树中归档 `demo`，主检出没有 `changes/archive/2026-12-01-demo`，工作树运行 `git ls-files -- openspec/specs` 没有输出，主规格 `demo-cap/spec.md` 等于写前版本
 - **THEN** archive 把归档目录与该主规格复制到主检出，逐字节核对一致，摘要写出复制的文件数与核对结果
 
-#### Scenario: 主规格已被 git 跟踪
+#### Scenario: 项目用 git 跟踪主规格
 - **WHEN** 在工作树中归档 `demo`，新增主规格 `demo-cap/spec.md` 还没有提交，工作树运行 `git ls-files -- openspec/specs` 有输出
 - **THEN** archive 只复制归档目录，不复制该主规格
-- **AND** 摘要写明该主规格已被 git 跟踪，合并分支时由 git 带到主检出
+- **AND** 摘要写明本项目用 git 跟踪主规格，合并分支时由 git 带到主检出
 
 #### Scenario: 主规格已被修改
-- **WHEN** 在工作树中归档 `demo`，主检出的 `demo-cap/spec.md` 未被 git 跟踪，既不等于写前版本，也不等于目标版本
+- **WHEN** 在工作树中归档 `demo`，工作树运行 `git ls-files -- openspec/specs` 没有输出，主检出的 `demo-cap/spec.md` 既不等于写前版本，也不等于目标版本
 - **THEN** archive 不复制归档目录与主规格，列出冲突的路径与三个 SHA-256，询问用户
 
 #### Scenario: 在主检出中归档
