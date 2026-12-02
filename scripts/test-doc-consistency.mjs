@@ -225,6 +225,12 @@ test('运行假设：技术评审与两轴质量角色引用 ADR-0016', async ()
   }
 })
 
+test('安全评审基线：从项目 config.yaml 的 context 与 CONTEXT.md 读取，不写死 lokra', async () => {
+  const role = await read('skills/openspec-technical-review/roles/security.md')
+  assert.doesNotMatch(role, /lokra|Sa-Token|LokraEncUtil/i)
+  assert.match(role, /基线：先读项目 `openspec\/config\.yaml` 的 `context` 与项目根 `CONTEXT\.md`[^\n]*两处都没有写明时，只按下方审查清单审查，不套用其他项目的基线/)
+})
+
 test('质量评审继续使用双轴触发判据、台账与报告格式', async () => {
   const format = await read(`${REVIEW_RULES}/finding-format.md`)
   assert.match(format, /触发方式代码、目标关系前缀、跨轮 Finding 台账和两个当轮附录只适用于技术评审/)
@@ -615,6 +621,14 @@ test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 
   const standard = await read(`${REVIEW_RULES}/mvp-review-standard.md`)
   assert.match(standard, /MVP 锁[^\n]*调整记录[^\n]*Blocker/)
   assert.match(standard, /没有 MVP 锁时[^\n]*design\.md 中承诺的 MVP 范围/)
+})
+
+test('规划膨胀：propose 写首版规模行，update 在 apply 之前超过 2 倍时提示拆分', async () => {
+  for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) assert.match(await read(file), /一级标题的下一行写 `首版规模：design\.md <N> 行，任务 <M> 项（YYYY-MM-DD propose）`/, file)
+  for (const file of ['skills/openspec-update-change/SKILL.md', 'claude/commands/opsx/update.md']) assert.match(await read(file), /没有基线任务数行、有 `首版规模[^\n]*`design\.md` 行数[^\n]*checkbox 数[^\n]*大于首版的 2 倍[^\n]*同一弹窗/, file)
+  const update = await read('skills/openspec-update-change/SKILL.md')
+  assert.match(update, /`继续当前变更`[^\n]*有 `review-summary\.md` 时写「到第 3 轮冻结前预计再审 <3 − 已完成轮数，至少 1> 轮」，没有时写「不涉及评审」/)
+  assert.match(update, /两种行都没有时跳过本检查/)
 })
 
 // add-progress-summary-column：propose 的 3 个副本在 proposal 产物规则中写一句话摘要行，进度视图的「做什么」列读这一行。
@@ -1336,6 +1350,7 @@ test('quality 询问处理方式：SKILL.md Step 6 写出询问对象、跳过�
   for (const [label, pattern] of [
     ['询问对象含 PASSED 时的 Major', /裁决为 `PASSED` 时也询问/],
     ['Minor 不询问', /Minor 不询问/],
+    ['列为条件的 Minor 询问', /Minor 不询问，Standards 结论中列为条件的 Minor 除外/],
     ['已有未勾选修复任务时跳过', /未勾选的任务写有该 finding ID/],
     ['每批最多 4 题', /最多 4 题/],
     ['问题文本不超过 300 字', /不超过 300 字/],
@@ -1346,6 +1361,11 @@ test('quality 询问处理方式：SKILL.md Step 6 写出询问对象、跳过�
     ['用户名来源', /git config user\.name/],
     ['签署字段不按回复写入', /签署字段不按回复写入/],
   ]) assert.match(body, pattern, `Step 6 缺少：${label}`)
+})
+
+test('quality 条件来源：Standards 违反项目约定的两类 Minor 可以列为条件', async () => {
+  for (const file of [DUAL_AXIS_RULES, QUALITY_COMMAND]) assert.match(await read(file), /Minor 不(?:询)?问，Standards 结论中列为条件的 Minor 除外/, file)
+  for (const file of [DUAL_AXIS_RULES, QUALITY_SKILL, 'skills/openspec-code-quality/roles/standards.md', QUALITY_COMMAND]) assert.match(await read(file), /例外：Standards 的 Minor 违反项目约定时可以列为条件，限两类：仓库中没有先例的新写法[^\n]*注释与代码不一致[^\n]*结论段写出该 finding ID[^\n]*有条件通过/, file)
 })
 
 test('quality 根因类别：共用规则定义判据，并按 ID 跨轮保留类别', async () => {
@@ -1385,7 +1405,7 @@ test('quality 根因类别：C2 选项由双轴规则定义，Step 6 不写规�
     assert.match(text, /`risk accepted`、`收窄范围`、`改变技术决策`、`误报`/)
     assert.match(text, /部分 Scenario[^\n]*推荐 `risk accepted`/)
     assert.match(text, /全部 Scenario[^\n]*推荐 `收窄范围`/)
-    assert.match(text, /`改变技术决策` 不作为推荐项/)
+    assert.match(text, /没有 `review-summary\.md`[^\n]*互相矛盾[^\n]*代码不需要修改[^\n]*推荐 `改变技术决策`[^\n]*其他情况[^\n]*不作为推荐项/)
     assert.match(text, /无技术评审，只修改规划/)
   }
   assert.match(rule, /\| `收窄范围` \|[^\n]*\/opsx:update[^\n]*\| 不重走 \|/)
@@ -1407,11 +1427,21 @@ test('quality 根因类别：C2 收窄范围后无需新基线即可核对闭环
   assert.match(scopeClosure, /规格覆盖矩阵[^\n]*保留[^\n]*仍在范围内/)
   assert.match(scopeClosure, /无法对应[^\n]*仍有引用[^\n]*保持 `open`[^\n]*不修改报告/)
   assert.match(scopeClosure, /不修改规划[^\n]*不生成新基线/)
+  const decisionClosure = sectionBody(rules, '根因类别').split('\n### C2 改变技术决策后的闭环（没有技术评审时）\n')[1]
+  assert.ok(decisionClosure, '缺少 C2 改变技术决策后的闭环规则')
+  assert.match(decisionClosure, /没有 `review-summary\.md`[^\n]*改变技术决策[^\n]*代码没有变化/)
+  assert.match(decisionClosure, /独立的 Spec Fidelity 子 agent[^\n]*只复核这一条/)
+  assert.match(decisionClosure, /通过[^\n]*`closed`[^\n]*`文件:行号`[^\n]*处理记录/)
+  assert.match(decisionClosure, /不通过[^\n]*保持 `open`[^\n]*报回原因/)
+  assert.match(decisionClosure, /新的 Major 或 Blocker[^\n]*停下询问用户/)
 
   const skill = await read(QUALITY_SKILL)
   const step = sectionBody(skill, '执行步骤').split('\n### Step 6')[1]
   assert.match(step, /「无需新一轮」[^\n]*也执行[^\n]*不生成新基线/)
   assert.match(step, /询问前[^\n]*「C2 收窄范围后的闭环」[^\n]*即使没有用户回答[^\n]*刷新汇总[^\n]*review/)
+  assert.match(step, /询问前[^\n]*「C2 改变技术决策后的闭环（没有技术评审时）」/)
+  assert.match(await read(QUALITY_COMMAND), /无需新一轮[^\n]*已收窄范围的 C2 与没有技术评审时已改变技术决策的 C2/)
+  assert.match(subsectionBody(sectionBody(await read(FINDING_CARD), '选项后果表'), '质量评审收尾：C2'), /\| `改变技术决策` \|[^\n]*没有技术评审时[^\n]*独立的 Spec Fidelity 只复核这一条并关闭/)
   for (const text of [sectionBody(skill, '前置'), sectionBody(rules, '修复与重跑')]) {
     assert.doesNotMatch(text, /无需新一轮[^\n]*报告保持不变/)
   }
@@ -1663,6 +1693,7 @@ const CARD_BASE_SENTENCES = [
   '不能 archive。本次收尾时会单独问你怎么处理。',
   '这条不卡 archive。本次收尾时会单独问你。你不选择，这条就没有经过任何人决定进入归档。',
   '这条不卡 archive，也不问你。归档后写入完成清单的「没做与遗留」。',
+  '这条不卡 archive。Standards 把它列为条件，本次收尾时会单独问你。你不选择，这条就没有经过任何人决定进入归档。',
 ]
 const CARD_EXTRA_SENTENCES = [
   '这条沿用上一轮的结论，本轮没有重新评审。',

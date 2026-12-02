@@ -73,3 +73,16 @@ The workflow SHALL store the original reports separately and MAY create a summar
 #### Scenario: One axis has an open Blocker
 - **WHEN** either original report contains an unclosed Blocker
 - **THEN** the summary verdict is `BLOCKED` and Archive SHALL reject the change until the Blocker is closed or explicitly handled by the existing review governance rules
+
+### Requirement: 违反项目约定的 Minor SHALL 可以列为条件
+
+Standards Review 的 Minor 属于下列两类之一时，SHALL 可以列为「有条件通过」的条件：仓库中没有先例的新写法（`git grep` 找不到同类写法），注释与代码不一致。列为条件时，Standards SHALL 在结论段写出该 finding ID，结论 SHALL 为「有条件通过」。该条件 SHALL 对应任务、规划行号或处理记录，都没有时 SHALL 视同 Blocker。quality Step 6 SHALL 询问列为条件的 Minor。其他要改代码才能修复的 Minor SHALL 仍不列为条件，SHALL 不询问。
+
+#### Scenario: 注释与代码不一致列为条件
+- **WHEN** Standards 发现类注释没有随代码更新，定为 Minor 并列为条件
+- **THEN** Standards 结论为「有条件通过」，结论段写出该 finding ID
+- **AND** quality Step 6 询问该条，选项为 `修复`、`risk accepted`、`误报`
+
+#### Scenario: 其他 Minor 不列为条件
+- **WHEN** Standards 只有一条变量命名的 Minor
+- **THEN** 结论为「通过」，Step 6 不询问该条

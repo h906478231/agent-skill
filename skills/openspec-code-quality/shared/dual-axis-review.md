@@ -62,7 +62,7 @@ C2 与 C3 按 `../openspec-technical-review/shared/gate-policy.md` 第 5 节的�
 | `误报` | 按 `gate-policy.md` 第 4 节在 `review/spec-fidelity.md` 写驳回记录 | 不重走 |
 
 - C2 只使该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted`；使全部 Scenario 不成立时，推荐 `收窄范围`。
-- `改变技术决策` 不作为推荐项。选项说明按 `gate-policy.md` 第 3 节列出要重走的维度。没有 `review-summary.md` 时，说明写「无技术评审，只修改规划」；update 不写登记行。
+- 变更没有 `review-summary.md`，缺陷是规划内两处或多处写法互相矛盾，代码不需要修改时，推荐 `改变技术决策`；其他情况下 `改变技术决策` 不作为推荐项。选项说明按 `gate-policy.md` 第 3 节列出要重走的维度。没有 `review-summary.md` 时，说明写「无技术评审，只修改规划」；update 不写登记行。
 - 需要 `/opsx:update` 的选项不由 quality 修改规划或关闭 finding。写完同一批的其他回复后停止，提示用户运行 `/opsx:update`。选择「收窄范围」时，在提示中写明 finding ID 与要移出的需求、场景或任务，供 update 写入 `proposal.md`「不做」。
 
 ### C2 收窄范围后的闭环
@@ -73,6 +73,16 @@ C2 与 C3 按 `../openspec-technical-review/shared/gate-policy.md` 第 5 节的�
 4. 收窄记录缺失或无法对应、内容未移出、保留部分仍有引用，或该 finding 仍有影响范围内的内容时，保持 `open`，不修改报告中该条的状态或覆盖行，按 Step 6 的通用规则决定是否询问。
 
 这项核对只读当前规划，可在「无需新一轮」的路径执行。quality 不修改规划，也不生成新基线。
+
+### C2 改变技术决策后的闭环（没有技术评审时）
+
+1. 条件：变更没有 `review-summary.md`，台账中该 C2 finding 为 `open`，用户在 Step 6 选择了「改变技术决策」，`/opsx:update` 已修改规划，`classify` 显示代码没有变化。
+2. 主 agent 派一个独立的 Spec Fidelity 子 agent，只复核这一条：只读 `review/spec-fidelity.md` 与规划，核对 update 的修改与该 finding 指出的问题一一对应、问题已消除、规划中没有残留旧说法。
+3. 通过：移除 Findings 表中该行，台账改为 `closed`，闭环依据写规划的 `文件:行号`，在 `## 处理记录` 写处理方式、决定人与日期、来源、落点与复核结果。
+4. 不通过：保持 `open`，报回原因，按 Step 6 再询问。
+5. 复核发现新的 Major 或 Blocker 时，不写入，停下询问用户。
+
+这项核对可在「无需新一轮」的路径执行，不生成新基线，不复核其他 finding。
 
 ## 固定基线
 
@@ -243,9 +253,9 @@ Code Review Verdict: BLOCKED
 | 两份原始报告齐全、基线一致、finding 均可定位，且两轴都没有未闭环 Blocker | `PASSED` |
 
 - 原始报告缺失、基线不一致、finding 无法定位或前缀与轴不符，说明**评审本身不完整**，不得给出 `PASSED`，补齐后重跑。
-- **未闭环的 Blocker 与 Major 由用户决定处理方式**：quality 收尾时用 `AskUserQuestion` 按「根因类别」逐条询问，裁决为 `PASSED` 时也询问；Minor 不询问（步骤见 `../SKILL.md`「Step 6」）。quality 不改已有规划内容；规划修改只走 `/opsx:update`。
+- **未闭环的 Blocker 与 Major 由用户决定处理方式**：quality 收尾时用 `AskUserQuestion` 按「根因类别」逐条询问，裁决为 `PASSED` 时也询问；Minor 不询问，Standards 结论中列为条件的 Minor 除外（步骤见 `../SKILL.md`「Step 6」）。quality 不改已有规划内容；规划修改只走 `/opsx:update`。
 - 「有条件通过」的每个条件必须对应 `tasks.md` 的一个勾选项，或者（只需修改规划产物时）对应该产物的 `<文件>:<行号>`，或者已记为 risk accepted、误报；都没有时视同 Blocker（沿用 `../openspec-technical-review/shared/gate-policy.md`）。
-- **条件的来源**：条件只能来自 Major，或来自只需修改规划产物的 Minor（经 `/opsx:update` 修改，不改变实现指纹）。要改代码才能修复的 Minor 不列为条件，只有这类 Minor 时结论写「通过」。这类 Minor 保持 `open`，不阻断归档，由完成清单的「没做与遗留」列出；用户决定修复时，按「修复与重跑」新增任务再做。
+- **条件的来源**：条件只能来自 Major，或来自只需修改规划产物的 Minor（经 `/opsx:update` 修改，不改变实现指纹）。要改代码才能修复的 Minor 不列为条件，只有这类 Minor 时结论写「通过」。例外：Standards 的 Minor 违反项目约定时可以列为条件，限两类：仓库中没有先例的新写法（`git grep` 找不到同类写法）、注释与代码不一致；列为条件时，Standards 在结论段写出该 finding ID，结论为「有条件通过」，Step 6 询问该条。这类 Minor 保持 `open`，不阻断归档，由完成清单的「没做与遗留」列出；用户决定修复时，按「修复与重跑」新增任务再做。
 - 误报与 risk accepted 按 `gate-policy.md` 第 4 节在**对应轴的原始报告**里具名留痕，并把该 finding 的闭环状态改为 `false-positive` / `risk-accepted`（保留该行）。驳回人、接受人由 agent 按用户对该 finding ID 的回复写入，记录末尾加一行 `> 来源：AskUserQuestion，交互会话`；用户名取项目的 `git config user.name`。
 - **任一轴未闭环 Blocker 未清零时不得 `/opsx:archive`**。
 
