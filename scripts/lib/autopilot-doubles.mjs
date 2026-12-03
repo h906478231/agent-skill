@@ -9,6 +9,7 @@
  *   - lark-cli 替身：记录参数与 `--content` 文件内容；`event` 子命令输出就绪行与事件序列。
  *   - launchctl 替身：按服务配置文件输出 `launchctl print` 的程序、参数与环境变量，供托管入口核对已加载的服务。
  * 替身与配置只有这一份，各脚手架组合调用，配置字段与替身行为只改一处（quality R1 STD-06）。
+ * 替身入口写出后先预热一次，首次执行检查不计入被测脚本的计时预算（warm-autopilot-doubles）。
  */
 
 import assert from 'node:assert/strict'
@@ -17,6 +18,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+/** 预热参数：替身入口收到它时直接退出，不运行替身实现，也不写调用记录（warm-autopilot-doubles design D1）。 */
+const WARMUP_ARG = '--autopilot-double-warmup'
 
 /** claude 替身没有预设输出时的缺省输出：正常结束的一轮运行。 */
 const DEFAULT_CLAUDE_OUTPUT = { session_id: 'sess-1', stop_reason: 'end_turn', result: 'done' }
@@ -181,9 +185,19 @@ export function launchdDouble(dir, home) {
   mkdirSync(bin, { recursive: true })
   const impl = fileURLToPath(new URL('./launchctl-double.mjs', import.meta.url))
   writeFileSync(join(bin, 'launchctl'),
-    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(impl)} ${JSON.stringify(servicesFile)} "$@"\n`)
+    `#!/bin/sh\n[ "$1" = ${WARMUP_ARG} ] && exit 0\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(impl)} ${JSON.stringify(servicesFile)} "$@"\n`)
   chmodSync(join(bin, 'launchctl'), 0o755)
+  warmUp(join(bin, 'launchctl'))
   return { bin, servicesFile, services: () => JSON.parse(readFileSync(servicesFile, 'utf8')) }
+}
+
+/**
+ * 预热新写出的替身入口：macOS 第一次执行新的可执行文件时做一次检查（约 350 毫秒，全机排队）。
+ * 写出后立即执行一次，检查发生在用例准备阶段，不计入托管脚本 2 秒的查询预算（warm-autopilot-doubles design D2）。
+ * @param {string} bin 入口路径。
+ */
+function warmUp(bin) {
+  assert.equal(spawnSync(bin, [WARMUP_ARG]).status, 0, `替身入口预热失败：${bin}`)
 }
 
 /**
@@ -192,8 +206,9 @@ export function launchdDouble(dir, home) {
  * @param {string} impl 替身实现的路径。
  */
 function writeWrapper(bin, impl) {
-  writeFileSync(bin, `#!/bin/sh\nexec node ${JSON.stringify(impl)} "$@"\n`)
+  writeFileSync(bin, `#!/bin/sh\n[ "$1" = ${WARMUP_ARG} ] && exit 0\nexec node ${JSON.stringify(impl)} "$@"\n`)
   chmodSync(bin, 0o755)
+  warmUp(bin)
 }
 
 /**
