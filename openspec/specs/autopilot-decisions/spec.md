@@ -172,9 +172,12 @@ When all checks pass, the bridge SHALL write `answer` (`operatorId`, `eventId`, 
 Skill `openspec-code-quality` SHALL do this in sessions and under autopilot. Before `/opsx:quality` ends, it SHALL call `AskUserQuestion` for these items:
 
 - each Blocker and Major with `状态` `open` in the `## Finding 台账` of either axis, also when the verdict is `PASSED`;
+- each Minor that either axis lists as a condition in its conclusion;
 - each row of `review/sonar.md` whose `处理` is not `误报` or `接受`.
 
-It SHALL NOT ask about a Minor finding. It SHALL skip an item when an unchecked task in `tasks.md` names its finding ID (for a Sonar row, its rule and location). When the fix of an item changes only one line of a planning artifact and that line already has the fix, it SHALL set the ledger row to `closed` with that `file:line` and SHALL NOT ask. It SHALL also ask when `classify` reports only comment changes and no new round runs. It SHALL order the items Blocker, Major, Sonar, put at most 4 items in one call, and write the records of one batch before it asks the next batch. Each question SHALL be at most 300 characters and SHALL contain the finding ID, the `file:line`, the problem, a drafted reason and review threshold for `risk accepted`, and a drafted reason for `误报`. The options SHALL be `修复`, `risk accepted` and `误报` for a finding, and `修复`, `误报` and `接受` for a Sonar row. When the fix changes more than one line of the planning artifacts or a Requirement of the specs, `回会话处理` SHALL replace `修复`.
+It SHALL NOT ask about a Minor that neither axis lists as a condition. A Minor condition SHALL NOT block archive before or after the user answers. For a Minor condition, it SHALL follow Step 6 of `skills/openspec-code-quality/SKILL.md` for skips, question text and handling, including the options for its root cause category. The general finding rules below SHALL NOT override that path.
+
+It SHALL skip an item when an unchecked task in `tasks.md` names its finding ID (for a Sonar row, its rule and location). When the fix of an item changes only one line of a planning artifact and that line already has the fix, it SHALL set the ledger row to `closed` with that `file:line` and SHALL NOT ask. It SHALL also ask when `classify` reports only comment changes and no new round runs. It SHALL keep the relative order of Blocker, Major, and Sonar, put at most 4 items in one call, and write the records of one batch before it asks the next batch. Each question SHALL be at most 300 characters and SHALL contain the finding ID, the `file:line`, the problem, a drafted reason and review threshold for `risk accepted`, and a drafted reason for `误报`. The options SHALL be `修复`, `risk accepted` and `误报` for a finding, and `修复`, `误报` and `接受` for a Sonar row. When the fix changes more than one line of the planning artifacts or a Requirement of the specs, `回会话处理` SHALL replace `修复`.
 
 For each answer it SHALL write:
 
@@ -229,3 +232,13 @@ The user name SHALL be `git config user.name` of the project; under autopilot it
 - **WHEN** in a session the answer for a Sonar row is `误报`, and `git config user.name` of the project is `tigger`
 - **THEN** the row has `处理` `误报`, a reason in `说明`, and `决策人` `tigger（AskUserQuestion，交互会话）`
 - **AND** quality calls no write API of SonarQube
+
+#### Scenario: A Minor listed as a condition is asked in either mode
+- **WHEN** in a session or under autopilot, either axis lists an open Minor finding ID as a condition and no Step 6 skip rule applies
+- **THEN** quality asks about that ID with options for its root cause category
+- **AND** that Minor condition does not block archive before or after an answer
+
+#### Scenario: A Minor not listed as a condition is not asked
+- **WHEN** a Minor is open in an axis ledger but neither axis lists it as a condition in its conclusion
+- **THEN** quality does not ask about it
+- **AND** that Minor does not block archive

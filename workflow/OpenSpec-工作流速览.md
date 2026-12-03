@@ -81,7 +81,8 @@ apply ─→ ◆ 卡点③：签字与规划输入版本校验（逐文件 SHA-2
 │
 └─ quality ─→ Standards ∥ Spec Fidelity → code-review-summary（有 open 的 Blocker 即 BLOCKED）
    │ 【A】两个角色都引用 ADR-0016：约束流程内 agent 的检查按「出错 / 走捷径」评审，其他判据不变
-   │ 逐条询问开放的 Blocker、Major（PASSED 时也问）；Minor 不问
+   │ 逐条询问开放的 Blocker、Major（PASSED 时也问）。普通 Minor 不问，也不阻断归档
+   │ 任一轴在结论中列为条件的 Minor 按收尾规则询问。回答前后，本条均不阻断归档
    │ 按双轴评审规则的「根因类别」提供选项；C2 不提供代码修复
    │ 代码修复新增任务；规划修改只提示运行 update，quality 不改已有规划
    │ 未处理的 Sonar 行单独询问：修复 / 误报 / 接受

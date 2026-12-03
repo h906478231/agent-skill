@@ -1,7 +1,7 @@
 # autopilot-test-doubles Specification
 
 ## Purpose
-托管测试的替身入口写出后先预热，替身调用记录不含预热。
+托管测试在写出替身入口后，用预热参数执行一次。预热不运行替身实现，也不写调用记录。首次执行检查不占用计时预算。预热退出码不为 0 时，该用例失败。
 
 ## Requirements
 

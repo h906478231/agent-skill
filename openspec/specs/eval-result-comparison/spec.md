@@ -1,7 +1,7 @@
 # eval-result-comparison Specification
 
 ## Purpose
-评测结果对比：按通过率与认可结果或旧版本判定退化，输出 A/B 表与退出码，由用户显式认可结果。
+评测运行按断言的通过率判定结果，与认可结果或指定的旧版本对比。对比输出 A/B 表和退出码，用于识别退化。认可结果只在用户显式认可一次评测运行时写入。
 ## Requirements
 ### Requirement: 断言按通过率判定
 

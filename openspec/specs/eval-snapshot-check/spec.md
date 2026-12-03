@@ -1,7 +1,7 @@
 # eval-snapshot-check Specification
 
 ## Purpose
-阶段快照检查：用确定性的脚本检查阶段快照是否符合当前 skill 的产物格式。
+阶段快照检查使用工作区的确定性脚本核对每个快照中的变更产物。检查不启动评测会话。失败时报告评测用例、变更、失败脚本与错误输出，供维护者定位不符合格式的产物。
 ## Requirements
 ### Requirement: 阶段快照用确定性脚本检查
 
