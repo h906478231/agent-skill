@@ -82,7 +82,7 @@ Implement tasks from an OpenSpec change.
 
    **首次实施写入前的最终准入** —— 按 `../openspec-technical-review/shared/apply-gate-check.md`「条件状态和最终准入」用 `review-write.mjs admit` 复核之前固定的核对版本；启用技术评审时，无条件或无需再次确认也执行。准入失败时不得写任务基线或实施文件。
 
-   **基线任务数（本仓自加，非上游原文）** —— 首次 apply（`tasks.md` 还没有任何 `- [x]`，且开头没有基线行）时，在 `tasks.md` 一级标题之后写一行 `基线任务数：N（YYYY-MM-DD 首次 apply）`，N 为当前 checkbox 总数。该行不是 checkbox，不影响进度解析，之后不修改。已有该行时，比较当前 checkbox 总数与 N：新增任务 > N × 50%，或新增能力、新增顶层模块，按 `../openspec-update-change/SKILL.md`「范围扩展拆分提示」询问用户并记录到 `discussion-log.md`。 将基线行插在一级标题下一行，不改变原有空行；评审版本的比较规则见 `../openspec-technical-review/shared/gate-policy.md` 第 5 节。
+   **基线任务数（本仓自加，非上游原文）** —— 首次 apply（`tasks.md` 还没有任何 `- [x]`，且开头没有基线行）时，在 `tasks.md` 一级标题之后写一行 `基线任务数：N（YYYY-MM-DD 首次 apply）`，N 为当前 checkbox 总数。该行不是 checkbox，不影响进度解析，之后不修改。已有该行时，按 `../openspec-update-change/SKILL.md`「范围扩展拆分提示」核对计数、触发条件、提示与记录。将基线行插在一级标题下一行，不改变原有空行；评审版本的比较规则见 `../openspec-technical-review/shared/gate-policy.md` 第 5 节。
 
 7. **Implement tasks (loop until done or blocked)**
 

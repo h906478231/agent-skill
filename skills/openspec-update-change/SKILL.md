@@ -62,10 +62,14 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
 
    **MVP 锁对比（本仓自加，非上游原文）** —— `proposal.md` 有「MVP 锁」一节时，写入任何修改之前按 `../openspec-explore/shared/mvp-lock.md`「写入前对比」逐项对比；超出的部分不写入，单独询问用户并列出差异。与「范围扩展拆分提示」分别判断。
 
-   **范围扩展拆分提示（本仓自加，非上游原文）** —— apply 已开始时，判据是 `tasks.md` 开头存在 `基线任务数：N（YYYY-MM-DD 首次 apply）` 行；写入任何修改**之前**，比较修改后的 checkbox 总数与 N。满足以下任一条件时，用 AskUserQuestion 提示拆分：
-   - 新增任务数 > N × 50%（例：N = 30，新增 16 项 → 提示；新增 3 项修复任务 → 不提示）；
-   - 修改新增一个能力（`specs/` 下新的 capability）；
-   - 修改新增一个顶层模块（如迁移模块、新服务）。
+   **范围扩展拆分提示（本仓自加，非上游原文）** —— `tasks.md` 开头有 `基线任务数：N（YYYY-MM-DD 首次 apply）` 时，update 写入修改前取拟写清单的 checkbox 总数 T，apply 续跑取当前清单的总数 T。满足以下任一条件时，用 AskUserQuestion 提示拆分：
+   - `T − N − E > N × 50%`。E 只计能证实在首次 apply 后新增、只修本变更原范围内的问题、且用户明确选择每项修复的质量评审任务。每个 checkbox 最多扣一次，已勾选与未勾选同判。证据不足、内容不符或混有未经选择的修改时照常计入；不能只凭任务名称或问题编号排除。
+   - 新增一个能力（`specs/` 下新的 capability）；
+   - 新增一个顶层模块（如迁移模块、新服务）。
+
+   对 quality 直接增加的修复任务，对照 `discussion-log.md` 中可定位到用户选修复的出处、问题编号（Sonar 用规则与位置）和对应任务。有技术评审且质量修复经 update 写入时，apply 续跑必须核对 `review-summary.md` 的条件落点登记：关联问题、任务落点和「用户选择：quality <finding ID> 修复」。登记缺失或不对应时照常计入；登记不能定位回复时，`discussion-log.md` 只补回复出处，不能代替登记。update 写入前直接核对用户回复和拟写任务，拟写登记不能代替用户回复。
+
+   例：N=1 时新增 1 项有记录的原范围修复不提示，新增 1 项普通任务或缺证据的修复仍提示；N=2 时新增 1 项普通任务恰为 50% 不提示。这里只调整任务数判据；新增能力、顶层模块仍独立判断，不改变任务进度、MVP 锁、规划档位或重走技术评审规则。
 
    选项固定为「创建变更（推荐）」和「继续当前变更」。选项标签按 `../openspec-technical-review/shared/user-prompt-contract.md`「非评审弹窗选项后果表」写。选「创建变更」时，不写入扩展部分，建议 `/opsx:propose <新变更名>`，只在当前变更中保留与原范围相关的修改。两种选择都追加到变更目录的 `discussion-log.md`（格式见 `../openspec-discussion-sync/SKILL.md`）：日期、触发条件（数字或新增的能力 / 模块）、用户选择。阈值只用于提示，不阻断。
 

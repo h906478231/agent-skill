@@ -1067,7 +1067,7 @@ AI 评审会误报。**被误报卡死不是流程的本意**，两条逃生通�
 - 全部切片完成跑完整测试套件时，同步刷新各切片证据指纹
 - `Environment:` 切片的集成测试在记录证据时无法在本地运行：证据只写本地实际运行的命令，待环境补测登记的登记指纹写证据指纹，用户确认后只记 WARNING；补测完成后删除登记行
 - 完整套件有失败时，用 `implementation-gate.mjs regress` 与基线失败清单（默认 `docs/test-baseline.txt`）比较：只剩已知基线失败记 `PASS_WITH_BASELINE`（带 `Baseline List` 与 `Introduced Failures: 0`）；有本次引入的失败记 `FAIL` 并新增修复任务。结论只写「本次引入的失败：N」，不列基线失败
-- 补充材料放 `evidence/attachments/`；首次 apply 在 `tasks.md` 写「基线任务数」行，新增任务超过 50% 或新增能力 / 模块时提示拆分为新变更
+- 补充材料放 `evidence/attachments/`；首次 apply 在 `tasks.md` 写「基线任务数」行；续跑按 `skills/openspec-update-change/SKILL.md`「范围扩展拆分提示」核对
 - 规则唯一事实源：`skills/openspec-apply-change/shared/slice-evidence.md`
 
 **产出**：
