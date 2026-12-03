@@ -9,20 +9,33 @@
 
 explore 中主人确认最小方案时，agent SHALL 在 `proposal.md` 写「MVP 锁」一节。该节 SHALL 包含：
 
-- 确认人、日期与主人回复的原话。
+- 确认人、日期、主人回复的原话与出处。原话 SHALL 只写主人的原文，转达者的补充 SHALL 不写成原话。
 - 文件数上限或行数上限，至少一项，并写明是否统计测试文件。
 - 统计起点：写锁时的 `git rev-parse HEAD` 输出。
-- 要保留的现有行为，逐条编号。主人没有提出保留行为时写「无」。
+- 要保留的现有行为，逐条编号，每条写出处。主人没有提出也没有勾选保留行为时写「无」。
+
+「保留行为」SHALL 只写主人提出或勾选的行为。agent 认为要保留的行为 SHALL 在写锁的询问或 propose 的定稿提问中逐条列出，每条由主人勾选。主人勾选的 SHALL 写入锁，出处写「用户勾选」与勾选的位置。主人没有勾选的 SHALL 不写入。
 
 行数上限 SHALL 是一个总行数：新增行数加删除行数。原地修改一行 SHALL 计 2 行。agent 估算上限时 SHALL 写估算总行数的 1.5 倍，向上取整；主人给出具体上限时 SHALL 按主人的数值写。旧格式 `+<A>/−<B>` 的锁 SHALL 按 A + B 读作总行数上限。
 
 格式 SHALL 只在 `skills/openspec-explore/shared/mvp-lock.md` 定义，其他 skill 引用该文件。
 
-变更还没有 `proposal.md` 时，explore SHALL 在对话中给出锁的原文；propose 创建 `proposal.md` 时 SHALL 原样写入。agent SHALL 不自行修改锁的上限与保留行为。
+变更还没有 `proposal.md` 时，explore SHALL 在对话中给出锁的原文；propose 创建 `proposal.md` 时 SHALL 原样写入。agent SHALL 不自行修改锁的上限与保留行为，SHALL 不自行增加保留行为。
 
 #### Scenario: 确认最小方案后写锁
-- **WHEN** explore 中主人回复「按最小方案进行修改」，最小方案为 3 个文件、估算修改 40 行，保留三项现有行为
-- **THEN** `proposal.md` 有「MVP 锁」一节，写出确认人、日期、原话、文件上限 3、行数上限 60 行（新增 + 删除）、统计起点与三条保留行为
+- **WHEN** explore 中主人回复「按最小方案进行修改」，最小方案为 3 个文件、估算修改 40 行，主人提出三项要保留的现有行为
+- **THEN** `proposal.md` 有「MVP 锁」一节，写出确认人、日期、原话与出处、文件上限 3、行数上限 60 行（新增 + 删除）、统计起点与三条保留行为
+- **AND** 每条保留行为写出主人提出它的出处
+
+#### Scenario: agent 提议的保留行为由主人勾选
+- **WHEN** 主人没有提出保留行为，agent 认为「云舟任务行的位置与写法不变」要保留
+- **THEN** agent 在定稿提问中单独列出这一条，由主人勾选
+- **AND** 主人没有勾选时，锁的「保留行为」写「无」
+
+#### Scenario: 原话只写主人原文
+- **WHEN** 协调者转达主人的回复「两条都加，做成一个小变更」，并附上自己补充的做法说明
+- **THEN** 锁的「确认」行只写「两条都加，做成一个小变更」与出处
+- **AND** 协调者的补充不写入原话
 
 #### Scenario: 原地修改计入总行数
 - **WHEN** 行数上限为 30 行，累计修改为新增 10 行、删除 12 行，其中 8 行是原地修改
@@ -63,6 +76,8 @@ explore 中主人确认最小方案时，agent SHALL 在 `proposal.md` 写「MVP
 
 `proposal.md` 有「MVP 锁」一节时，apply 在首个任务写代码之前 SHALL 估算全部未勾选任务的文件数与总行数，加上累计修改后对比上限。估算超出时，apply SHALL 不写任何任务的代码，暂停并询问主人。
 
+apply SHALL 把这次估算写入 `tasks.md`：在基线任务数行的下一行写 `写码前估算：文件 <X> 个，行数 <Y> 行（YYYY-MM-DD 首次 apply）`。X 与 Y SHALL 是累计修改加全部未勾选任务的预计修改。该行写入后 SHALL 不修改。中断后续跑时，已有该行 SHALL 不再写。没有 MVP 锁时 SHALL 不写该行。
+
 apply 在每个任务写代码之前 SHALL 对比：
 
 - 累计修改加上本任务拟改的文件与行数，是否超出上限。累计修改是已跟踪文件的修改（`git diff --numstat <统计起点> -- . ':(exclude)openspec'`）加上未跟踪的新文件（`git ls-files --others --exclude-standard -- . ':(exclude)openspec'` 列出的文件与行数）。统计范围按锁中写明的是否含测试文件，两者都不统计 `openspec/` 目录。
@@ -78,6 +93,11 @@ apply 在每个任务写代码之前 SHALL 对比：
 - **WHEN** 行数上限为 60 行，还没有累计修改，全部 3 个未勾选任务估算共改 75 行
 - **THEN** apply 在首个任务写代码之前询问主人，写出估算值与上限
 - **AND** 主人回复之前，apply 不写任何任务的代码
+
+#### Scenario: 首个任务之前写入估算行
+- **WHEN** 变更有 MVP 锁，首次 apply 写入基线任务数行，估算全部未勾选任务共改 5 个文件、40 行
+- **THEN** apply 在基线任务数行的下一行写 `写码前估算：文件 5 个，行数 40 行（<当天日期> 首次 apply）`
+- **AND** 之后再写首个任务的代码
 
 #### Scenario: 未跟踪的新文件计入累计修改
 - **WHEN** 文件上限为 3，已跟踪文件改了 2 个，本变更还创建了 1 个未跟踪文件，本任务拟再改 1 个文件
@@ -124,3 +144,27 @@ apply 在新增 `tasks.md` 与 `design.md` 没有写明的函数、类或模块�
 #### Scenario: 有先例的写法
 - **WHEN** apply 拟新增一个工具函数，`git grep` 找到 2 处同类函数
 - **THEN** apply 按先例写法实现，并在任务完成输出中写出先例的 `文件:行号`
+
+### Requirement: verify SHALL 对比写码前估算与实际修改
+
+`proposal.md` 有「MVP 锁」一节时，verify SHALL 在 `verification.md` 写「MVP 锁估算对比」小节，写出：
+
+- 估算：`tasks.md` 写码前估算行的文件数与行数。
+- 实际：按锁的统计口径计算的文件数与总行数。统计口径与 apply 的累计修改相同。
+- 差距：实际减估算的文件数与行数，行数另写百分比（(实际 − 估算) ÷ 估算，取整数）。
+- 锁上限：锁的文件上限与行数上限。
+
+`tasks.md` 没有写码前估算行时，该小节 SHALL 写「不适用：`tasks.md` 没有写码前估算行」。该小节 SHALL 不记 CRITICAL，SHALL 不改变 `Verify-Verdict`。没有 MVP 锁时 SHALL 不写该小节。
+
+#### Scenario: 实际超过估算
+- **WHEN** 写码前估算行为「文件 7 个，行数 82 行」，按锁的统计口径实际为 7 个文件、103 行
+- **THEN** `verification.md` 的「MVP 锁估算对比」写出差距「文件 0 个，行数 +21 行（+26%）」
+- **AND** `Verify-Verdict` 不因这一小节改变
+
+#### Scenario: 没有估算行
+- **WHEN** 变更有 MVP 锁，`tasks.md` 没有写码前估算行
+- **THEN** 「MVP 锁估算对比」写「不适用：`tasks.md` 没有写码前估算行」
+
+#### Scenario: 没有 MVP 锁
+- **WHEN** `proposal.md` 没有「MVP 锁」一节
+- **THEN** `verification.md` 不写「MVP 锁估算对比」小节

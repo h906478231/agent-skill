@@ -161,6 +161,7 @@ const ANCHORS = {
     '| Evidence     |',
     'Artifacts outside the allowlist',
     '**交叉验证 III：人工核对清单',
+    '**MVP 锁估算对比（本仓自加',
     '**完整的交叉验证链条**',
   ],
   'claude/commands/opsx/verify.md': [
@@ -177,6 +178,7 @@ const ANCHORS = {
     '| Evidence     |',
     'Artifacts outside the allowlist',
     '**交叉验证 III：人工核对清单',
+    '**MVP 锁估算对比（本仓自加',
     '**完整的交叉验证链条**',
   ],
 }

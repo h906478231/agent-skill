@@ -99,7 +99,12 @@ function taskContent(text) {
   let fence = null
   let heading = false
   let first = false
+  let afterBaseline = false
   return digest(lines.flatMap(line => {
+    // 紧接基线任务数行的写码前估算行也是 apply 写入的进度记录（mvp-lock-owner-picks-and-estimate D4）。
+    const followsBaseline = afterBaseline
+    afterBaseline = false
+    if (followsBaseline && /^写码前估算：文件 \d+ 个，行数 \d+ 行（\d{4}-\d{2}-\d{2} 首次 apply）(?:\r?\n)?$/.test(line)) return []
     const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
     if (fence) {
       if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = null
@@ -109,7 +114,7 @@ function taskContent(text) {
     if (!heading && /^# [^\n]/.test(line)) { heading = true; first = true; return [line] }
     if (first && line.trim()) {
       first = false
-      if (/^基线任务数：\d+（\d{4}-\d{2}-\d{2} 首次 apply）(?:\r?\n)?$/.test(line)) return []
+      if (/^基线任务数：\d+（\d{4}-\d{2}-\d{2} 首次 apply）(?:\r?\n)?$/.test(line)) { afterBaseline = true; return [] }
     }
     return [line.replace(/^- \[x\] /, '- [ ] ')]
   }).join(''))

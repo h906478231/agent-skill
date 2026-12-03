@@ -524,6 +524,13 @@ test('plan-check：基线行和顶层勾选不改任务内容，正文或示例�
   const progress = original.replace('# 任务\n', '# 任务\n基线任务数：1（2026-11-27 首次 apply）\n').replace('- [ ] 1.1', '- [x] 1.1')
   f.put('tasks.md', progress)
   assert.deepEqual(f.check('PASS').changedFiles, [])
+  // mvp-lock-owner-picks-and-estimate D4：紧接基线行的写码前估算行是进度记录，位置不对时算任务修改。
+  const estimate = '写码前估算：文件 2 个，行数 10 行（2026-11-27 首次 apply）\n'
+  f.put('tasks.md', progress.replace('首次 apply）\n', `首次 apply）\n${estimate}`))
+  assert.deepEqual(f.check('PASS').changedFiles, [])
+  f.put('tasks.md', progress.replace('- [x] 1.1 实现\n', `- [x] 1.1 实现\n${estimate}`))
+  assert.deepEqual(f.check('BLOCKED').changedFiles, ['tasks.md'])
+  f.put('tasks.md', progress)
   f.summary({ version: f.input.split('任务内容 SHA-256：')[0] })
   assert.deepEqual(f.check('BLOCKED').changedFiles, ['tasks.md'])
   f.summary()

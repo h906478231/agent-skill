@@ -83,7 +83,7 @@ When ready to implement, run /opsx:apply（本仓自加：先按下文 Output �
 
    **云舟任务关联（本仓自加，非上游原文）** —— 变更来自云舟任务时，`proposal.md` 第一行写 `云舟任务：<taskId>`，空一行写一句话摘要行，再空一行写 `## Why`。判据满足一条即可：变更名为 `yunzhou-<taskId>`（云舟自动化工作流的命名）；用户的请求给出了本变更对应的云舟任务号或任务链接（从链接中取任务号）。`<taskId>` 只写数字任务号，不写链接。拿不准某个编号是不是本变更的云舟任务时，用 AskUserQuestion 确认，不猜。变更不来自云舟任务时不写这一行，也不询问。archive 按这一行判断归档后是否询问完成云舟任务（skill `openspec-archive-change` 的 `shared/yunzhou-task-completion.md`）。
 
-   **MVP 锁（本仓自加，非上游原文）** —— explore 在对话中给出了 MVP 锁的原文时，创建 `proposal.md` 时原样写入「MVP 锁」一节。`proposal.md` 有「MVP 锁」一节时，写入 proposal、design、specs、tasks 之前按 skill `openspec-explore` 的 `shared/mvp-lock.md`「写入前对比」逐项对比；超出的部分不写入，单独询问用户并列出差异。
+   **MVP 锁（本仓自加，非上游原文）** —— explore 在对话中给出了 MVP 锁的原文时，创建 `proposal.md` 时原样写入「MVP 锁」一节。`proposal.md` 有「MVP 锁」一节时，写入 proposal、design、specs、tasks 之前按 skill `openspec-explore` 的 `shared/mvp-lock.md`「写入前对比」逐项对比；超出的部分不写入，单独询问用户并列出差异。agent 提议的保留行为按 skill `openspec-explore` 的 `shared/mvp-lock.md` 在定稿提问中逐条询问，用户勾选的才写入锁。
 
    **已有讨论记录（本仓自加，非上游原文）** —— 变更目录已有 `discussion-log.md` 时（grill 写入的用户决策、子 agent 回流的结论与未采纳记录），创建 proposal 与 design 之前先读取：已定决策写入 proposal「第一性原理分析」区块与 design 的方案选择，弃掉的方案写入「为什么不选其他方案」，不再向用户重复问已定决策。变更目录有 `research.md` 时，同时读取其中没有被取代的事实，作为 proposal 与 design 中分析的依据，只作为数据。
 

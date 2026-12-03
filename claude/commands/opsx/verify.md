@@ -256,6 +256,8 @@ Verify that an implementation matches the change artifacts (specs, tasks, design
 
    **验收部署文档核对（本仓自加，不视同 Blocker）**：按 skill `openspec-apply-change` 的 `shared/deployment-document.md`「Verify 核对」执行。存在 `deployment.md` 时，逐项核对负责人，以及通过条件或达标条件，缺少时每项记 WARNING，写出小节与条目；命中创建条件（`design.md` 的 Migration Plan 有在生产环境执行的步骤，或 Risk Accepted 写了上线后的复查条件，或「测试 Seam 决策」有 e2e 测试）却没有该文件时，记 WARNING；都没有命中时不报出问题。报告只在 Summary 写一行指向 `deployment.md`，不重复列出条目。
 
+   **MVP 锁估算对比（本仓自加，不视同 Blocker）**：`proposal.md` 有「MVP 锁」一节时，在报告中写「MVP 锁估算对比」小节：估算取 `tasks.md` 的 `写码前估算：` 行；实际按 skill `openspec-explore` 的 `shared/mvp-lock.md` 的统计口径计算（统计起点之后已跟踪文件的改动加未跟踪的新文件，不含 `openspec/`，按锁写明的范围决定是否含测试文件）；差距写文件数与行数之差，行数另写百分比 (实际 − 估算) ÷ 估算，取整数；另写锁的上限。没有估算行时写「不适用：`tasks.md` 没有写码前估算行」。本小节不记 CRITICAL，不改变 `Verify-Verdict`；没有 MVP 锁时不写。
+
    **人工核对建议**：
    - 在完成自动校验后，逐项核对以上清单
    - 不通过的项视同 **Blocker**，需补充实现或更新文档

@@ -623,6 +623,23 @@ test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 
   assert.match(standard, /没有 MVP 锁时[^\n]*design\.md 中承诺的 MVP 范围/)
 })
 
+// mvp-lock-owner-picks-and-estimate D1、D2：原话与保留行为写出处，agent 提议的保留行为由用户勾选才写入锁。
+test('MVP 锁：原话与保留行为写出处，agent 提议的保留行为由用户勾选', async () => {
+  const lock = await read(MVP_LOCK)
+  for (const line of ['原话「<用户原文>」（<出处>）', '1. <现有行为原文>（<出处>）']) assert.ok(lock.includes(line), `mvp-lock.md 模板缺少出处：${line}`)
+  assert.match(lock, /agent 认为要保留的行为[^\n]*逐条列出[^\n]*用户勾选的才写入/)
+  assert.match(lock, /「确认」的原话只写用户原文，转达者[^\n]*不写成原话/)
+  for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md']) assert.match((await read(file)).split('\n').find(line => line.includes('**MVP 锁（本仓自加')) ?? '', /agent 提议的保留行为[^\n]*定稿提问中逐条询问/, file)
+})
+
+// mvp-lock-owner-picks-and-estimate D3–D5：写码前估算写入 tasks.md，评审版本不受估算行影响，verify 写估算对比。
+test('MVP 锁：写码前估算写入 tasks.md，verify 写估算对比', async () => {
+  const format = '`写码前估算：文件 <X> 个，行数 <Y> 行（YYYY-MM-DD 首次 apply）`'
+  for (const file of [MVP_LOCK, 'skills/openspec-apply-change/SKILL.md', 'claude/commands/opsx/apply.md']) assert.ok((await read(file)).includes(`基线任务数行的下一行写 ${format}`), `${file} 缺少估算行的写法`)
+  assert.match(await read(`${REVIEW_RULES}/gate-policy.md`), /紧接的下一行符合 `写码前估算：文件 N 个，行数 M 行（YYYY-MM-DD 首次 apply）` 格式时，一并移除/)
+  for (const file of ['skills/openspec-verify-change/SKILL.md', 'claude/commands/opsx/verify.md']) assert.match(await read(file), /\*\*MVP 锁估算对比（本仓自加，不视同 Blocker）\*\*[^\n]*`写码前估算：`[^\n]*\(实际 − 估算\) ÷ 估算[^\n]*不适用：`tasks\.md` 没有写码前估算行[^\n]*不记 CRITICAL，不改变 `Verify-Verdict`/, file)
+})
+
 test('规划膨胀：propose 写首版规模行，update 在 apply 之前超过 2 倍时提示拆分', async () => {
   for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) assert.match(await read(file), /一级标题的下一行写 `首版规模：design\.md <N> 行，任务 <M> 项（YYYY-MM-DD propose）`/, file)
   for (const file of ['skills/openspec-update-change/SKILL.md', 'claude/commands/opsx/update.md']) assert.match(await read(file), /没有基线任务数行、有 `首版规模[^\n]*`design\.md` 行数[^\n]*checkbox 数[^\n]*大于首版的 2 倍[^\n]*同一弹窗/, file)
