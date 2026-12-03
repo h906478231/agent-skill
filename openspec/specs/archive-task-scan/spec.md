@@ -1,7 +1,7 @@
 # archive-task-scan Specification
 
 ## Purpose
-归档询问用户之前，列出 tasks.md 中写着「归档前」与「未运行」的行。
+归档前置校验先扫描任务文件，找出写着归档前待办或未运行的行。有结果时在本次首次询问列出行号与原文，供用户决定是否停止归档。扫描结果本身不阻断归档。
 
 ## Requirements
 

@@ -1,7 +1,7 @@
 # plan-growth-check Specification
 
 ## Purpose
-propose 记录首版规模，评审阶段规划超过首版 2 倍时提示拆分并写出代价。
+提案记录设计文档的行数与任务数，作为首版规模。首次 apply 之前，更新规划时比较这两个数值。任一数值超过首版两倍时，提示拆分并说明继续当前变更的再审代价。
 
 ## Requirements
 
