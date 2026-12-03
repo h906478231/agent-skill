@@ -53,7 +53,7 @@ node <PROGRESS> [--json] [--gate <path>]   # 在项目目录中运行
 |---|---|
 | `change`、`tier` | 变更名与分级（`L0`–`L3`、`MVP`、`null`）。`null` 表示 `overview.md` 没有可读的分级行 |
 | `summary` | 做什么：`proposal.md` 中 `> 一句话：` 之后的文字；没有这一行时取 `## What Changes` 的第一个列表项。超过 30 字时截断并以「…」结尾；读不到时为 `null`，表格显示「—」。只用于显示，不参与推导 |
-| `stage`、`rule` | 推导出的阶段与命中的规则编号（`R1`–`R11`）。要知道为什么是这个阶段，读 `RULES` 中该编号的注释 |
+| `stage`、`rule` | 推导出的阶段与命中的规则编号（`R1`–`R12`；`R12` 排在 `R9` 之前：旧变更没有 verify 报告时阶段为 archive）。要知道为什么是这个阶段，读 `RULES` 中该编号的注释 |
 | `tasks` | `{ done, total }`，与 `openspec list` 的勾选数相同 |
 | `blockers` | 命中规则的卡点，全部列出 |
 | `warnings` | 门禁 `archive` 检查的告警，原样复制，不参与推导。例如「评审后实现有变化，要运行 `classify`」 |

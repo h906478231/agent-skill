@@ -1362,6 +1362,28 @@ test('归档最后复核：有效变更终点与缺失报告指纹分别处理',
   assert.ok(!existsSync(join(f.target, '.review-write.lock')))
 })
 
+test('归档最后复核：旧变更带用户原话且没有 verify 报告时免去报告核对，新变更、当天创建、原话为空或有报告时拒绝', t => {
+  // 场景取自 spec legacy-change-archive；分界日期 2026-10-23（exempt-legacy-change-verification design D1、D4）。
+  const f = archiveFixture(t)
+  rmSync(join(f.change, 'verification.md'))
+  const legacy = (created, legacyVerification = '验证已通过') => {
+    f.put('.openspec.yaml', `schema: spec-driven\ncreated: ${created}\n`)
+    return f.command('archive', { ...f.args({ choice: 'skip', reason: '旧变更' }), legacyVerification })
+  }
+  for (const [created, quote] of [['2026-11-01', '验证已通过'], ['2026-10-23', '验证已通过'], ['2026-10-20', ' ']]) {
+    const refused = legacy(created, quote)
+    assert.equal(refused.code, 1, refused.text)
+    assert.ok(existsSync(f.change) && !existsSync(join(f.change, 'archive-sync.md')), created)
+  }
+  f.put('verification.md', '# 缺失指纹\n')
+  assert.equal(legacy('2026-10-20').code, 1)
+  rmSync(join(f.change, 'verification.md'))
+  assert.match(f.command('archive', f.args()).text, /指纹缺失|无法读取/)
+  const moved = legacy('2026-10-20')
+  assert.equal(moved.code, 0, moved.text)
+  assert.ok(!existsSync(f.change) && existsSync(join(f.target, 'archive-sync.md')))
+})
+
 test('verify 发布与归档：新报告拒绝旧归档，先移动时 verify 不追写', t => {
   const f = archiveFixture(t)
   const oldArchive = f.args()

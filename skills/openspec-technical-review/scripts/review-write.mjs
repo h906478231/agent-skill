@@ -1065,9 +1065,15 @@ function archiveChange(root, request, moved) {
   }
   const report = text(root, VERIFY)
   const facts = gateFacts(root, request.repo)
-  requireThat(facts.verification.fingerprint, 'verify 报告指纹缺失或无法读取；重跑 verify 和归档前置校验')
-  requireThat(facts.verification.current === true, '实现指纹与 verify 报告不匹配；重跑 verify 和归档前置校验')
-  requireThat(facts.verification.legacy || (facts.verification.verdict === 'PASS' && facts.verification.criticalCount === 0), 'verify 报告未通过')
+  if (request.legacyVerification !== undefined) {
+    // 旧变更（verification.md 规则之前创建）带用户「验证已通过」的原话时免去 verify 报告核对；其他核对不变（exempt-legacy-change-verification design D4）。
+    requireThat(typeof request.legacyVerification === 'string' && request.legacyVerification.trim(), '旧变更的验证确认必须写出用户原话')
+    requireThat(report === null && facts.verification.predatesVerifyRule === true, '只有 2026-10-23 之前创建并且没有 verification.md 的变更可以免去 verify 报告核对')
+  } else {
+    requireThat(facts.verification.fingerprint, 'verify 报告指纹缺失或无法读取；重跑 verify 和归档前置校验')
+    requireThat(facts.verification.current === true, '实现指纹与 verify 报告不匹配；重跑 verify 和归档前置校验')
+    requireThat(facts.verification.legacy || (facts.verification.verdict === 'PASS' && facts.verification.criticalCount === 0), 'verify 报告未通过')
+  }
   const conditions = evaluatedConditions(root)
   requireThat(conditions.every(row => row.current), '当前评审条件未闭环：' + conditions.filter(row => !row.current).map(row => row.id).join('、'))
   const saved = new RegExp(`^- ${conditionKey}: ([0-9a-f]{64})$`, 'm').exec(report)?.[1]

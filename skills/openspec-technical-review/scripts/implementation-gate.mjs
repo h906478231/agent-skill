@@ -1810,6 +1810,15 @@ const VERIFY_VERDICTS = Object.freeze({ PASS: 'PASS', FAIL: 'FAIL' })
 /** verify 结论阻断项的前缀，写法与「双轴评审：」「切片证据：」相同，archive skill 与进度视图按前缀区分来源（design D3）。 */
 const VERIFY_BLOCKER_PREFIX = 'verify 报告：'
 
+/**
+ * verification.md 规则的引入日期（提交 4576ce7，2026-10-23 18:36:52 +0800）。`.openspec.yaml` 的 created 早于该日期的是旧变更，
+ * 缺 verify 报告时可以取得用户确认后归档（exempt-legacy-change-verification design D1）。当天创建的分不出先后，按新变更处理。
+ */
+const VERIFY_RULE_DATE = '2026-10-23'
+
+/** `.openspec.yaml` 的 created 行，只取日期：目录时间受 2026-09-23 批量迁移影响，不能当作创建时间。 */
+const CREATED_LINE = /^created:\s*['"]?(\d{4}-\d{2}-\d{2})['"]?\s*$/m
+
 /** 两个结论字段都没有的旧报告写入 archive.notes 的说明（design D4）。 */
 const LEGACY_VERIFY_NOTE = 'verify 报告没有结论字段（旧格式）：CRITICAL 由 /opsx:archive 读取报告确认'
 
@@ -1850,16 +1859,18 @@ function readVerifyVerdict(report) {
  * 结论字段由 readVerifyVerdict 读取，不解析报告的 CRITICAL 清单。
  * @param {string} expectedFingerprint verify 应写的指纹：声明了变更终点时为终点指纹，否则为当前指纹。
  * @returns {{ exists: boolean, fingerprint: string|null, current: boolean|null, expectedFingerprint: string,
- *   verdict: string|null, criticalCount: number|null, legacy: boolean|null }}
+ *   verdict: string|null, criticalCount: number|null, legacy: boolean|null, predatesVerifyRule: boolean|null }}
  *   没有报告或报告没有合法指纹时 current 为 null：没有 Fingerprint 行，或值不是 git-tree 指纹（含指纹后接说明文字）。
- *   verdict、criticalCount、legacy 见 readVerifyVerdict。
+ *   verdict、criticalCount、legacy 见 readVerifyVerdict。predatesVerifyRule 见 VERIFY_RULE_DATE，读不到 created 时为 null。
  */
 function readVerification(changeRoot, expectedFingerprint) {
   const report = readText(changeRoot, 'verification.md')
   const { fingerprint } = readVerifyFields(report, VERIFY_VERDICT_KEY, CRITICAL_COUNT_KEY)
   const { verdict, criticalCount, legacy } = readVerifyVerdict(report)
+  // 读不到日期时为 null，按新变更处理：不能确认是旧变更时不免去 verify 报告。
+  const created = CREATED_LINE.exec(readText(changeRoot, '.openspec.yaml') || '')?.[1]
   return { exists: report !== null, fingerprint, current: fingerprint === null ? null : fingerprint === expectedFingerprint,
-    expectedFingerprint, verdict, criticalCount, legacy }
+    expectedFingerprint, verdict, criticalCount, legacy, predatesVerifyRule: created ? created < VERIFY_RULE_DATE : null }
 }
 
 /** design.md 中待决定事项所在的二级标题，不区分大小写。 */
