@@ -1390,6 +1390,13 @@ test('quality 条件阻断：只有来自 Major 的条件视同 Blocker，列为
   assert.match(await read('skills/openspec-code-quality/roles/spec-fidelity.md'), /把 Minor 列为条件时，在结论段写出该 finding ID/)
 })
 
+// list-rule-locations-in-proposal D1、D2：propose 与 ff 写「涉及的位置」表，Spec Fidelity 按表核对。
+test('涉及的位置：propose 的 3 个副本要求写表，Spec Fidelity 按表核对', async () => {
+  for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) assert.match(await read(file), /要改现有规则时，在 What Changes 之下写「涉及的位置」小节：[^\n]*`git grep`[^\n]*文档、命令副本、脚本、hook、测试与主规格[^\n]*`位置 \| 内容 \| 建议`[^\n]*「位置」写 `文件:行号`，「内容」写原文摘要[^\n]*「本次改：」或「不改：<理由>」[^\n]*定稿提问逐处列出建议[^\n]*「无：本变更不改现有规则」/, file)
+  assert.match(await read(SPEC_FIDELITY_ROLE), /### 7\. 涉及的位置\n\n[^\n]*标「本次改」[^\n]*固定基线 diff[^\n]*标「不改」[^\n]*理由[^\n]*没有该表时不核对/)
+  assert.match((await read(DUAL_AXIS_RULES)).split('\n').find(line => line.startsWith('| 审查范围 |')) ?? '', /「涉及的位置」表中标「本次改」却没有修改的位置/)
+})
+
 test('quality 根因类别：共用规则定义判据，并按 ID 跨轮保留类别', async () => {
   const rules = await read(DUAL_AXIS_RULES)
   const rootCause = sectionBody(rules, '根因类别')

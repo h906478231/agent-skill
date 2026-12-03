@@ -14,7 +14,7 @@
 |---|---|---|
 | 回答的问题 | 代码本身写得合不合格 | 实现是否忠实于 proposal / design / specs / tasks |
 | 输入 | 固定基线 diff + 项目约定（`CLAUDE.md`、既有代码风格） | 固定基线 diff + `proposal.md` / `design.md` / `specs/**` / `tasks.md`（含 `Seam:` 行）/ `evidence/` |
-| 审查范围 | 重复与应复用未复用、可读性、死代码、复杂度热点、测试可维护性、项目约定 | 缺失的 requirement、未覆盖的 scenario、勾选了但没实现的任务、范围外行为、偏离 `design.md` 已记录的决策、未按声明 Seam 测试 |
+| 审查范围 | 重复与应复用未复用、可读性、死代码、复杂度热点、测试可维护性、项目约定 | 缺失的 requirement、未覆盖的 scenario、勾选了但没实现的任务、范围外行为、偏离 `design.md` 已记录的决策、未按声明 Seam 测试 、proposal「涉及的位置」表中标「本次改」却没有修改的位置 |
 | 不审什么 | 不重审 Technical Review 已审的架构 / 并发 / 性能 / 数据库 / 安全方案；不判断需求是否实现正确；不为「另一种架构也行」开 finding | 不评代码风格与可读性；不重新评判方案优劣（那是 Technical Review 的职责） |
 | finding 前缀 | `STD-` | `SPEC-` |
 | 角色提示词 | `roles/standards.md` | `roles/spec-fidelity.md` |

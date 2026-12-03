@@ -94,6 +94,7 @@ When ready to implement, run /opsx:apply（本仓自加：先按下文 Output �
    **Phase 1/2 产物区块（创建 proposal / design artifact 时必读）** —— 规则文件在 `../openspec-explore/shared/`（相对本 SKILL.md 解析，装了 openspec-explore 就一定存在；读不到时用 Glob 搜 `**/openspec-explore/shared/<file>.md`）：
    - `proposal.md` 必须包含「第一性原理分析」区块（表面需求 vs 底层问题 / 基本约束 / 必要性验证），格式与判据见 `../openspec-explore/shared/first-principles.md`。缺失时继续澄清需求，不要直接落盘。
    - `proposal.md` 在 `## Why` 之前写一行 `> 一句话：<本变更做什么，不超过 30 字>`；有 `云舟任务：<taskId>` 行时写在它之后，中间空一行。进度视图的「做什么」列读这一行。
+   - `proposal.md` 要改现有规则时，在 What Changes 之下写「涉及的位置」小节：对每条规则用 `git grep` 搜关键词与同义说法，搜索覆盖文档、命令副本、脚本、hook、测试与主规格，表前写出命令，列为 `位置 | 内容 | 建议`，「位置」写 `文件:行号`，「内容」写原文摘要，建议以「本次改：」或「不改：<理由>」开头，定稿提问逐处列出建议由用户确认。不改现有规则时写「无：本变更不改现有规则」。
    - `design.md` 必须包含「候选方案交叉验证矩阵」（L2/L3：至少 2 个有实质差异的方案 × 成本/性能/复杂度/风险四维，并回答「为什么不选其他方案」；L0/L1 允许单一方案 + 不选其他方案的理由），见 `../openspec-explore/shared/cross-validation.md`；L2/L3 变更还必须包含「测试 Seam 决策」区块，见 `../openspec-explore/shared/seam-decisions.md`。
    - 写 `design.md` 时，按 `../openspec-explore/shared/operating-assumptions.md` 的分级要求和模板编写「运行假设」。
    - `design.md` 必须包含「可视化判定」小节（本仓自加），逐条声明状态变动、流程变动是否命中；命中时按 `../openspec-change-overview/shared/change-model.md`（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/shared/change-model.md`）在同一 design.md 中编写变更模型（`change-model` 代码块）：删除的元素保留并标 `diff: removed`，新增与修改的迁移、步骤必须引用 Scenario。判定不依赖变更等级。
