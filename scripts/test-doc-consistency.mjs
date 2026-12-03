@@ -648,6 +648,22 @@ test('规划膨胀：propose 写首版规模行，update 在 apply 之前超过 
   assert.match(update, /两种行都没有时跳过本检查/)
 })
 
+test('apply 后拆分：只扣除有用户选择依据的原范围质量修复', async () => {
+  const update = (await read('skills/openspec-update-change/SKILL.md')).split('**范围扩展拆分提示')[1].split('\n5.')[0]
+  assert.match(update, /T − N − E > N × 50%/)
+  assert.match(update, /首次 apply 后新增[\s\S]*原范围[\s\S]*用户明确选择[\s\S]*证据不足[\s\S]*照常计入/)
+  assert.match(update, /续跑必须核对 `review-summary\.md`[^\n]*条件落点[^\n]*登记缺失或不对应[^\n]*照常计入[^\n]*discussion-log\.md[^\n]*只补回复出处[^\n]*拟写登记不能代替用户回复/)
+  assert.match(update, /N=1[^\n]*原范围修复不提示[^\n]*普通任务或缺证据的修复仍提示[^\n]*N=2[^\n]*恰为 50% 不提示/)
+  assert.match(update, /新增一个能力[^\n]*\n[^\n]*新增一个顶层模块/)
+  const quality = await read(QUALITY_SKILL)
+  assert.match(quality, /逐项核对[^\n]*不完整[^\n]*之前或同批[^\n]*只按用户实际回复补齐[^\n]*discussion-log\.md[^\n]*问题编号[^\n]*修复[^\n]*出处[^\n]*对应任务/)
+  for (const file of ['claude/commands/opsx/update.md', 'skills/openspec-apply-change/SKILL.md', 'claude/commands/opsx/apply.md', PROCESS_DOC]) {
+    const line = (await read(file)).split('\n').find(row => row.includes('基线任务数') && row.includes('范围扩展拆分提示')) ?? ''
+    assert.match(line, /openspec-update-change[^\n]*范围扩展拆分提示/, file)
+    assert.doesNotMatch(line, /50%|比较当前 checkbox 总数/, file)
+  }
+})
+
 // add-progress-summary-column：propose 的 3 个副本在 proposal 产物规则中写一句话摘要行，进度视图的「做什么」列读这一行。
 test('一句话摘要：propose 的 3 个副本写出摘要行的格式、位置与云舟任务行的先后', async () => {
   for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) {

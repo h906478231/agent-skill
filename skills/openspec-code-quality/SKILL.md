@@ -162,6 +162,8 @@ C2 只使该 Requirement 的部分 Scenario 不成立时，推荐 `risk accepted
 
 按标签开头的选项原名执行，括号中的文字不影响写入。
 
+直接新增拟从拆分计数排除的原范围修复任务时，逐项核对已有记录。记录缺失或不完整时，在新增任务之前或同批只按用户实际回复补齐 `discussion-log.md`：问题编号（Sonar 用规则与位置）、用户选择 `修复` 的出处（可定位的交互回复或托管决策编号）与对应任务编号或明确的任务内容。不改变下表的处理路径。
+
 | 回复 | 写入 |
 |---|---|
 | `修复`，A、B、C1 或 Sonar 行 | Sonar 行，或变更没有 `review-summary.md` 时：`tasks.md` 新增未勾选任务，写 finding ID 与位置（Sonar 行写规则与位置）；C1 另写根因类别；台账保持 `open`。A、B、C1 在变更有 `review-summary.md` 时：不写 `tasks.md`，台账保持 `open`，写完同一批的其他回复后停止，提示运行 `/opsx:update <change>` 写入修复任务与条件落点登记，并写出 finding ID、位置与拟写的修复任务 |
