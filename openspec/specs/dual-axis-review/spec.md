@@ -30,7 +30,7 @@ The Standards Review SHALL assess project conventions, reuse, readability, dead 
 
 ### Requirement: Spec Fidelity Review SHALL only assess requirement and design fidelity
 
-The Spec Fidelity Review SHALL check the implementation against the proposal, design, specs, tasks, declared Seam, and scenarios. It SHALL identify missing requirements, uncovered scenarios, incomplete tasks, out-of-scope behavior, and deviations from recorded design decisions. The signed planning artifacts SHALL be the fixed reference of the review. The Spec Fidelity Review SHALL NOT require a planning artifact edit to close a finding. Each finding SHALL carry a root-cause category as defined by the capability `quality-finding-root-cause`.
+The Spec Fidelity Review SHALL check the implementation against the proposal, design, specs, tasks, declared Seam, and scenarios. It SHALL identify missing requirements, uncovered scenarios, incomplete tasks, out-of-scope behavior, deviations from recorded design decisions, and locations that the proposal's 「涉及的位置」 table marks 「本次改」 but the diff does not change. When the table exists, the Spec Fidelity Review SHALL also report a location marked 「不改」 without a reason. When the proposal has no such table, the review SHALL NOT report its absence. The signed planning artifacts SHALL be the fixed reference of the review. The Spec Fidelity Review SHALL NOT require a planning artifact edit to close a finding. Each finding SHALL carry a root-cause category as defined by the capability `quality-finding-root-cause`.
 
 #### Scenario: A required scenario is not implemented
 - **WHEN** a spec scenario has no implementation or test evidence
@@ -41,6 +41,14 @@ The Spec Fidelity Review SHALL check the implementation against the proposal, de
 - **THEN** the Spec Fidelity Review records the deviation with the root-cause category B
 - **AND** the suggested fix changes the code to follow `design.md`, and the user can record risk accepted instead
 - **AND** the review does not require an edit of `design.md` before approval
+
+#### Scenario: 标「本次改」的位置没有修改
+- **WHEN** proposal 的「涉及的位置」表把 `dual-axis-review.md:256` 标为「本次改」，固定基线 diff 没有修改该文件
+- **THEN** Spec Fidelity 记录一条 `SPEC-` finding，位置指向表中的这一行
+
+#### Scenario: 没有「涉及的位置」表
+- **WHEN** proposal 没有「涉及的位置」小节
+- **THEN** Spec Fidelity 不因缺表记录 finding
 
 ### Requirement: A configured Sonar scan SHALL cover the changed lines after the two axes
 

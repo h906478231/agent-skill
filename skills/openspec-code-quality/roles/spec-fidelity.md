@@ -56,6 +56,10 @@ diff 中出现 proposal / specs 都没有要求的行为变化（顺手加的功
 
 测试是否写在 `design.md`「测试 Seam 决策」与 `tasks.md` 切片 `Seam:` 行声明的公共边界上；切片证据的 `Seam` 是否与切片声明一致。在未声明边界上堆测试、或声明的 Seam 没有任何测试 → finding。
 
+### 7. 涉及的位置
+
+proposal 有「涉及的位置」表时逐行核对：标「本次改」的位置在固定基线 diff 中有修改，标「不改」的写了理由。标「本次改」却没有修改 → finding，位置指向 proposal 中该行，级别与根因类别按现行判据。没有该表时不核对，不报告 finding。
+
 ## 输出
 
 写入 `review/spec-fidelity.md`，结构按 `<SKILL_DIR>/shared/dual-axis-review.md` 的「原始报告骨架」：基线区块原样粘贴 → 上轮闭环验证（仅重跑） → Findings 表 → Finding 台账 → **根因类别记录**（重跑时保留已有记录） → **规格覆盖矩阵**（`Requirement / Scenario | 实现位置 | 验证证据（测试或 evidence 文件） | 状态`） → **设计偏离清单**（`偏离项（含对应 SPEC ID） | design 中有无 | 建议：修复代码 / 用户决定（C2）`） → **建议**（仅第 2 轮起） → 结论。

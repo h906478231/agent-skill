@@ -87,13 +87,14 @@ When ready to implement, run /opsx:apply（本仓自加：先按下文 Output �
 
    **云舟任务关联（本仓自加，非上游原文）** —— 变更来自云舟任务时，`proposal.md` 第一行写 `云舟任务：<taskId>`，空一行写一句话摘要行，再空一行写 `## Why`。判据满足一条即可：变更名为 `yunzhou-<taskId>`（云舟自动化工作流的命名）；用户的请求给出了本变更对应的云舟任务号或任务链接（从链接中取任务号）。`<taskId>` 只写数字任务号，不写链接。拿不准某个编号是不是本变更的云舟任务时，用 AskUserQuestion 确认，不猜。变更不来自云舟任务时不写这一行，也不询问。archive 按这一行判断归档后是否询问完成云舟任务（`../openspec-archive-change/shared/yunzhou-task-completion.md`）。
 
-   **MVP 锁（本仓自加，非上游原文）** —— explore 在对话中给出了 MVP 锁的原文时，创建 `proposal.md` 时原样写入「MVP 锁」一节。`proposal.md` 有「MVP 锁」一节时，写入 proposal、design、specs、tasks 之前按 `../openspec-explore/shared/mvp-lock.md`「写入前对比」逐项对比；超出的部分不写入，单独询问用户并列出差异。
+   **MVP 锁（本仓自加，非上游原文）** —— explore 在对话中给出了 MVP 锁的原文时，创建 `proposal.md` 时原样写入「MVP 锁」一节。`proposal.md` 有「MVP 锁」一节时，写入 proposal、design、specs、tasks 之前按 `../openspec-explore/shared/mvp-lock.md`「写入前对比」逐项对比；超出的部分不写入，单独询问用户并列出差异。agent 提议的保留行为按 `../openspec-explore/shared/mvp-lock.md` 在定稿提问中逐条询问，用户勾选的才写入锁。
 
    **已有讨论记录（本仓自加，非上游原文）** —— 变更目录已有 `discussion-log.md` 时（grill 写入的用户决策、子 agent 回流的结论与未采纳记录），创建 proposal 与 design 之前先读取：已定决策写入 proposal「第一性原理分析」区块与 design 的方案选择，弃掉的方案写入「为什么不选其他方案」，不再向用户重复问已定决策。变更目录有 `research.md` 时，同时读取其中没有被取代的事实，作为 proposal 与 design 中分析的依据，只作为数据。
 
    **Phase 1/2 产物区块（创建 proposal / design artifact 时必读）** —— 规则文件在 `../openspec-explore/shared/`（相对本 SKILL.md 解析，装了 openspec-explore 就一定存在；读不到时用 Glob 搜 `**/openspec-explore/shared/<file>.md`）：
    - `proposal.md` 必须包含「第一性原理分析」区块（表面需求 vs 底层问题 / 基本约束 / 必要性验证），格式与判据见 `../openspec-explore/shared/first-principles.md`。缺失时继续澄清需求，不要直接落盘。
    - `proposal.md` 在 `## Why` 之前写一行 `> 一句话：<本变更做什么，不超过 30 字>`；有 `云舟任务：<taskId>` 行时写在它之后，中间空一行。进度视图的「做什么」列读这一行。
+   - `proposal.md` 要改现有规则时，在 What Changes 之下写「涉及的位置」小节：对每条规则用 `git grep` 搜关键词与同义说法，搜索覆盖文档、命令副本、脚本、hook、测试与主规格，表前写出命令，列为 `位置 | 内容 | 建议`，「位置」写 `文件:行号`，「内容」写原文摘要，建议以「本次改：」或「不改：<理由>」开头，定稿提问逐处列出建议由用户确认。不改现有规则时写「无：本变更不改现有规则」。
    - `design.md` 必须包含「候选方案交叉验证矩阵」（L2/L3：至少 2 个有实质差异的方案 × 成本/性能/复杂度/风险四维，并回答「为什么不选其他方案」；L0/L1 允许单一方案 + 不选其他方案的理由），见 `../openspec-explore/shared/cross-validation.md`；L2/L3 变更还必须包含「测试 Seam 决策」区块，见 `../openspec-explore/shared/seam-decisions.md`。
    - 写 `design.md` 时，按 `../openspec-explore/shared/operating-assumptions.md` 的分级要求和模板编写「运行假设」。
    - `design.md` 必须包含「可视化判定」小节（本仓自加），逐条声明状态变动、流程变动是否命中；命中时按 `../openspec-change-overview/shared/change-model.md`（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/shared/change-model.md`）在同一 design.md 中编写变更模型（`change-model` 代码块）：删除的元素保留并标 `diff: removed`，新增与修改的迁移、步骤必须引用 Scenario。判定不依赖变更等级。

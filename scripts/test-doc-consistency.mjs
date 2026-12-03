@@ -623,6 +623,23 @@ test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 
   assert.match(standard, /没有 MVP 锁时[^\n]*design\.md 中承诺的 MVP 范围/)
 })
 
+// mvp-lock-owner-picks-and-estimate D1、D2：原话与保留行为写出处，agent 提议的保留行为由用户勾选才写入锁。
+test('MVP 锁：原话与保留行为写出处，agent 提议的保留行为由用户勾选', async () => {
+  const lock = await read(MVP_LOCK)
+  for (const line of ['原话「<用户原文>」（<出处>）', '1. <现有行为原文>（<出处>）']) assert.ok(lock.includes(line), `mvp-lock.md 模板缺少出处：${line}`)
+  assert.match(lock, /agent 认为要保留的行为[^\n]*逐条列出[^\n]*用户勾选的才写入/)
+  assert.match(lock, /「确认」的原话只写用户原文，转达者[^\n]*不写成原话/)
+  for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md']) assert.match((await read(file)).split('\n').find(line => line.includes('**MVP 锁（本仓自加')) ?? '', /agent 提议的保留行为[^\n]*定稿提问中逐条询问/, file)
+})
+
+// mvp-lock-owner-picks-and-estimate D3–D5：写码前估算写入 tasks.md，评审版本不受估算行影响，verify 写估算对比。
+test('MVP 锁：写码前估算写入 tasks.md，verify 写估算对比', async () => {
+  const format = '`写码前估算：文件 <X> 个，行数 <Y> 行（YYYY-MM-DD 首次 apply）`'
+  for (const file of [MVP_LOCK, 'skills/openspec-apply-change/SKILL.md', 'claude/commands/opsx/apply.md']) assert.ok((await read(file)).includes(`基线任务数行的下一行写 ${format}`), `${file} 缺少估算行的写法`)
+  assert.match(await read(`${REVIEW_RULES}/gate-policy.md`), /紧接的下一行符合 `写码前估算：文件 N 个，行数 M 行（YYYY-MM-DD 首次 apply）` 格式时，一并移除/)
+  for (const file of ['skills/openspec-verify-change/SKILL.md', 'claude/commands/opsx/verify.md']) assert.match(await read(file), /\*\*MVP 锁估算对比（本仓自加，不视同 Blocker）\*\*[^\n]*`写码前估算：`[^\n]*\(实际 − 估算\) ÷ 估算[^\n]*不适用：`tasks\.md` 没有写码前估算行[^\n]*不记 CRITICAL，不改变 `Verify-Verdict`/, file)
+})
+
 test('规划膨胀：propose 写首版规模行，update 在 apply 之前超过 2 倍时提示拆分', async () => {
   for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) assert.match(await read(file), /一级标题的下一行写 `首版规模：design\.md <N> 行，任务 <M> 项（YYYY-MM-DD propose）`/, file)
   for (const file of ['skills/openspec-update-change/SKILL.md', 'claude/commands/opsx/update.md']) assert.match(await read(file), /没有基线任务数行、有 `首版规模[^\n]*`design\.md` 行数[^\n]*checkbox 数[^\n]*大于首版的 2 倍[^\n]*同一弹窗/, file)
@@ -1371,6 +1388,13 @@ test('quality 条件来源：Standards 违反项目约定的两类 Minor 可以�
 test('quality 条件阻断：只有来自 Major 的条件视同 Blocker，列为条件的 Minor 只询问、不阻断归档', async () => {
   for (const file of [DUAL_AXIS_RULES, QUALITY_SKILL, QUALITY_COMMAND]) assert.match(await read(file), /来自 Major 的[^\n]*视同 Blocker[^\n]*来自 Minor 的条件只询问[^\n]*不阻断归档/, file)
   assert.match(await read('skills/openspec-code-quality/roles/spec-fidelity.md'), /把 Minor 列为条件时，在结论段写出该 finding ID/)
+})
+
+// list-rule-locations-in-proposal D1、D2：propose 与 ff 写「涉及的位置」表，Spec Fidelity 按表核对。
+test('涉及的位置：propose 的 3 个副本要求写表，Spec Fidelity 按表核对', async () => {
+  for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) assert.match(await read(file), /要改现有规则时，在 What Changes 之下写「涉及的位置」小节：[^\n]*`git grep`[^\n]*文档、命令副本、脚本、hook、测试与主规格[^\n]*`位置 \| 内容 \| 建议`[^\n]*「位置」写 `文件:行号`，「内容」写原文摘要[^\n]*「本次改：」或「不改：<理由>」[^\n]*定稿提问逐处列出建议[^\n]*「无：本变更不改现有规则」/, file)
+  assert.match(await read(SPEC_FIDELITY_ROLE), /### 7\. 涉及的位置\n\n[^\n]*标「本次改」[^\n]*固定基线 diff[^\n]*标「不改」[^\n]*理由[^\n]*没有该表时不核对/)
+  assert.match((await read(DUAL_AXIS_RULES)).split('\n').find(line => line.startsWith('| 审查范围 |')) ?? '', /「涉及的位置」表中标「本次改」却没有修改的位置/)
 })
 
 test('quality 根因类别：共用规则定义判据，并按 ID 跨轮保留类别', async () => {
