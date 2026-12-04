@@ -14,7 +14,7 @@
 |---|---|---|
 | 回答的问题 | 代码本身写得合不合格 | 实现是否忠实于 proposal / design / specs / tasks |
 | 输入 | 固定基线 diff + 项目约定（`CLAUDE.md`、既有代码风格） | 固定基线 diff + `proposal.md` / `design.md` / `specs/**` / `tasks.md`（含 `Seam:` 行）/ `evidence/` |
-| 审查范围 | 重复与应复用未复用、可读性、死代码、复杂度热点、测试可维护性、项目约定 | 缺失的 requirement、未覆盖的 scenario、勾选了但没实现的任务、范围外行为、偏离 `design.md` 已记录的决策、未按声明 Seam 测试 、proposal「涉及的位置」表中标「本次改」却没有修改的位置 |
+| 审查范围 | 重复与应复用未复用、可读性、死代码、复杂度热点、测试可维护性、项目约定 | 缺失的 requirement、未覆盖的 scenario、勾选了但没实现的任务、范围外行为、偏离 `design.md` 已记录的决策、未按声明 Seam 测试、proposal「涉及的位置」表中标「本次改」却没有修改的位置、标「不改」却没有理由的位置 |
 | 不审什么 | 不重审 Technical Review 已审的架构 / 并发 / 性能 / 数据库 / 安全方案；不判断需求是否实现正确；不为「另一种架构也行」开 finding | 不评代码风格与可读性；不重新评判方案优劣（那是 Technical Review 的职责） |
 | finding 前缀 | `STD-` | `SPEC-` |
 | 角色提示词 | `roles/standards.md` | `roles/spec-fidelity.md` |
@@ -126,7 +126,7 @@ node <GATE> baseline <changeRoot> [--base <变更起点 commit>]
 
 finding 字段、五条硬规则与维度结论**完全沿用** `../openspec-technical-review/shared/finding-format.md`，此处只规定本评审的差异：
 
-- `位置` 必须写成 `文件路径:行号`（可带行号区间 `:12-20`）。Spec Fidelity 报告「缺失实现」时，指向 spec / design / tasks 中对应需求所在行。**无法定位到行的 finding 不得提交**。
+- `位置` 必须写成 `文件路径:行号`（可带行号区间 `:12-20`）。Spec Fidelity 报告「缺失实现」时，指向 spec / design / tasks 中对应需求所在行。例外：位置表 finding 指向 `proposal.md` 中的对应表行。**无法定位到行的 finding 不得提交**。
 - 「触发场景」对 Standards 放宽为维护场景（如「下次改这段折扣规则要同步改 3 处，漏一处就两套算法并存」），但仍须具体到「改什么会漏什么」。
 - **Blocker 必须引用下文「Blocker 判据」**：「触发场景」以判据编号开头（如 `[B4] 正常输入下…`），「建议修复」写出证明修复的测试或 Seam。
 - 结论行必须单独成行，只写一个取值。
