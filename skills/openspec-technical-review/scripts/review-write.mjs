@@ -92,7 +92,7 @@ function specPaths(root, rel = 'specs') {
     return [path]
   }).sort()
 }
-/** 按评审规则排除首次实施基线及顶层勾选，不处理围栏内的示例。 */
+/** 按评审规则排除首次实施基线、紧接基线行且符合格式的写码前估算行及顶层勾选，不处理围栏内的示例。 */
 function taskContent(text) {
   if (text === null) return null
   const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? []

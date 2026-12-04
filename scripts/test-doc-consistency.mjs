@@ -612,7 +612,7 @@ test('MVP 锁：mvp-lock.md 定义模板、写入前对比与询问，各 skill 
   assert.match(lock, /原地修改一行计 2 行/)
   assert.match(lock, /`\+<A>\/−<B>`[^\n]*A \+ B/)
   assert.match(lock, /1\.5 倍[^\n]*向上取整/)
-  assert.match(lock.split('\n').find(line => line.startsWith('| apply |')) ?? '', /首个任务写代码之前[^|]*估算全部未勾选任务/, 'mvp-lock.md 的 apply 行缺少首个任务之前的估算')
+  assert.match(lock.split('\n').find(line => line.startsWith('| apply |')) ?? '', /首个任务写代码之前[^|]*估算全部未勾选任务[^|]*加上累计改动[^|]*对比[^|]*同一估算值写入/, 'mvp-lock.md 的对比与写入须使用同一份累计估算')
   for (const file of MVP_LOCK_REFERRERS) {
     const text = await read(file)
     assert.match(text, /mvp-lock\.md/, `${file} 没有引用 mvp-lock.md`)
@@ -636,8 +636,30 @@ test('MVP 锁：原话与保留行为写出处，agent 提议的保留行为由�
 test('MVP 锁：写码前估算写入 tasks.md，verify 写估算对比', async () => {
   const format = '`写码前估算：文件 <X> 个，行数 <Y> 行（YYYY-MM-DD 首次 apply）`'
   for (const file of [MVP_LOCK, 'skills/openspec-apply-change/SKILL.md', 'claude/commands/opsx/apply.md']) assert.ok((await read(file)).includes(`基线任务数行的下一行写 ${format}`), `${file} 缺少估算行的写法`)
+  for (const file of ['skills/openspec-apply-change/SKILL.md', 'claude/commands/opsx/apply.md']) {
+    assert.match(await read(file), /首个任务写代码之前[^\n]*估算全部未勾选任务[^\n]*加上累计改动[^\n]*对比[^\n]*同一估算值[^\n]*`写码前估算：/, file)
+  }
   assert.match(await read(`${REVIEW_RULES}/gate-policy.md`), /紧接的下一行符合 `写码前估算：文件 N 个，行数 M 行（YYYY-MM-DD 首次 apply）` 格式时，一并移除/)
   for (const file of ['skills/openspec-verify-change/SKILL.md', 'claude/commands/opsx/verify.md']) assert.match(await read(file), /\*\*MVP 锁估算对比（本仓自加，不视同 Blocker）\*\*[^\n]*`写码前估算：`[^\n]*\(实际 − 估算\) ÷ 估算[^\n]*不适用：`tasks\.md` 没有写码前估算行[^\n]*不记 CRITICAL，不改变 `Verify-Verdict`/, file)
+})
+
+test('MVP 锁：verify 没有锁时不写估算对比小节', async () => {
+  const noLock = /没有 MVP 锁时不写[。；]/
+  for (const file of ['skills/openspec-verify-change/SKILL.md', 'claude/commands/opsx/verify.md']) {
+    const comparison = (await read(file)).split('\n').find(line => line.trimStart().startsWith('**MVP 锁估算对比（')) ?? ''
+    assert.match(comparison, noLock, file)
+    // 只匹配对比段正文不够：移除这一分支后，同一断言必须不再匹配。
+    assert.doesNotMatch(comparison.replace('没有 MVP 锁时不写。', ''), noLock, file)
+  }
+})
+
+test('MVP 锁：未提出且未勾选保留行为时写「无」', async () => {
+  const empty = /用户没有提出也没有勾选时写「无」[。；]/
+  const retention = (await read(MVP_LOCK)).split('\n').find(line => line.startsWith('- 「保留行为」只写')) ?? ''
+  assert.match(retention, empty)
+  for (const clause of ['没有提出也', '也没有勾选', '写「无」']) {
+    assert.doesNotMatch(retention.replace(clause, ''), empty)
+  }
 })
 
 test('规划膨胀：propose 写首版规模行，update 在 apply 之前超过 2 倍时提示拆分', async () => {
@@ -1411,6 +1433,21 @@ test('涉及的位置：propose 的 3 个副本要求写表，Spec Fidelity 按�
   for (const file of ['skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md']) assert.match(await read(file), /要改现有规则时，在 What Changes 之下写「涉及的位置」小节：[^\n]*`git grep`[^\n]*文档、命令副本、脚本、hook、测试与主规格[^\n]*`位置 \| 内容 \| 建议`[^\n]*「位置」写 `文件:行号`，「内容」写原文摘要[^\n]*「本次改：」或「不改：<理由>」[^\n]*定稿提问逐处列出建议[^\n]*「无：本变更不改现有规则」/, file)
   assert.match(await read(SPEC_FIDELITY_ROLE), /### 7\. 涉及的位置\n\n[^\n]*标「本次改」[^\n]*固定基线 diff[^\n]*标「不改」[^\n]*理由[^\n]*没有该表时不核对/)
   assert.match((await read(DUAL_AXIS_RULES)).split('\n').find(line => line.startsWith('| 审查范围 |')) ?? '', /「涉及的位置」表中标「本次改」却没有修改的位置/)
+})
+
+test('涉及的位置：两类表行问题都报告并指向 proposal 表行', async () => {
+  const role = await read(SPEC_FIDELITY_ROLE)
+  const rules = await read(DUAL_AXIS_RULES)
+  const review = role.split('### 7. 涉及的位置\n')[1]?.split('\n## ')[0] ?? ''
+  // 两类触发共用表行位置。只要求查看理由、不要求报告时，本断言失败。
+  assert.match(review, /标「本次改」却没有修改，或标「不改」却没有理由 → finding，位置指向 `proposal\.md` 中的对应表行/)
+  assert.match(review, /标「不改」且有理由时，不因该行报告 finding。没有该表时不核对，不报告 finding/)
+  assert.match(review, /级别与根因类别按现行判据/)
+  assert.match(role, /偏离类 finding 指向实现代码行；\*\*缺失类\*\* finding[^\n]*指向 spec \/ design \/ tasks[^\n]*位置表 finding 按第 7 项定位/)
+  assert.match(sectionBody(rules, '原始报告骨架'), /缺失实现[^\n]*指向 spec \/ design \/ tasks[^\n]*位置表 finding 指向 `proposal\.md` 中的对应表行/)
+  const scope = rules.split('\n').find(line => line.startsWith('| 审查范围 |')) ?? ''
+  assert.match(scope, /标「本次改」却没有修改的位置、标「不改」却没有理由的位置/)
+  assert.match(scope, /未按声明 Seam 测试、proposal/)
 })
 
 test('quality 根因类别：共用规则定义判据，并按 ID 跨轮保留类别', async () => {
