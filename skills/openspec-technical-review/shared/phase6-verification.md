@@ -43,7 +43,7 @@ Phase 6 的 Coherence 维度（`/opsx:verify` 的三维校验之一）就是交�
 
 归档前只预览差异并取得确认，不写主规格。`sync: {choice: "sync", delta, files}` 中，`delta` 是 `specs/` 下全部增量文件的相对路径与原始 SHA-256；`files` 以 `<能力>/spec.md` 为键，值是 `before`（写前原始 SHA-256，缺失为 `null`）、`target`（已确认目标 SHA-256）及 `content`（目标正文）。跳过用 `choice: "skip"` 与用户理由 `reason`，不需同步用 `choice: "not-needed"`。
 
-最后复核通过后，归档入口移动前原子写 `archive-sync.md`，用本次选择替换失败批次的记录。记录失败不移动；移动失败不写主规格，重试重新确认。只有随目录成功移动的记录授权同步。移动成功并释放保护后执行 `node <WRITE> resume-sync <archivedRoot>`，stdin 传 `{}`。续办不重复移动或外部步骤。
+最后复核通过后，归档入口移动前原子写 `archive-sync.md`，用本次选择替换失败批次的记录。`not-needed` 且此前没有记录时可以直接移动。记录失败不移动。移动失败不写主规格，重试重新确认。只有随目录成功移动且 `choice` 为 `sync` 的记录授权同步。仅在 `choice` 为 `sync` 时，移动成功并释放保护后执行 `node <WRITE> resume-sync <archivedRoot>`，stdin 传 `{}`。续办不重复移动或外部步骤。
 
 续办核对归档增量，跳过已达目标的文件，只替换仍为写前版本的文件。冲突拒绝覆写；释放保护后重新预览和确认，以 `replacement`（新同步方案）和 `expectedRecord`（原记录的原始 SHA-256）重试。中断保留归档与待补记录；全部达到目标才记 `synced`。
 

@@ -11,6 +11,8 @@
 | C-R4.1 模糊词 | 不用不可度量的词，写出具体数值、条件或对象 | 告警 |
 | 其他写作规则 | 短句、一句一个指令、主动语态等，按 `shared/ste-rules.md` 生成，不检查 | — |
 
+`openspec/ste.yaml` 的 `block_vocabulary` 和 `block_vague` 只为 `check`、`text` 配置阻断级别。对话回复使用上表的级别。
+
 ## 引用旧词
 
 - 引用用户原话：用 markdown 引用块（`>` 开头的行），检查跳过引用块。
@@ -21,5 +23,5 @@
 
 | agent | 回复约束 | 产物约束 |
 |---|---|---|
-| Claude Code | 本规则 + Stop hook（`ste-lint.mjs reply-hook`）阻断禁用别名，最多重试 1 次 | `ste-lint.mjs check` 在四个卡点阻断 |
+| Claude Code | 本规则 + Stop hook（`ste-lint.mjs reply-hook`）阻断禁用别名，最多重试 1 次 | `ste-lint.mjs check` 在四个卡点按产物级别检查 |
 | Codex CLI、opencode、Cursor 等 | **只有本规则约束，没有回复阻断** | 同上，产物检查是后备 |

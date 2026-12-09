@@ -14,6 +14,8 @@ Enter explore mode. Think deeply. Visualize freely. Follow the conversation wher
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store <id>` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`). Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
+**主规格模式（本仓自加）**：按 skill `openspec-technical-review` 的 `shared/specs-mode.md` 读取 `specs_mode`。在 `local` 模式下，从当前实现仓代码核实现行行为。`openspec/specs/` 不作为现行基线。
+
 **Input**: The argument after `/opsx:explore` is whatever the user wants to think about. Could be:
 - A vague idea: "real-time collaboration"
 - A specific problem: "the auth system is getting unwieldy"
@@ -140,6 +142,8 @@ If the user mentions a change or you detect one is relevant:
     | Scope changed              | `proposal.md`                | - |
     | New work identified        | `tasks.md`                   | - |
     | Assumption invalidated     | Relevant artifact              | - |
+
+   编写 `design.md` 时，按 skill `openspec-change-overview` 的 `shared/change-model.md` 判断是否需要变更模型。状态变动或流程变动命中时，同时写「可视化判定」小节与 `change-model` 代码块。两项均未命中时省略代码块，可省略小节。
 
    Example offers:
    - "That's a design decision. Capture it in design.md?"

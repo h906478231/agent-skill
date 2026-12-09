@@ -1,16 +1,16 @@
 ---
 name: openspec-ste
-description: OpenSpec STE 检查（中文 Simplified Technical English）。以 ASD-STE100 Issue 9 为骨架的中文写作规则、自编通用受控词表与模糊词清单，加上确定性检查脚本 ste-lint.mjs：在 propose、update、apply、verify 四个卡点检查变更产物中的禁用别名（CONTEXT.md `_Avoid_`）、非受控通用词与模糊词并阻断，句长等启发式规则只告警；提供 text 子命令检查纯文本；提供 Claude Code Stop hook 阻断对话回复中的禁用别名。用于让产物与对话回复做到一词一义、表述可度量。
+description: OpenSpec STE 检查（中文 Simplified Technical English）。以 ASD-STE100 Issue 9 为骨架的中文写作规则、自编通用受控词表与模糊词清单。确定性检查脚本 ste-lint.mjs 在 propose、update、apply、verify 四个卡点检查变更产物，默认只阻断 CONTEXT.md 的禁用别名（`_Avoid_`）。非受控通用词与模糊词默认告警，可由项目分别设为阻断。提供 text 子命令检查纯文本，以及 Claude Code Stop hook 阻断对话回复中的禁用别名。
 ---
 
 # OpenSpec STE 检查
 
 ## 定位
 
-开发者阅读 AI 产出的方案时，同一概念出现多种叫法、表述含「适当」这类不可度量的词，会误读方案边界。本 skill 把 ASD-STE100 的写作规则改写为中文（保留原规则编号），并用确定性脚本在 OpenSpec 四个卡点机械拦截：
+开发者阅读 AI 产出的方案时，同一概念出现多种叫法、表述含「适当」这类不可度量的词，会误读方案边界。本 skill 把 ASD-STE100 的写作规则改写为中文（保留原规则编号），并用确定性脚本在 OpenSpec 四个卡点检查这些规则。
 
-- **禁用别名**：CONTEXT.md 中术语 `_Avoid_` 列出的其他叫法（ADR-0003）。
-- **非受控通用词、模糊词**：随 skill 内置的通用受控词表与模糊词清单（ADR-0005）。
+- **禁用别名**（阻断）。按 CONTEXT.md 中术语 `_Avoid_` 列出的其他叫法检查（ADR-0003）。
+- **非受控通用词、模糊词**（默认告警）。按内置词表检查，项目可单独启用对应的阻断开关（ADR-0005）。
 - **启发式规则**：名词串、被动语态、句长、程序步骤、安全提示，只告警。
 
 ## 资产结构
@@ -73,9 +73,11 @@ node <STE> config-snippet                       # 由规则表生成 openspec/co
 
 ## 项目覆盖：openspec/ste.yaml
 
-内置 `shared/vocabulary.yaml` 是默认值。项目在 `openspec/ste.yaml` 中增删条目、覆盖阈值：
+内置 `shared/vocabulary.yaml` 提供词表和阈值的默认值。项目可在 `openspec/ste.yaml` 中增删条目、覆盖阈值和配置 `check`、`text` 的阻断级别。
 
 ```yaml
+block_vocabulary: true
+block_vague: false
 vocabulary:
   add:
     - { word: 下发, replacement: 发送, exceptions: [下发量] }
@@ -87,8 +89,9 @@ thresholds:
   descriptive: 50
 ```
 
-- 顶层只允许 `version`、`vocabulary`、`vague`、`thresholds`；`add` 中与默认值同名的条目覆盖默认值。
-- 词至少 2 个字；阈值为正整数。文件不是合法 YAML 或不符合格式时退出码 `2`，不静默回退到默认值。
+- 顶层允许 `version`、`vocabulary`、`vague`、`thresholds`、`block_vocabulary`、`block_vague`。`add` 中与默认值同名的条目覆盖默认值。
+- 两个开关均为可选的 YAML 布尔值，默认 `false`。`block_vocabulary: true` 使 `C-R1.1` 阻断，`block_vague: true` 使 `C-R4.1` 阻断。
+- 词至少 2 个字，阈值为正整数。YAML 无法解析或配置不符合格式时，`check` 和 `text` 返回退出码 `2`。
 
 ## config.yaml 规则注入
 

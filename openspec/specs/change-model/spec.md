@@ -61,14 +61,18 @@ A scenario reference SHALL have the form `<capability>/<scenario name>`, where `
 
 ### Requirement: design.md SHALL contain a visualization decision section
 
-When a change has `design.md`, it SHALL contain a section titled `可视化判定`. The section SHALL state for state changes and for flow changes whether the condition is hit, and SHALL name the machine or flow IDs that cover each hit. When the change has no `design.md`, the section is not required.
+When `design.md` contains a `change-model` fenced code block, it SHALL also contain a section titled `可视化判定` that states for state changes and for flow changes whether the condition is hit, and SHALL name the machine or flow IDs that cover each hit. When `design.md` contains no `change-model` code block and no `可视化判定` section, the check SHALL treat the change model as not applicable and exit with code 0. When `design.md` contains a `可视化判定` section that declares a hit, a matching `change-model` code block SHALL exist. When the change has no `design.md`, the section is not required.
 
-#### Scenario: Missing section
-- **WHEN** `design.md` exists and has no `可视化判定` section
+#### Scenario: Neither change-model block nor section exists
+- **WHEN** `design.md` exists and contains neither a `change-model` code block nor a `可视化判定` section
+- **THEN** the check exits with code 0 with an empty `blocking` list
+
+#### Scenario: Change-model block without visualization section
+- **WHEN** `design.md` contains a `change-model` code block and has no `可视化判定` section
 - **THEN** the check exits with code 1 and reports rule 5
 
 #### Scenario: Declared hit without a model
-- **WHEN** the section declares a state-change hit for `order-status` and the change model has no machine `order-status`
+- **WHEN** `design.md` contains a `可视化判定` section that declares a state-change hit for `order-status` and has no machine `order-status`
 - **THEN** the check exits with code 1 and reports rule 5
 
 #### Scenario: No design.md

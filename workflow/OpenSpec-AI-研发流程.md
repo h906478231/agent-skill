@@ -173,7 +173,7 @@
 | `/opsx:apply <change>` | `openspec-apply-change` | Phase 5：代码实施；卡点③：签字校验 + STE + 变更模型检查 |
 | `/opsx:quality <change>` | `openspec-code-quality` | Phase 5.5：双轴独立评审 |
 | `/opsx:verify <change>` | `openspec-verify-change` | Phase 6：验证；卡点④：STE + 变更模型检查 |
-| `/opsx:sync <change>` | `openspec-sync-specs` | delta spec 同步到主 spec（archive 会调用） |
+| `/opsx:sync <change>` | `openspec-sync-specs` | 独立同步增量规格到主规格 |
 | `/opsx:archive <change>` | `openspec-archive-change` | 变更归档 |
 | `/opsx:recap [change]` | `openspec-change-recap` | 完成清单：带变更名时为已归档变更补生成或重新生成 `recap.md`；不带参数时按主题打印跨变更总表（archive 归档后自动生成） |
 | `/opsx:explain <change>` | `openspec-finding-explain` | Finding 详细解析（按需生成） |
@@ -261,7 +261,7 @@ Skill(skill: "openspec-explore", args: "user-nickname-field")
 #   → openspec/changes/<change-name>/design.md
 #      ※ 必含「候选方案交叉验证矩阵」（L2/L3：至少2个候选方案 × 四维对比；L0/L1：允许单一方案 + 不选其他方案的理由）
 #      ※ 必含「测试 Seam 决策」区块（L2/L3；从哪些公共边界验证行为）
-#      ※ 必含「可视化判定」小节；状态变动或流程变动命中时写 change-model 代码块
+#      ※ 状态变动或流程变动命中时，同时写「可视化判定」小节和 change-model 代码块
 #        （规则：skills/openspec-change-overview/shared/change-model.md）
 
 # ── 生成产物与任务拆分：垂直切片 + 阻塞 DAG ──────────────
@@ -434,7 +434,7 @@ Skill(skill: "openspec-explore", args: "user-nickname-field")
 # 2. 修正后重跑被拦下的命令（propose / apply / verify）
 ```
 
-- STE 阻断项（禁用别名、非受控通用词、模糊词）的修正方式见 `skills/openspec-ste/shared/gate-check.md`；必须保留旧词时用行内代码或 `<!-- term-allow: 旧词 -->` 豁免
+- STE 默认只阻断禁用别名。项目可在 `openspec/ste.yaml` 中分别启用 `block_vocabulary: true` 和 `block_vague: true`，将非受控通用词和模糊词从告警改为阻断。修正方式见 `skills/openspec-ste/shared/gate-check.md`；必须保留旧词时用行内代码或 `<!-- term-allow: 旧词 -->` 豁免
 - 变更模型阻断项（CM-1～CM-6）的修正方式见 `skills/openspec-change-overview/shared/change-model.md`「6 项检查」；CM-1 不通过时 CM-2、CM-3、CM-4、CM-6 不执行，先修 CM-1
 
 ---
@@ -602,9 +602,9 @@ Phase 6验证时会回溯检查实现是否解决了「底层问题」而非「�
 <details>
 <summary><strong>Q14: design.md 没有状态机，为什么 propose 报变更模型检查不通过？</strong></summary>
 
-**A**: 只要有 design.md，就必须有「可视化判定」小节（CM-5），与变更等级无关。
+**A**: 有流程变动时也要写 `change-model` 代码块，并在「可视化判定」小节声明命中的流程 ID。只要设计里有代码块或小节，检查就会核对格式及两者的一致性（CM-5）。
 
-两条都未命中时写成：
+状态变动和流程变动均未命中时，可以同时省略代码块和小节。已有以下写法也可以通过检查。
 
 ```markdown
 ## 可视化判定
@@ -613,7 +613,7 @@ Phase 6验证时会回溯检查实现是否解决了「底层问题」而非「�
 - 流程变动：未命中（本变更不修改现有流程）
 ```
 
-这时不写 `change-model` 代码块。命中时为每个涉及的状态机或流程写一个条目，格式见 `skills/openspec-change-overview/shared/change-model.md`。
+命中时为每个涉及的状态机或流程写一个条目，格式见 `skills/openspec-change-overview/shared/change-model.md`。
 </details>
 
 ---
@@ -641,7 +641,7 @@ OpenSpec Explore
       │  方案探索（Phase 2）→ design.md（候选方案 + 推荐方案）
       │    ※ 交叉验证 I：候选方案四维对比矩阵（成本/性能/复杂度/风险）
       │    ※ 测试 Seam 决策区块：从哪些公共边界验证行为
-      │    ※ 「可视化判定」小节；状态变动或流程变动命中时写 change-model 代码块
+      │    ※ 状态变动或流程变动命中时，同时写「可视化判定」小节和 change-model 代码块
       ▼
 技术方案确认（design.md 含推荐方案）
       │
@@ -692,7 +692,7 @@ OpenSpec Apply（Phase 5）→ 代码实现（Controller/Service/Repository/SQL/
       │  ※ 交叉验证 III：实现与设计交叉核对（Coherence 一致性校验）
       │  ◆ 卡点④：STE / 变更模型检查的阻断项记为 CRITICAL
       ▼
-OpenSpec Archive → 归档前置阻断 → specs 沉淀能力；评审、证据与讨论产物随变更进 changes/archive/
+OpenSpec Archive → 归档前置阻断 → 按主规格模式决定是否同步；增量规格、评审、证据与讨论产物随变更进 changes/archive/
       │  ※ 归档后生成 recap.md（完成清单，失败不回退归档）
       │  ※ 托管时归档后执行出口动作：提交与合并、推送，每一项经决策卡片确认后由调度脚本执行
 
@@ -713,7 +713,7 @@ OpenSpec Archive → 归档前置阻断 → specs 沉淀能力；评审、证据
 | 讨论回流（grill 查证，按需） | skill `openspec-discussion-sync` | grill 派出的查证子 agent 按五段契约返回，主 agent 逐条落盘或记未采纳；explore 在主会话中讨论，不派子 agent | `discussion-log.md` | 否 |
 | 事实预调研（按需） | `/opsx:research <主题>`、`/opsx:research --task <taskId>` | explore 之前由一个只读子 agent 针对一个主题或云舟任务取证，只写事实，不推荐方案；要讨论的问题写成「带入 explore 讨论」，由 explore 讨论（规则见 `skills/openspec-fact-research/SKILL.md`） | `research.md`（`## F<n>` 小节，事实编号 `F<n>-<m>`） | 否 |
 | Phase 1 需求澄清 | `/opsx:explore` | 明确业务目标、边界、输入输出、数据规模、性能指标、兼容/安全要求；**应用第一性原理分析** | `proposal.md`（含第一性原理分析区块） | 否 |
-| Phase 2 方案探索 | `/opsx:explore` | 讨论实现路径，输出候选方案+优缺点+推荐方案+决策理由；**候选方案四维对比矩阵交叉验证**（L2/L3 至少 2 个方案，L0/L1 允许单一方案 + 不选其他方案的理由）；**确定测试 Seam** | `design.md`（含方案交叉验证矩阵 + 测试 Seam 决策区块 + 「可视化判定」小节；命中时含 `change-model` 代码块） | 否 |
+| Phase 2 方案探索 | `/opsx:explore` | 讨论实现路径，输出候选方案+优缺点+推荐方案+决策理由；**候选方案四维对比矩阵交叉验证**（L2/L3 至少 2 个方案，L0/L1 允许单一方案 + 不选其他方案的理由）；**确定测试 Seam** | `design.md`（含方案交叉验证矩阵与测试 Seam 决策区块。状态变动或流程变动命中时，同时含「可视化判定」小节与 `change-model` 代码块） | 否 |
 | 变更总览（按需） | `/opsx:overview` | 汇成文档地图、端到端流程、字段变更台账、规则条件可追溯矩阵；有变更模型时由脚本渲染前后对比图；由一个子 agent 整体生成，主会话只接收结论 | `overview.md`（派生视图，勿手改）；有变更模型时另生成 `overview.html` | 否 |
 | 任务拆分 | `/opsx:propose`（生成 tasks artifact 时加载切片规则） | tasks.md 按垂直切片 + 阻塞 DAG 组织；发布前四问由用户确认 | `tasks.md`（切片结构，checkbox 兼容） | 否 |
 | 产物检查（四个卡点） | `/opsx:propose`（`/opsx:ff` 同属卡点①）、`/opsx:update`、`/opsx:apply`、`/opsx:verify` 内置 | 先跑 STE 检查，再跑变更模型检查；阻断时 propose / update 修正后重跑，apply 停止，verify 记 CRITICAL | 无独立产物 | 否 |
@@ -724,7 +724,7 @@ OpenSpec Archive → 归档前置阻断 → specs 沉淀能力；评审、证据
 | Phase 5 代码实现 | `/opsx:apply` | 开始前通过签字校验、STE 检查、变更模型检查；按已评审通过的设计实现，不重新设计；**按切片实施 + TDD 纪律**；**证据先于勾选** | 代码 + `evidence/slice-<id>.md` + `tasks.md` 勾选 | 是 |
 | Phase 5.5 双轴独立评审 | `/opsx:quality` | 同一固定基线并行跑 Standards Review 与 Spec Fidelity Review，汇总按任一轴未闭环 Blocker 阻断；项目配置了 Sonar 时，最后用 SonarScanner 扫描，只处理本次修改行上的问题；MVP 与 L2/L3 必跑，L0/L1 推荐 | `review/standards.md` + `review/spec-fidelity.md` + `review/code-review-summary.md`（+ `review/sonar.md`，配置 Sonar 时） | 否（只报告） |
 | Phase 6 验证 | `/opsx:verify` | 三维校验（含实现与设计一致性）+ 条件核对 + 项目自有测试 + 切片证据与双轴裁决核对 + STE / 变更模型检查；**实现与设计交叉核对** | `verification.md`（校验报告） | 修复项 |
-| 收口 | `/opsx:archive` | 变更归档，能力沉淀进 specs；评审与讨论产物随变更整体归档；关联云舟任务时，归档后经用户确认完成任务 | `openspec/specs/**` + `changes/archive/<name>/` + `changes/archive/<name>/recap.md`（完成清单，归档后生成，失败不回退归档） | 否 |
+| 收口 | `/opsx:archive` | 变更归档，按主规格模式处理同步。评审与讨论产物随变更归档。关联云舟任务时，归档后经用户确认完成任务 | `changes/archive/<name>/` 和归档后生成的 `recap.md`。`tracked` 经确认同步时更新 `openspec/specs/` | 否 |
 | 完成清单（按需） | `/opsx:recap` | 为已归档变更补生成或重新生成完成清单，按新增、修改、删除、修复、没做与遗留列出事项，以实际结果为准；由一个子 agent 生成，主会话只接收结论；不带参数时由脚本按主题打印跨变更总表，不写文件（规则见 `skills/openspec-change-recap/SKILL.md`） | `changes/archive/<name>/recap.md`（派生视图）；跨变更总表只打印 | 否 |
 | 托管（按需，签字之后） | `/opsx:autopilot <变更名>`（`--cancel` 撤回） | 签字后（或分级不需要编码前评审时）把变更交给本机调度脚本，按进度规则依次运行 apply、quality、verify、archive；提问、告警与出口动作（提交与合并、推送）经飞书决策卡片由用户决定，签字仍在会话中手写（规则见 `skills/openspec-autopilot/SKILL.md`） | `decisions/autopilot.json` + `decisions/D-<编号>.json`（托管记录与托管决策，随变更归档） | 是（由各阶段 skill 修改） |
 | 讲解视频（按需，不进默认流程） | `/opsx:video` | 为含变更模型的变更选一个主题编写分镜，人工签署后渲染配音与中文字幕 | `video/storyboard.md` + `video/explainer.srt`；`video/media/` 不进 git | 否 |
@@ -734,6 +734,19 @@ OpenSpec Archive → 归档前置阻断 → specs 沉淀能力；评审、证据
 > 同一检出同一时间只实现一个变更（apply 到 archive 之间），grill、explore、propose、update、review 可以几个变更同时进行。`/opsx:progress` 发现两个以上变更已开始实现时输出提示，不阻断。已暂缓的历史变更仍列在 `implementing` 中，但不计入提示，也不阻止其他变更进入托管；它的托管批次、运行锁与未完成核对仍阻止托管。原因与要并行实现时的做法见 `phases.md`「同一检出只实现一个变更」。
 
 > 表中标「按需」的环节（Grill 访谈、讨论回流、变更总览、完成清单、讲解视频）只在触发条件命中时运行，**不进入每次变更的默认路径**。默认路径是：explore → propose → 分级判定 → （纳入范围时）review + 人工签字 → apply → quality → verify → archive。
+
+## 主规格模式
+
+在规划仓的 `openspec/config.yaml` 中设置顶层键 `specs_mode`。配置文件或该键缺失时使用 `tracked`。读到无效值时报告配置路径和该值，停止当前命令。
+
+- `tracked`（缺省）沿用现有主规格基线。归档有增量规格的变更时先预览主规格差异。选择同步时，目录移动成功后再同步。
+- `local` 适用于主规格只保存在本地的仓库。探索、事实预调研、提案与快进从当前实现仓的代码取证，`openspec/specs/` 不作为现行基线。归档保留增量规格，跳过主规格差异比较与同步询问，不写主规格。归档摘要记录「不需同步（`specs_mode: local`）」。
+
+启用本地模式时，在配置文件中加入这一行。 [主规格模式规则](../skills/openspec-technical-review/shared/specs-mode.md)
+
+```yaml
+specs_mode: local
+```
 
 ---
 
@@ -863,14 +876,14 @@ Phase 2 除方案矩阵外，必须确定**从哪些公共边界（Seam）验证
 
 规则唯一事实源：`skills/openspec-explore/shared/seam-decisions.md`。
 
-### design.md 还必须包含：可视化判定小节与变更模型
+### 何时在 design.md 写变更模型
 
-design.md 存在时，必须有「可视化判定」小节，逐条声明「状态变动」「流程变动」是否命中。判定不依赖变更等级。
+按「状态变动」和「流程变动」两项判定是否编写变更模型。判定不依赖变更等级。
 
-- **命中**：为每个涉及的状态机或流程在 `change-model` 代码块中写一个条目，标出新增 / 修改 / 删除；修改项必须写旧值，新增和修改的迁移、步骤必须引用 spec 中的 Scenario
-- **两条都未命中**：不写 `change-model` 代码块
-- **派生产物**：`/opsx:overview` 由变更模型生成 Mermaid 对比图与 `overview.html`；`/opsx:video` 的分镜只引用变更模型中的元素 ID
-- **检查**：四个卡点运行 6 项检查（CM-1～CM-6），全部阻断
+- 任一项命中时，在「可视化判定」小节声明两项是否命中，在 `change-model` 代码块中为每个涉及的状态机或流程写一个条目。修改项写旧值，新增和修改的迁移、步骤引用 spec 中的 Scenario。
+- 两项均未命中时省略代码块，可省略小节。
+- `/opsx:overview` 由变更模型生成 Mermaid 对比图与 `overview.html`。`/opsx:video` 的分镜只引用变更模型中的元素 ID。
+- 四个卡点均调用检查。两者都缺失时退出码为 `0`，只保留小节时检查 `CM-5`，有代码块时执行 6 项检查（CM-1～CM-6）。
 
 规则唯一事实源：`skills/openspec-change-overview/shared/change-model.md`；设计取舍见 `docs/adr/0004-change-model-as-diagram-source.md`。
 
@@ -976,7 +989,7 @@ finding 的 10 个字段、五条硬规则与「建议修复」的写法由 `ski
 
 先排除实质 Blocker 和其他打回原因，再让用户处理开放 Major；处理和核对完成前，保持 `BLOCKED`，不写定稿轮。条件状态、处理选项、推荐项和提问方式以 [门禁规则第 1、5 节](../skills/openspec-technical-review/shared/gate-policy.md) 为准。
 
-修复经一次 `/opsx:update` 落到任务或 `<文件>:<行号>`；其他决定按对应有效处理记录核对。放宽运行假设时先全量重审，措辞与用户选择的收窄不重走（方向判据见[运行假设](../skills/openspec-explore/shared/operating-assumptions.md)）。apply 不补写条件；verify 核对当前记录，归档在同一次写入保护内复核报告版本和对应实现指纹。移动后才按确认同步主规格。
+修复经一次 `/opsx:update` 落到任务或 `<文件>:<行号>`；其他决定按对应有效处理记录核对。放宽运行假设时先全量重审，措辞与用户选择的收窄不重走（方向判据见[运行假设](../skills/openspec-explore/shared/operating-assumptions.md)）。apply 不补写条件；verify 核对当前记录，归档在同一次写入保护内复核报告版本和对应实现指纹。`tracked` 下选择同步时，移动后才按确认同步主规格。
 
 ---
 

@@ -2,7 +2,7 @@
 
 > 完成清单 `recap.md` 是一个已归档变更的单页文件，回答「这个变更交付了什么、没有交付什么」。它是派生视图，可以重新生成。
 > 编写方：`/opsx:archive` 第 7 步与 `/opsx:recap <变更名>`，由一个子 agent 生成（`../SKILL.md`）。检查方：`recap.mjs check`。读取方：`recap.mjs list`（跨变更总表，只读头部字段）。
-> 脚本 `<RECAP>` = `../scripts/recap.mjs`（相对本文件）；其他 skill 用 `../openspec-change-recap/scripts/recap.mjs` 解析，读不到时 Glob 搜 `**/openspec-change-recap/scripts/recap.mjs`。运行需 Node.js ≥ 16，不需要 `npm install`。
+> 脚本 `<RECAP>` = `../scripts/recap.mjs`（相对本文件）；其他 skill 用 `<SKILL_DIR>/../openspec-change-recap/scripts/recap.mjs` 解析，读不到时 Glob 搜 `**/openspec-change-recap/scripts/recap.mjs`。运行需 Node.js ≥ 16，不需要 `npm install`。
 
 ## 文件格式
 

@@ -853,3 +853,133 @@ test('真实仓库在隔离 HOME 中预览、安装、核验且不修改开发�
     assert.equal(fs.readFileSync(join(f.dest, 'skills', name, 'SKILL.md'), 'utf8'), fs.readFileSync(join(actualRepo, 'skills', name, 'SKILL.md'), 'utf8'))
   }
 })
+
+test('pack-skill：显式打包可选 Grill 门禁并保留普通 skill 的默认打包', t => {
+  const f = fixture(t)
+  const pack = join(f.repo, 'scripts/pack-skill.sh')
+  const optional = 'openspec-grill-policy'
+  fs.cpSync(new URL('./pack-skill.sh', import.meta.url), pack)
+  fs.cpSync(new URL('../optional/openspec-grill-policy/', import.meta.url), join(f.repo, 'optional', optional), { recursive: true })
+  f.write(join(f.repo, 'optional/demo/SKILL.md'), '# Optional demo\n')
+
+  const run = args => spawnSync('bash', [pack, ...args], { cwd: f.root, encoding: 'utf8' })
+  const tar = args => spawnSync('tar', args, { encoding: 'utf8' })
+  const output = join(f.root, 'offline packages')
+  success(run([optional, '-o', output]))
+  const archive = tar(['-tzf', join(output, optional + '.tar.gz')])
+  success(archive)
+  const members = archive.stdout.trim().split('\n')
+  for (const asset of ['SKILL.md', 'grill-policy.yml', 'templates/grill-discussion-log-template.md']) {
+    assert.ok(members.includes(optional + '/' + optional + '/' + asset), asset)
+  }
+
+  success(run(['demo']))
+  const defaultSkill = tar(['-xOzf', join(f.repo, 'dist/demo.tar.gz'), 'demo/demo/SKILL.md'])
+  success(defaultSkill)
+  assert.equal(defaultSkill.stdout, '# Demo\n')
+})
+
+test('verify-references：可选 Grill 门禁的跨目录引用可达，断链定位到来源文件', t => {
+  const f = fixture(t)
+  const verify = join(f.repo, 'scripts/verify-references.mjs')
+  const source = 'optional/openspec-grill-policy/SKILL.md'
+  const reference = 'openspec-technical-review/shared/gate-levels.md'
+  const missing = 'openspec-technical-review/shared/quality-missing-gate-levels.md'
+  const markdown = fs.readFileSync(new URL('../' + source, import.meta.url), 'utf8')
+  assert.ok(markdown.includes(reference))
+  fs.cpSync(new URL('./verify-references.mjs', import.meta.url), verify)
+  f.write(join(f.repo, 'skills', reference), '# 分级规则\n')
+  f.write(join(f.repo, source), markdown)
+
+  const run = () => spawnSync(process.execPath, [verify], { cwd: f.root, encoding: 'utf8' })
+  const valid = run()
+  success(valid)
+  f.write(join(f.repo, source), markdown.replace(reference, missing))
+  const broken = run()
+  assert.equal(broken.status, 1, broken.stdout + broken.stderr)
+  assert.ok(broken.stdout.includes(source + ' → ' + missing), broken.stdout)
+  assert.match(valid.stdout, /全部 1 条引用可达/)
+})
+
+test('verify-references：仓库根的同名脚本不能掩盖技能内的相对断链', t => {
+  const f = fixture(t)
+  const verify = join(f.repo, 'scripts/verify-references.mjs')
+  const source = 'skills/demo/shared/rules.md'
+  const reference = '../scripts/verify-references.mjs'
+  fs.cpSync(new URL('./verify-references.mjs', import.meta.url), verify)
+  f.write(join(f.repo, source), 'See `' + reference + '`.\n')
+
+  const run = () => spawnSync(process.execPath, [verify], { cwd: f.root, encoding: 'utf8' })
+  const broken = run()
+  assert.equal(broken.status, 1, broken.stdout + broken.stderr)
+  assert.ok(broken.stdout.includes(source + ' → ' + reference), broken.stdout)
+
+  f.write(join(f.repo, 'skills/demo/scripts/verify-references.mjs'), 'export {}\n')
+  const valid = run()
+  success(valid)
+  assert.match(valid.stdout, /全部 1 条引用可达/)
+})
+
+for (const [reference, fallback, target] of [
+  ['./scripts/example.mjs', 'skills/demo/scripts/example.mjs', 'skills/demo/shared/scripts/example.mjs'],
+  ['../../scripts/verify-references.mjs', 'scripts/verify-references.mjs', 'skills/scripts/verify-references.mjs'],
+]) {
+  test('verify-references：显式相对引用 ' + reference + ' 仅按来源目录定位', t => {
+    const f = fixture(t)
+    const verify = join(f.repo, 'scripts/verify-references.mjs')
+    const source = 'skills/demo/shared/rules.md'
+    fs.cpSync(new URL('./verify-references.mjs', import.meta.url), verify)
+    if (join(f.repo, fallback) !== verify) f.write(join(f.repo, fallback), 'export {}\n')
+    f.write(join(f.repo, source), 'See `' + reference + '`.\n')
+
+    const run = () => spawnSync(process.execPath, [verify], { cwd: f.root, encoding: 'utf8' })
+    const broken = run()
+    f.write(join(f.repo, target), 'export {}\n')
+    const valid = run()
+
+    assert.equal(broken.status, 1, broken.stdout + broken.stderr)
+    assert.ok(broken.stdout.includes(source + ' → ' + reference), broken.stdout)
+    success(valid)
+    assert.match(valid.stdout, /全部 1 条引用可达/)
+  })
+}
+
+test('verify-references：从技能资产目录解析的合法跨技能相对引用仍可达', t => {
+  const f = fixture(t)
+  const verify = join(f.repo, 'scripts/verify-references.mjs')
+  fs.cpSync(new URL('./verify-references.mjs', import.meta.url), verify)
+  f.write(join(f.repo, 'skills/demo/shared/rules.md'), [
+    'See `../../sibling/shared/guide.md`.',
+    'See `<SKILL_DIR>/../sibling/shared/guide.md`.',
+    '',
+  ].join('\n'))
+  f.write(join(f.repo, 'skills/sibling/shared/guide.md'), '# Guide\n')
+
+  const result = spawnSync(process.execPath, [verify], { cwd: f.root, encoding: 'utf8' })
+  success(result)
+  assert.match(result.stdout, /全部 2 条引用可达/)
+})
+
+for (const base of ['../../../', '<SKILL_DIR>/../../']) {
+  test('verify-references：保留多层路径的入口 ' + base + ' 和完整引用', t => {
+    const f = fixture(t)
+    const verify = join(f.repo, 'scripts/verify-references.mjs')
+    const source = 'optional/demo/shared/rules.md'
+    const asset = 'openspec-technical-review/shared/gate-levels.md'
+    fs.cpSync(new URL('./verify-references.mjs', import.meta.url), verify)
+    f.write(join(f.repo, 'skills', asset), '# Gates\n')
+
+    const run = directory => {
+      const ref = base + directory + '/' + asset
+      f.write(join(f.repo, source), 'See `' + ref + '`.\n')
+      return { ref, result: spawnSync(process.execPath, [verify], { cwd: f.root, encoding: 'utf8' }) }
+    }
+    const broken = run('skils')
+    const valid = run('skills')
+    assert.equal(broken.result.status, 1, broken.result.stdout + broken.result.stderr)
+    assert.ok(broken.result.stdout.includes(source + ' → ' + broken.ref), broken.result.stdout)
+    assert.ok(broken.result.stdout.includes('skils/' + asset), broken.result.stdout)
+    success(valid.result)
+    assert.match(valid.result.stdout, /全部 1 条引用可达/)
+  })
+}

@@ -68,6 +68,6 @@ lokra 的 `grill-{checklist,system-usage,integration-plan}.md` 已删除，内�
 
 ## 相关
 
-- `../../skills/openspec-grill-policy/SKILL.md`
+- `../../optional/openspec-grill-policy/SKILL.md`
 - `docs/grill-gate-manual.md`
 - `scripts/grill/README.md`

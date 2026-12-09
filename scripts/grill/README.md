@@ -81,7 +81,7 @@ bash install.sh /path/to/target-project
 - `docs/grill-gate-manual.md`、`docs/grill-quickstart.md`、`docs/openspec-workflow-guide.md`
 - `CONTEXT.md`（如不存在）
 
-**注意**：安装源全部取自本仓 `skills/openspec-grill-policy/` 与 `docs/`，通过脚本自身位置推导，不依赖仓库外任何绝对路径。若某个源文件缺失会明确报错，不会静默跳过。
+安装源取自本仓 `optional/openspec-grill-policy/` 与 `docs/`。脚本按自身位置查找安装源，源文件缺失时报错。
 
 ---
 

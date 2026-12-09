@@ -52,6 +52,11 @@ Archive a completed change in the experimental workflow.
 
 4. **Assess delta spec sync state**
 
+   **主规格模式（本仓自加）**：按 skill `openspec-technical-review` 的 `shared/specs-mode.md` 从 `planningHome.root` 读取 `specs_mode`。
+
+   - `local`：跳过主规格差异比较与同步询问。照常完成归档前置校验，第 5 步向 `review-write.mjs archive` 传入 `sync: { choice: "not-needed", reason: "specs_mode: local" }`。
+   - `tracked`：执行下方的规格同步评估。
+
    Use `artifactPaths.specs.existingOutputPaths` from status JSON to check for delta specs. If none exist, proceed without sync prompt.
 
    **If delta specs exist:**
@@ -85,13 +90,14 @@ Archive a completed change in the experimental workflow.
 
 6. **Display summary**
 
-   仅移动成功并释放保护后，才按选择调用 `review-write.mjs resume-sync`。已归档的同步续办按 `openspec-technical-review/shared/phase6-verification.md` 直接续办，只同步，不重复移动、不做归档后外部步骤。
+   移动成功并释放保护后，仅在 `sync.choice` 为 `"sync"` 时调用 `review-write.mjs resume-sync`。已归档的同步续办按 `openspec-technical-review/shared/phase6-verification.md` 直接续办，只同步，不重复移动、不做归档后外部步骤。
 
    Show archive completion summary including:
    - Change name
    - Schema that was used
    - Archive location
    - 主规格状态：已同步、不需同步、未选择同步或待补同步
+   - `local` 模式下写「不需同步（`specs_mode: local`）」。归档与复制回主检出均不写主规格
    - Implementation gate result: passed, or the "不适用" reasons from `archive` notes（本仓自加）
    - Note about any warnings (incomplete artifacts/tasks)
 
@@ -111,7 +117,7 @@ Archive a completed change in the experimental workflow.
 
 9. **归档后：复制回主检出与移交事项检查（本仓自加，非上游原文）**
 
-   归档成功后，读取 skill `openspec-archive-change` 的 `shared/worktree-copy-back.md`（skill 目录随 agent 而不同；找不到时用 Glob 搜 `**/openspec-archive-change/shared/worktree-copy-back.md`），按其规则执行：在工作树中归档、并且归档目录不被 git 跟踪时，把归档目录与未被 git 跟踪的主规格复制回主检出，复制前后核对，有冲突时不写入并询问用户；检查交给其他变更的事项是否写入对方提案，没有时在摘要中提示。
+   归档成功后，读取 skill `openspec-archive-change` 的 `shared/worktree-copy-back.md`（skill 目录随 agent 而不同；找不到时用 Glob 搜 `**/openspec-archive-change/shared/worktree-copy-back.md`），按其规则执行：在工作树中归档且归档目录不被 git 跟踪时，把归档目录复制回主检出。仅在已同步时按规则复制未被 git 跟踪的主规格。复制前后核对，有冲突时停止写入并询问用户。检查交给其他变更的事项是否写入对方提案，没有时在摘要中提示。
 
 **Output On Success**
 
@@ -134,7 +140,7 @@ All artifacts complete. All tasks complete.
 **Change:** <change-name>
 **Schema:** <schema-name>
 **Archived to:** the archive path derived from `planningHome.changesDir`/YYYY-MM-DD-<name>/
-**Specs:** No delta specs
+**Specs:** No delta specs（`local` 模式时写「不需同步（specs_mode: local）」）
 
 All artifacts complete. All tasks complete.
 ```
@@ -194,4 +200,4 @@ Target archive directory already exists.
 - Preserve .openspec.yaml when moving to archive (it moves with the directory)
 - Show clear summary of what happened
 - If sync is requested, use the Skill tool to invoke `openspec-sync-specs` (agent-driven)
-- If delta specs exist, always run the sync assessment and show the combined summary before prompting
+- In `tracked` mode, if delta specs exist, always run the sync assessment and show the combined summary before prompting

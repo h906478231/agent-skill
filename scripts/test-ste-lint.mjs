@@ -187,12 +187,14 @@ test('text：没有 CONTEXT.md 时与 check 相同降级', t => {
 /** 55 个汉字的描述句：只触发句长告警，不含词表词、虚词间隔不超过 11 字。 */
 const SENTENCE_55 = `${Array(5).fill('用户在列表中查看订单').join('，')}，用户在列表。`
 
-test('check：非受控通用词被阻断，报告规则 C-R1.1 与唯一替代词', t => {
+test('check：非受控通用词默认告警，报告规则 C-R1.1 与唯一替代词', t => {
   const f = fixture(t)
   f.change('design.md', '系统利用缓存。\n')
   const result = f.check()
-  assert.equal(result.code, 1, result.out)
-  const [finding] = result.json().blocking
+  assert.equal(result.code, 0, result.out)
+  const report = result.json()
+  assert.deepEqual(report.blocking, [])
+  const [finding] = report.warnings
   assert.deepEqual({ rule: finding.rule, text: finding.text, replacement: finding.replacement },
     { rule: 'C-R1.1', text: '利用', replacement: '使用' })
 })
@@ -203,23 +205,28 @@ test('check：词表条目的例外短语不报告', t => {
   const result = f.check()
   assert.equal(result.code, 0, result.out)
   assert.deepEqual(result.json().blocking, [])
+  assert.deepEqual(result.json().warnings, [])
 })
 
-test('check：模糊词被阻断，报告规则 C-R4.1', t => {
+test('check：非受控通用词与模糊词默认只告警', t => {
   const f = fixture(t)
-  f.change('proposal.md', '设置适当的超时时间。\n')
+  f.change('proposal.md', '目前使用适当的超时时间。\n')
   const result = f.check()
-  assert.equal(result.code, 1, result.out)
-  assert.deepEqual(result.json().blocking.map(item => `${item.rule}:${item.text}`), ['C-R4.1:适当'])
+  assert.equal(result.code, 0, result.out)
+  const report = result.json()
+  assert.equal(report.verdict, 'PASS')
+  assert.deepEqual(report.blocking, [])
+  assert.deepEqual(report.warnings.map(item => `${item.rule}:${item.text}`), ['C-R1.1:目前', 'C-R4.1:适当'])
 })
 
-test('check：没有 CONTEXT.md 时模糊词仍阻断，并告警缺少术语表', t => {
+test('check：没有 CONTEXT.md 时仍报告模糊词告警与术语表缺失告警', t => {
   const f = fixture(t, { glossary: null })
   f.change('proposal.md', '设置适当的超时时间。\n')
   const result = f.check()
-  assert.equal(result.code, 1, result.out)
+  assert.equal(result.code, 0, result.out)
   const report = result.json()
-  assert.deepEqual(report.blocking.map(item => item.text), ['适当'])
+  assert.deepEqual(report.blocking, [])
+  assert.ok(report.warnings.some(item => item.rule === 'C-R4.1' && item.text === '适当'))
   assert.ok(report.warnings.some(item => item.detail === '未建立术语表，一词一义无法校验'))
 })
 
@@ -267,11 +274,52 @@ test('check：「被动」「并发」不触发被动语态与程序步骤告警
   assert.deepEqual(result.json().warnings, [])
 })
 
-test('text：词表与模糊词规则同样生效', t => {
+test('text：非受控通用词与模糊词默认只告警', t => {
   const f = fixture(t)
-  const result = f.text('系统利用缓存。\n设置适当的超时。\n')
-  assert.equal(result.code, 1, result.out)
-  assert.deepEqual(result.json().blocking.map(item => `${item.line}:${item.text}`), ['1:利用', '2:适当'])
+  const result = f.text('系统目前使用缓存。\n设置适当的超时。\n')
+  assert.equal(result.code, 0, result.out)
+  const report = result.json()
+  assert.deepEqual(report.blocking, [])
+  assert.deepEqual(report.warnings.map(item => `${item.line}:${item.rule}:${item.text}`), ['1:C-R1.1:目前', '2:C-R4.1:适当'])
+})
+
+test('check 与 text：block_vocabulary 为 true 时只恢复 C-R1.1 阻断', t => {
+  const f = fixture(t)
+  const input = '系统目前使用缓存。\n设置适当的超时。\n'
+  f.change('proposal.md', input)
+  f.write('openspec/ste.yaml', 'block_vocabulary: true\n')
+  for (const result of [f.check(), f.text(input)]) {
+    assert.equal(result.code, 1, result.err || result.out)
+    const report = result.json()
+    assert.equal(report.verdict, 'BLOCKED')
+    assert.deepEqual(report.blocking.map(item => item.rule), ['C-R1.1'])
+    assert.deepEqual(report.warnings.map(item => item.rule), ['C-R4.1'])
+  }
+})
+
+test('check 与 text：block_vague 为 true 时只恢复 C-R4.1 阻断', t => {
+  const f = fixture(t, { glossary: null })
+  const input = '系统目前使用缓存。\n设置适当的超时。\n'
+  f.change('proposal.md', input)
+  f.write('openspec/ste.yaml', 'block_vague: true\nblock_vocabulary: false\n')
+  for (const result of [f.check(), f.text(input)]) {
+    assert.equal(result.code, 1, result.err || result.out)
+    const report = result.json()
+    assert.equal(report.verdict, 'BLOCKED')
+    assert.deepEqual(report.blocking.map(item => item.rule), ['C-R4.1'])
+    assert.deepEqual(report.warnings.map(item => item.rule), ['ENV', 'C-R1.1'])
+    assert.equal(report.warnings[0].detail, '未建立术语表，一词一义无法校验')
+  }
+})
+
+test('check：两个严格开关均为 true 时两条规则均阻断', t => {
+  const f = fixture(t)
+  f.write('openspec/ste.yaml', 'block_vocabulary: true\nblock_vague: true\n')
+  f.change('proposal.md', '目前使用适当的超时时间。\n')
+  const result = f.check()
+  assert.equal(result.code, 1, result.err || result.out)
+  assert.deepEqual(result.json().blocking.map(item => item.rule), ['C-R1.1', 'C-R4.1'])
+  assert.deepEqual(result.json().warnings, [])
 })
 
 test('ste.yaml：增加模糊词、删除词表条目、增加词表条目、覆盖阈值', t => {
@@ -283,10 +331,24 @@ test('ste.yaml：增加模糊词、删除词表条目、增加词表条目、覆
   ].join('\n'))
   f.change('design.md', `酌情处理。\n系统利用缓存。\n服务下发通知。\n${SENTENCE_55}\n`)
   const result = f.check()
-  assert.equal(result.code, 1, result.out)
+  assert.equal(result.code, 0, result.out)
   const report = result.json()
-  assert.deepEqual(report.blocking.map(item => `${item.line}:${item.text}:${item.replacement || ''}`), ['1:酌情:', '3:下发:发送'])
-  assert.deepEqual(report.warnings, [])
+  assert.deepEqual(report.blocking, [])
+  assert.deepEqual(report.warnings.map(item => `${item.line}:${item.text}:${item.replacement || ''}`), ['1:酌情:', '3:下发:发送'])
+})
+
+test('check 与 text：严格开关配置为非布尔值时退出码 2', t => {
+  const f = fixture(t)
+  const input = '目前使用适当的超时时间。\n'
+  f.change('proposal.md', input)
+  for (const [key, value] of [['block_vocabulary', '"true"'], ['block_vague', 'null']]) {
+    f.write('openspec/ste.yaml', `${key}: ${value}\n`)
+    for (const result of [f.check(), f.text(input)]) {
+      assert.equal(result.code, 2, result.out)
+      assert.match(result.err, /openspec\/ste\.yaml/)
+      assert.match(result.err, new RegExp(`${key} 必须是布尔值`))
+    }
+  }
 })
 
 test('ste.yaml：YAML 非法时退出码 2，并写明文件与解析错误', t => {

@@ -8,7 +8,7 @@ description: OpenSpec Grill 门禁助手：创建标准化模板、验证完整�
 跨 coding agent 通用的 Grill 门禁助手 skill。
 
 > **定位**：可选的项目级 Grill 门禁，给需要「访谈留痕 + 放行签字」的团队用（`grill-policy.yml` 定义强制 Grill 条件，`grill-check.js` 做校验）。
-> **与默认流程的关系**：本仓默认的 OpenSpec 流程用 `/opsx:grill` 做未决决策访谈，**不要求**装本门禁。分级与访谈规则以 `../openspec-technical-review/shared/gate-levels.md` 与 `../openspec-grill/SKILL.md` 为事实源，本文档与它们冲突时以它们为准。
+> **与默认流程的关系**：本仓默认的 OpenSpec 流程用 `/opsx:grill` 做未决决策访谈。分级与访谈规则以 `openspec-technical-review/shared/gate-levels.md` 与 `openspec-grill/SKILL.md` 为事实源。已安装时从同级 skill 目录读取，在仓库中从 `../../skills/` 读取。
 > **调用方式**：支持斜杠命令的 agent 用 `/openspec-grill-policy <change-name>` 等命令；其他 agent 直接加载本 skill 并给出同样的参数。
 > **分发限制**：`grill-policy.yml` 与 `templates/` 随 skill 分发；`grill-check.js`、`create-grill.js`、`install.sh` 在仓库 `scripts/grill/` 下，不随 skill 分发，按下文「安装到项目」从本仓获取。
 
@@ -16,9 +16,9 @@ description: OpenSpec Grill 门禁助手：创建标准化模板、验证完整�
 
 ```bash
 # 安装 skill（一次性，根据你的 agent）
-npx skills add h906478231/agent-skill --skill openspec-grill-policy -a claude-code
-npx skills add h906478231/agent-skill --skill openspec-grill-policy -a codex
-npx skills add h906478231/agent-skill --skill openspec-grill-policy -a opencode
+npx skills add https://github.com/h906478231/agent-skill/tree/main/optional/openspec-grill-policy -a claude-code
+npx skills add https://github.com/h906478231/agent-skill/tree/main/optional/openspec-grill-policy -a codex
+npx skills add https://github.com/h906478231/agent-skill/tree/main/optional/openspec-grill-policy -a opencode
 
 # 直接使用（在项目根目录）
 /openspec-grill-policy <change-name>           # 创建 Grill

@@ -1,7 +1,7 @@
 # tasks.md 任务拆分：垂直切片与阻塞 DAG
 
 > 规定 tasks.md 的拆分方式：**垂直切片（tracer bullet）+ 显式阻塞边**，禁止按技术层水平拆分。
-> 本模块是任务拆分规则的唯一事实源，**住在它的内容领域**（tasks.md 由 `openspec-propose` 生成，规则随 skill 走、装了 propose 就一定有）。`skills/openspec-propose/SKILL.md` 用 skill 内相对路径 `shared/task-slicing.md` 引用本文件；其他 skill 跨 skill 引用 `../openspec-propose/shared/task-slicing.md`；Glob 兜底搜 `**/openspec-propose/shared/task-slicing.md`。`workflow/OpenSpec-AI-研发流程.md` 引用不复制。
+> 本模块是任务拆分规则的唯一事实源，**住在它的内容领域**（tasks.md 由 `openspec-propose` 生成，规则随 skill 走、装了 propose 就一定有）。`skills/openspec-propose/SKILL.md` 用 skill 内相对路径 `shared/task-slicing.md` 引用本文件；其他 skill 跨 skill 引用 `<SKILL_DIR>/../openspec-propose/shared/task-slicing.md`；Glob 兜底搜 `**/openspec-propose/shared/task-slicing.md`。`workflow/OpenSpec-AI-研发流程.md` 引用不复制。
 > 配套模块：`../../openspec-explore/shared/seam-decisions.md`（切片的 Seam 行取自 design.md「测试 Seam 决策」区块）、`../../openspec-apply-change/shared/tdd-discipline.md`（apply 按切片实施）。
 
 ## 为什么禁止按技术层拆分

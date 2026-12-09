@@ -1,8 +1,8 @@
 # 实现后修改登记规则（唯一事实源）
 
 > 实现后修改的定义、登记表格式、四档判定、各档最少动作与示例。
-> 本文件**住在它的内容领域**（登记表写在 `tasks.md`，规则随 apply skill 走）。`skills/openspec-apply-change/SKILL.md` 用 skill 内相对路径 `shared/post-implementation-changes.md` 引用本文件；其他 skill 跨 skill 引用 `../openspec-apply-change/shared/post-implementation-changes.md`；Glob 兜底搜 `**/openspec-apply-change/shared/post-implementation-changes.md`。
-> 确定性校验脚本（下文 `<GATE>`）= `../openspec-technical-review/scripts/implementation-gate.mjs`（相对本 skill 目录解析；解析不到时 Glob 搜 `**/openspec-technical-review/scripts/implementation-gate.mjs`），运行需 Node.js ≥ 16。
+> 本文件**住在它的内容领域**（登记表写在 `tasks.md`，规则随 apply skill 走）。`skills/openspec-apply-change/SKILL.md` 用 skill 内相对路径 `shared/post-implementation-changes.md` 引用本文件；其他 skill 跨 skill 引用 `<SKILL_DIR>/../openspec-apply-change/shared/post-implementation-changes.md`；Glob 兜底搜 `**/openspec-apply-change/shared/post-implementation-changes.md`。
+> 确定性校验脚本（下文 `<GATE>`）= `<SKILL_DIR>/../openspec-technical-review/scripts/implementation-gate.mjs`（相对本 skill 目录解析；解析不到时 Glob 搜 `**/openspec-technical-review/scripts/implementation-gate.mjs`），运行需 Node.js ≥ 16。
 
 ## 为什么需要
 

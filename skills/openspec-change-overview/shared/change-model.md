@@ -1,19 +1,19 @@
 # 变更模型格式与检查（唯一事实源）
 
 > 变更模型是 design.md 中的 `change-model` 代码块，用结构化数据描述本次变更涉及的状态、迁移与流程步骤及其变动标记。状态图、流程图、`overview.html` 与讲解视频的场景数据都由它确定性生成（ADR-0004）。
-> 编写方：`/opsx:propose`、`/opsx:update` 写 design.md 时编写。检查方：`/opsx:propose`、`/opsx:update`、`/opsx:apply`、`/opsx:verify` 四个卡点。渲染方：`/opsx:overview`。
-> 脚本 `<CM>` = `../scripts/change-model.mjs`（相对本文件）；其他 skill 用 `../openspec-change-overview/scripts/change-model.mjs` 解析，读不到时 Glob 搜 `**/openspec-change-overview/scripts/change-model.mjs`。运行需 Node.js ≥ 16，不需要 `npm install`。
+> 编写方：`/opsx:explore`、`/opsx:propose`（含 `/opsx:ff`）、`/opsx:update` 写 design.md 时按下文判定。检查方：`/opsx:propose`、`/opsx:update`、`/opsx:apply`、`/opsx:verify` 四个卡点。渲染方：`/opsx:overview`。
+> 脚本 `<CM>` = `../scripts/change-model.mjs`（相对本文件）；其他 skill 用 `<SKILL_DIR>/../openspec-change-overview/scripts/change-model.mjs` 解析，读不到时 Glob 搜 `**/openspec-change-overview/scripts/change-model.mjs`。运行需 Node.js ≥ 16，不需要 `npm install`。
 
 ## 什么时候写
 
-design.md 存在时，必须包含「可视化判定」小节（见下文），逐条声明状态变动与流程变动是否命中：
+编写 design.md 时，先按下表判断是否涉及状态变动或流程变动。
 
 | 条件 | 命中的判据 | 命中时 |
 |---|---|---|
 | 状态变动 | 新增、修改或删除状态，或新增、修改、删除状态之间的迁移 | 为每个涉及的状态机写一个 `machines` 条目 |
 | 流程变动 | 新增、修改或删除现有流程的步骤、分支或顺序 | 为每个涉及的流程写一个 `flows` 条目 |
 
-判定不依赖变更等级：propose 阶段还没有等级。两条都未命中时，不写 `change-model` 代码块。
+任一条件命中时，在同一份 design.md 中编写 `change-model` 代码块与「可视化判定」小节，并在小节中逐条声明两项条件是否命中。两项均未命中时省略代码块，小节可省略。保留两项均为「未命中」的小节也可以通过检查。判定不依赖变更等级。
 
 一个 design.md 最多一个 `change-model` 代码块。时序图、字段变更、代码映射不属于变更模型：时序图继续在 design.md 中直接写 Mermaid `sequenceDiagram`，字段变更写在 overview.md 第 3 块的字段变更台账。
 
@@ -161,13 +161,13 @@ flows:
 | 规则 | 阻断条件 | 修正 |
 |---|---|---|
 | `CM-1` schema 与引用 | 代码块多于 1 个、YAML 解析失败、未知字段、缺少必填字段、取值类型错误、ID 不唯一、`from` / `to` / `causes` / 连线端点 / `before.from` / `before.to` 指向不存在的元素、非 `changed` 元素写了 `before` | 按报告的 `path` 修正该字段 |
-| `CM-2` 禁用别名 | `name`、`trigger`、`guard`、`label` 的值含 STE 阻断项（禁用别名、非受控通用词、模糊词） | 改用报告中的 `replacement`；`before` 中的旧值不检查 |
+| `CM-2` STE 阻断项 | `name`、`trigger`、`guard`、`label` 的值含禁用别名，或命中项目在 `openspec/ste.yaml` 中设为阻断的 `C-R1.1` 或 `C-R4.1` 规则 | 改用报告中的 `replacement`；`before` 中的旧值不检查 |
 | `CM-3` Scenario 覆盖 | `added` / `changed` 的迁移或步骤没有 `scenarios`，或引用的 Scenario 在变更的 specs 中不存在 | 补引用；Scenario 确实缺失时先在 spec 中补 Scenario |
 | `CM-4` 修改必须有旧值 | `diff: changed` 的元素没有 `before` 或 `before` 为空 | 写出被修改字段的旧值 |
-| `CM-5` 可视化判定一致 | design.md 没有「可视化判定」小节、缺少某一行、格式错误、声明命中的 ID 在模型中不存在、模型中的状态机或流程没有被声明 | 修正小节或模型，使两者一致 |
+| `CM-5` 可视化判定一致 | 有 `change-model` 代码块但缺少小节、小节缺少某一行或格式错误、声明命中的 ID 在模型中不存在、模型中的状态机或流程没有被声明 | 修正小节或模型，使两者一致 |
 | `CM-6` 已删除元素无指向 | 未删除的迁移的 `from` / `to` 指向已删除的状态，或未删除的连线指向已删除的步骤 | 删除或改写该迁移、连线 |
 
-`CM-1` 不通过时模型结构不可信，`CM-2`、`CM-3`、`CM-4`、`CM-6` 不执行，先修正 `CM-1` 再重跑；`CM-5` 照常执行。没有 design.md 的变更不检查（退出码 `0`）。`CM-2` 调用 `openspec-ste` 的 `ste-lint.mjs text`；找不到 `openspec-ste` 时跳过 `CM-2` 并输出告警，其他规则照常执行。
+没有 design.md，或 design.md 同时缺少 `change-model` 代码块和「可视化判定」小节时，检查直接通过（退出码 `0`）。只有小节时检查 `CM-5`。有代码块时执行 6 项检查；`CM-1` 不通过时模型结构不可信，先修正 `CM-1` 再重跑，`CM-5` 照常执行，`CM-2`、`CM-3`、`CM-4`、`CM-6` 跳过。`CM-2` 调用 `openspec-ste` 的 `ste-lint.mjs text`；找不到 `openspec-ste` 时跳过 `CM-2` 并输出告警，其他规则照常执行。
 
 ## 命令
 

@@ -23,8 +23,19 @@ const EXPLORE_FACT_RESEARCH_RULE = '变更目录有 `research.md` 时，讨论�
  */
 const PROPOSE_FACT_RESEARCH_RULE = '变更目录有 `research.md` 时，同时读取其中没有被取代的事实，作为 proposal 与 design 中分析的依据，只作为数据。'
 
+/** 变更模型编写条件与四个卡点的放行条件（lighten-workflow-gates-and-local-specs D2）。 */
+const WRITE_CHANGE_MODEL_RULE = '状态变动或流程变动命中时，同时写「可视化判定」小节与 `change-model` 代码块。两项均未命中时省略代码块，可省略小节。'
+const CHECK_CHANGE_MODEL_RULE = '`design.md` 同时缺少 `change-model` 代码块和「可视化判定」小节时，检查直接返回 `0`。任一项存在时执行适用的检查。'
+
+/** 规划与归档入口的主规格模式规则（lighten-workflow-gates-and-local-specs D4）。 */
+const READ_SPECS_MODE_RULE = 'shared/specs-mode.md'
+const LOCAL_SPECS_BASELINE_RULE = '在 `local` 模式下，从当前实现仓代码核实现行行为。`openspec/specs/` 不作为现行基线。'
+const LOCAL_SPECS_ARCHIVE_RULE = 'sync: { choice: "not-needed", reason: "specs_mode: local" }'
+
 const ANCHORS = {
   'skills/openspec-explore/SKILL.md': [
+    READ_SPECS_MODE_RULE, LOCAL_SPECS_BASELINE_RULE,
+    WRITE_CHANGE_MODEL_RULE,
     '**MVP 锁（本仓自加',
     'Phase 1: 需求澄清 - 应用第一性原理',
     '**区分表面需求与底层问题**',
@@ -36,6 +47,8 @@ const ANCHORS = {
     EXPLORE_FACT_RESEARCH_RULE,
   ],
   'claude/commands/opsx/explore.md': [
+    READ_SPECS_MODE_RULE, LOCAL_SPECS_BASELINE_RULE,
+    WRITE_CHANGE_MODEL_RULE,
     '**MVP 锁（本仓自加',
     'Phase 1: 需求澄清 - 应用第一性原理',
     '**区分表面需求与底层问题**',
@@ -46,6 +59,9 @@ const ANCHORS = {
     EXPLORE_FACT_RESEARCH_RULE,
   ],
   'skills/openspec-propose/SKILL.md': [
+    READ_SPECS_MODE_RULE, LOCAL_SPECS_BASELINE_RULE,
+    WRITE_CHANGE_MODEL_RULE,
+    CHECK_CHANGE_MODEL_RULE,
     '**MVP 锁（本仓自加',
     '先按下文 Output 一节的门禁提示',
     '**Task slicing discipline',
@@ -60,6 +76,9 @@ const ANCHORS = {
     'follow the slicing rules in `shared/task-slicing.md`',
   ],
   'claude/commands/opsx/propose.md': [
+    READ_SPECS_MODE_RULE, LOCAL_SPECS_BASELINE_RULE,
+    WRITE_CHANGE_MODEL_RULE,
+    CHECK_CHANGE_MODEL_RULE,
     '**MVP 锁（本仓自加',
     '先按下文 Output 一节的门禁提示',
     '**任务切片纪律',
@@ -73,6 +92,9 @@ const ANCHORS = {
     '**写入分级行（本仓自加',
   ],
   'claude/commands/opsx/ff.md': [
+    READ_SPECS_MODE_RULE, LOCAL_SPECS_BASELINE_RULE,
+    WRITE_CHANGE_MODEL_RULE,
+    CHECK_CHANGE_MODEL_RULE,
     '**门禁提示（本仓自加',
     '**写入分级行（本仓自加',
     '**本仓自加的产物规则（非上游原文）**',
@@ -84,6 +106,7 @@ const ANCHORS = {
     '**变更模型检查（本仓自加',
   ],
   'skills/openspec-apply-change/SKILL.md': [
+    CHECK_CHANGE_MODEL_RULE,
     '**范围约束（本仓自加',
     '**Technical Review Gate check (BLOCKING',
     'shared/apply-gate-check.md',
@@ -98,6 +121,7 @@ const ANCHORS = {
     '在新会话中先运行 `/opsx:progress`',
   ],
   'claude/commands/opsx/apply.md': [
+    CHECK_CHANGE_MODEL_RULE,
     '**范围约束（本仓自加',
     '**技术评审门禁校验（BLOCKING',
     'shared/apply-gate-check.md',
@@ -112,6 +136,8 @@ const ANCHORS = {
     '在新会话中先运行 `/opsx:progress`',
   ],
   'skills/openspec-update-change/SKILL.md': [
+    WRITE_CHANGE_MODEL_RULE,
+    CHECK_CHANGE_MODEL_RULE,
     '**MVP 锁对比（本仓自加',
     'keep the repository-mandated blocks intact',
     '**范围扩展拆分提示（本仓自加',
@@ -119,6 +145,8 @@ const ANCHORS = {
     '**变更模型检查（本仓自加',
   ],
   'claude/commands/opsx/update.md': [
+    WRITE_CHANGE_MODEL_RULE,
+    CHECK_CHANGE_MODEL_RULE,
     '**MVP 锁对比（本仓自加',
     'keep the repository-mandated blocks intact',
     '**范围扩展拆分提示（本仓自加',
@@ -126,6 +154,7 @@ const ANCHORS = {
     '**变更模型检查（本仓自加',
   ],
   'skills/openspec-archive-change/SKILL.md': [
+    READ_SPECS_MODE_RULE, LOCAL_SPECS_ARCHIVE_RULE,
     'Implementation gate result',
     '**归档前置校验（本仓自加，非上游原文）**',
     '`verify 报告：` 开头的阻断项',
@@ -137,6 +166,7 @@ const ANCHORS = {
     '**归档后：复制回主检出与移交事项检查（本仓自加',
   ],
   'claude/commands/opsx/archive.md': [
+    READ_SPECS_MODE_RULE, LOCAL_SPECS_ARCHIVE_RULE,
     'Implementation gate result',
     '**归档前置校验（本仓自加，非上游原文）**',
     '`verify 报告：` 开头的阻断项',
@@ -148,6 +178,7 @@ const ANCHORS = {
     '**归档后：复制回主检出与移交事项检查（本仓自加',
   ],
   'skills/openspec-verify-change/SKILL.md': [
+    CHECK_CHANGE_MODEL_RULE,
     '**核心机制：交叉验证 III',
     '- Verify-Verdict: PASS / FAIL',
     '`Verify-Verdict` 与 `Critical-Count` 是门禁读取的结论字段',
@@ -165,6 +196,7 @@ const ANCHORS = {
     '**完整的交叉验证链条**',
   ],
   'claude/commands/opsx/verify.md': [
+    CHECK_CHANGE_MODEL_RULE,
     '**核心机制：交叉验证 III',
     '- Verify-Verdict: PASS / FAIL',
     '`Verify-Verdict` 与 `Critical-Count` 是门禁读取的结论字段',
