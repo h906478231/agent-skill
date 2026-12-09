@@ -14,7 +14,7 @@ NC='\033[0m' # No Color
 # 目录布局: <REPO_ROOT>/scripts/grill/install.sh
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 REPO_ROOT="$(dirname "$(dirname "$SCRIPT_DIR")")"
-SKILL_DIR="$REPO_ROOT/skills/openspec-grill-policy"
+SKILL_DIR="$REPO_ROOT/optional/openspec-grill-policy"
 # 安装源：配置、模板、脚本、文档全部取自本仓，禁止引用仓库外部的绝对路径，
 # 否则分发到其他机器时源文件缺失，复制会被静默跳过、用户拿到残缺安装。
 SOURCE_DOCS_DIR="$REPO_ROOT/docs"

@@ -1,8 +1,8 @@
 # 切片新鲜证据规则（唯一事实源）
 
 > 每个垂直切片在勾选完成前必须留下的、绑定当前实现版本的验证证据：模板、生成时机、新鲜度判定与豁免格式。
-> 本文件**住在它的内容领域**（证据在 apply 阶段产生，规则随 skill 走）。`skills/openspec-apply-change/SKILL.md` 用 skill 内相对路径 `shared/slice-evidence.md` 引用本文件，`claude/commands/opsx/apply.md` 以 skill 名定位引用；其他 skill 跨 skill 引用 `../openspec-apply-change/shared/slice-evidence.md`；Glob 兜底搜 `**/openspec-apply-change/shared/slice-evidence.md`。
-> 确定性校验脚本（下文 `<GATE>`）= `../openspec-technical-review/scripts/implementation-gate.mjs`（相对本 skill 目录解析；解析不到时 Glob 搜 `**/openspec-technical-review/scripts/implementation-gate.mjs`），运行需 Node.js ≥ 16。
+> 本文件**住在它的内容领域**（证据在 apply 阶段产生，规则随 skill 走）。`skills/openspec-apply-change/SKILL.md` 用 skill 内相对路径 `shared/slice-evidence.md` 引用本文件，`claude/commands/opsx/apply.md` 以 skill 名定位引用；其他 skill 跨 skill 引用 `<SKILL_DIR>/../openspec-apply-change/shared/slice-evidence.md`；Glob 兜底搜 `**/openspec-apply-change/shared/slice-evidence.md`。
+> 确定性校验脚本（下文 `<GATE>`）= `<SKILL_DIR>/../openspec-technical-review/scripts/implementation-gate.mjs`（相对本 skill 目录解析；解析不到时 Glob 搜 `**/openspec-technical-review/scripts/implementation-gate.mjs`），运行需 Node.js ≥ 16。
 
 ## 为什么需要
 
@@ -20,7 +20,7 @@
 
 ## tasks.md 的 Evidence 引用
 
-`Evidence:` 行与 `Blocked by:` / `Seam:` 同处切片标题区，**写在 checkbox 之外**，checkbox 行格式保持 `- [ ]` / `- [x]` 不变（切片格式规则见 `../openspec-propose/shared/task-slicing.md`）：
+`Evidence:` 行与 `Blocked by:` / `Seam:` 同处切片标题区，**写在 checkbox 之外**，checkbox 行格式保持 `- [ ]` / `- [x]` 不变（切片格式规则见 `../../openspec-propose/shared/task-slicing.md`）：
 
 ```markdown
 ## Slice 01: 用户可以创建订单（端到端）
@@ -198,7 +198,7 @@ node <GATE> regress --baseline docs/test-baseline.txt --actual <实际失败清�
 
 ## 待环境补测
 
-切片的集成测试需要本地无法启动的中间件或第三方系统（测试分类见 `tdd-discipline.md`「测试分类」）时，在 `tasks.md` 该切片写 `Environment: <环境名称>`（写法见 `../openspec-propose/shared/task-slicing.md`）。下列两种情况在证据中增加一节：
+切片的集成测试需要本地无法启动的中间件或第三方系统（测试分类见 `tdd-discipline.md`「测试分类」）时，在 `tasks.md` 该切片写 `Environment: <环境名称>`（写法见 `../../openspec-propose/shared/task-slicing.md`）。下列两种情况在证据中增加一节：
 
 1. **记录证据时无法运行**：「验证命令」只写本地实际运行的命令（单元测试、编译等），没有运行的集成测试写入登记行的「补测计划」。登记指纹写证据的 `Fingerprint`。
 2. **证据过期、本地无法重跑**：登记指纹写当前实现指纹。

@@ -120,7 +120,7 @@ Verify that an implementation matches the change artifacts (specs, tasks, design
 
    **STE 检查（本仓自加，非上游原文）** —— 运行 `node <STE> check <changeRoot>`（`<STE>` = `../openspec-ste/scripts/ste-lint.mjs`，相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-ste/scripts/ste-lint.mjs`），按 `../openspec-ste/shared/gate-check.md` 的「Verify」列记录结果（每个阻断项记为 CRITICAL）；找不到脚本时在报告中写明「STE 检查已跳过：未找到 openspec-ste（<原因>）」，不得静默跳过。
 
-   **变更模型检查（本仓自加，非上游原文）** —— STE 检查之后、同一阶段运行 `node <CM> check <changeRoot>`（`<CM>` = `../openspec-change-overview/scripts/change-model.mjs`，相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/scripts/change-model.mjs`），退出码按 `../openspec-ste/shared/gate-check.md` 的「Verify」列处理，与 STE 检查相同；每个阻断项记为 CRITICAL；修正方式见 `../openspec-change-overview/shared/change-model.md`「6 项检查」。找不到脚本时在报告中写明「变更模型检查已跳过：未找到 openspec-change-overview（<原因>）」，不得静默跳过。
+   **变更模型检查（本仓自加，非上游原文）** —— STE 检查之后、同一阶段运行 `node <CM> check <changeRoot>`（`<CM>` = `../openspec-change-overview/scripts/change-model.mjs`，相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/scripts/change-model.mjs`）。`design.md` 同时缺少 `change-model` 代码块和「可视化判定」小节时，检查直接返回 `0`。任一项存在时执行适用的检查。退出码按 `../openspec-ste/shared/gate-check.md` 的「Verify」列处理，与 STE 检查相同；每个阻断项记为 CRITICAL；修正方式见 `../openspec-change-overview/shared/change-model.md`「6 项检查」。找不到脚本时在报告中写明「变更模型检查已跳过：未找到 openspec-change-overview（<原因>）」，不得静默跳过。
 
 6. **Verify Correctness**
 

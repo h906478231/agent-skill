@@ -28,14 +28,14 @@ try {
  *
  * 脚本可能在两种位置被调用，配置的解析基准不同，因此按优先级依次探测：
  *   1. 使用者项目：<项目根>/.claude/grill-policy.yml（install.sh 的安装形态）
- *   2. 本 skill 仓库内直接运行：<仓库根>/skills/openspec-grill-policy/grill-policy.yml
+ *   2. 本 skill 仓库内直接运行：<仓库根>/optional/openspec-grill-policy/grill-policy.yml
  * 不再使用 __dirname 相对拼接——脚本位于 scripts/grill/ 时 `../.claude/`
  * 会解析到 scripts/.claude/，在两种形态下都必然找不到配置。
  */
 function loadPolicy() {
   const candidates = [
     path.join(process.cwd(), '.claude/grill-policy.yml'),
-    path.join(__dirname, '../../skills/openspec-grill-policy/grill-policy.yml'),
+    path.join(__dirname, '../../optional/openspec-grill-policy/grill-policy.yml'),
     path.join(__dirname, '../.claude/grill-policy.yml')
   ];
 

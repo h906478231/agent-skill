@@ -8,11 +8,13 @@
 
 ## 第一步：安装 Skill
 
+指定仓库中的 `optional/openspec-grill-policy/` 目录进行安装。已克隆仓库时，可以把命令中的 URL 换成该目录的本地路径。
+
 ```bash
 # 根据你使用的 agent 选择（一次性）
-npx skills add h906478231/agent-skill --skill openspec-grill-policy -a claude-code
-npx skills add h906478231/agent-skill --skill openspec-grill-policy -a codex
-npx skills add h906478231/agent-skill --skill openspec-grill-policy -a opencode
+npx skills add https://github.com/h906478231/agent-skill/tree/main/optional/openspec-grill-policy -a claude-code
+npx skills add https://github.com/h906478231/agent-skill/tree/main/optional/openspec-grill-policy -a codex
+npx skills add https://github.com/h906478231/agent-skill/tree/main/optional/openspec-grill-policy -a opencode
 ```
 
 ---
@@ -172,8 +174,8 @@ A: 可以。自动向上查找项目根目录。
 ## 下一步
 
 查看完整文档：
-- `../skills/openspec-grill-policy/SKILL.md` - 完整说明
-- `skills/openspec-grill-policy/README.md` - 使用指南
+- [Skill 完整说明](../optional/openspec-grill-policy/SKILL.md)
+- [使用指南](../optional/openspec-grill-policy/README.md)
 
 ---
 

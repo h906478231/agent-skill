@@ -1732,6 +1732,50 @@ test('两个归档入口都报告已同步、不需同步、未选择同步和�
   }
 })
 
+test('主规格模式：两个归档入口先按配置分流，仅 tracked 比较差异和询问', async () => {
+  for (const file of ARCHIVE_FILES) {
+    const text = await read(file)
+    const assessment = text.match(/4\. \*\*Assess delta spec sync state\*\*\n([\s\S]*?)\n(?:\*\*归档前置校验|5\. )/)?.[1]
+    assert.ok(assessment, file)
+    assert.match(assessment, /specs-mode\.md[^\n]*`planningHome\.root`/, file)
+    assert.match(assessment, /`local`[^\n]*跳过主规格差异比较与同步询问[^\n]*`sync: \{ choice: "not-needed", reason: "specs_mode: local" \}`/, file)
+    assert.match(assessment, /`tracked`[^\n]*\n\s*Use `artifactPaths\.specs\.existingOutputPaths`[\s\S]*Compare each delta spec[\s\S]*Sync now \(recommended\)/, file)
+    assert.match(text, /仅在 `sync\.choice` 为 `"sync"` 时[^\n]*`review-write\.mjs resume-sync`/, file)
+    assert.match(text, /不需同步（`specs_mode: local`）/, file)
+    assert.match(text, /In `tracked` mode, if delta specs exist, always run the sync assessment/, file)
+  }
+})
+
+test('主规格模式：探索、事实预调研、提案与快进在 local 下从代码核实现状', async () => {
+  const planningFiles = [
+    'skills/openspec-explore/SKILL.md', 'claude/commands/opsx/explore.md',
+    'skills/openspec-propose/SKILL.md', 'claude/commands/opsx/propose.md', 'claude/commands/opsx/ff.md',
+    'skills/openspec-fact-research/SKILL.md',
+  ]
+  for (const file of planningFiles) {
+    const text = await read(file)
+    assert.match(text, /specs-mode\.md[^\n]*读取 `specs_mode`/, file)
+    assert.match(text, /`local`[^\n]*实现仓[^\n]*代码[^\n]*`openspec\/specs\/` 不作为现行基线/, file)
+  }
+  const research = await read('skills/openspec-fact-research/SKILL.md')
+  assert.match(research, /\*\*prompt 按下面的顺序组装\*\*[\s\S]*`specs_mode`[^\n]*`local`[^\n]*代码[^\n]*`openspec\/specs\/` 不作为现行基线/)
+  assert.match(await read('claude/commands/opsx/research.md'), /openspec-fact-research[\s\S]*`specs_mode`[^\n]*`local`[^\n]*代码/)
+})
+
+test('主规格模式：配置规则与流程文档保留 tracked 缺省值并说明 local 归档', async () => {
+  const rules = await read(`${REVIEW_RULES}/specs-mode.md`)
+  assert.match(rules, /`planningHome\.root`[^\n]*`root\.path`[^\n]*`--store <id>`/)
+  assert.match(rules, /`<规划仓根目录>\/openspec\/config\.yaml`[^\n]*顶层键 `specs_mode`[^\n]*缺失时取 `tracked`/)
+  assert.match(rules, /只接受字符串 `local` 或 `tracked`[^\n]*其他值[^\n]*停止当前命令[^\n]*无效值/)
+  const mode = sectionBody(await read(PROCESS_DOC), '主规格模式')
+  assert.match(mode, /`openspec\/config\.yaml`[^\n]*顶层键 `specs_mode`/)
+  assert.match(mode, /```yaml\nspecs_mode: local\n```/)
+  assert.match(mode, /`tracked`（缺省）[^\n]*预览主规格差异[^\n]*选择同步[^\n]*目录移动成功后再同步/)
+  assert.match(mode, /`local`[^\n]*代码[^\n]*`openspec\/specs\/` 不作为现行基线/)
+  assert.match(mode, /保留增量规格[^\n]*跳过主规格差异比较与同步询问[^\n]*不写主规格/)
+  assert.match(mode, /无效值[^\n]*停止/)
+})
+
 test('归档命令输出模板区分已归档和待补同步，并给出续办路径', async () => {
   const command = await read('claude/commands/opsx/archive.md')
   const templates = command.slice(command.indexOf('**Output On Success**'), command.indexOf('**Output On Error'))

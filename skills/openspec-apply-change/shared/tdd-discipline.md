@@ -1,7 +1,7 @@
 # apply 阶段 TDD 实施纪律（唯一事实源）
 
 > 编码实施期间的测试与反馈纪律。`skills/openspec-apply-change/SKILL.md` 用 skill 内相对路径 `shared/tdd-discipline.md` 引用本文件，`claude/commands/opsx/apply.md` 以 skill 名定位引用，不各写一份。
-> 本文件**住在它的内容领域**（实施纪律属于 apply，规则随 skill 走、装了 apply 就一定有）。其他 skill 跨 skill 引用 `../openspec-apply-change/shared/tdd-discipline.md`；Glob 兜底搜 `**/openspec-apply-change/shared/tdd-discipline.md`。
+> 本文件**住在它的内容领域**（实施纪律属于 apply，规则随 skill 走、装了 apply 就一定有）。其他 skill 跨 skill 引用 `<SKILL_DIR>/../openspec-apply-change/shared/tdd-discipline.md`；Glob 兜底搜 `**/openspec-apply-change/shared/tdd-discipline.md`。
 
 ## 何时生效
 

@@ -35,12 +35,16 @@ pack_skill() {
   fi
 
   local skill_src="$PROJECT_ROOT/skills/${skill}"
+  # 显式打包可以查找可选技能，同名技能仍优先取默认目录。
+  if [ ! -d "$skill_src" ]; then
+    skill_src="$PROJECT_ROOT/optional/${skill}"
+  fi
   local temp_dir="$output_dir/tmp/${skill}"
   local output_file="$output_dir/${skill}.tar.gz"
 
   # 检查 skill 是否存在
   if [ ! -d "$skill_src" ]; then
-    echo "❌ 错误: Skill '$skill' 不存在于 $PROJECT_ROOT/skills/"
+    echo "❌ 错误: Skill '$skill' 不存在于 $PROJECT_ROOT/skills/ 或 $PROJECT_ROOT/optional/"
     return 1
   fi
 

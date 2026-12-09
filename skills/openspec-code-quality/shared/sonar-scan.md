@@ -1,7 +1,7 @@
 # Sonar 扫描（唯一事实源）
 
 > `/opsx:quality`（skill `openspec-code-quality`）在双轴评审之后执行的 Sonar 扫描：何时适用、怎样扫描、只处理哪些问题、结果的记录格式，以及 Standards 因此不评的检查项。
-> `SKILL.md` 用 skill 内相对路径 `shared/sonar-scan.md` 引用本文件，`roles/standards.md` 用 `<SKILL_DIR>/shared/sonar-scan.md`；其他 skill 跨 skill 引用 `../openspec-code-quality/shared/sonar-scan.md`；读不到时 Glob 搜 `**/openspec-code-quality/shared/sonar-scan.md`。
+> `SKILL.md` 用 skill 内相对路径 `shared/sonar-scan.md` 引用本文件，`roles/standards.md` 用 `<SKILL_DIR>/shared/sonar-scan.md`；其他 skill 跨 skill 引用 `<SKILL_DIR>/../openspec-code-quality/shared/sonar-scan.md`；读不到时 Glob 搜 `**/openspec-code-quality/shared/sonar-scan.md`。
 > `<GATE>` = `../../openspec-technical-review/scripts/implementation-gate.mjs`（相对本文件解析）。
 
 ## 何时适用

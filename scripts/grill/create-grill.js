@@ -52,14 +52,14 @@ function resolveProjectRoot() {
  *
  * 按优先级探测，覆盖两种运行形态：
  *   1. 使用者项目：<项目根>/.claude/templates/（install.sh 的安装形态）
- *   2. 本 skill 仓库内直接运行：<仓库根>/skills/openspec-grill-policy/templates/
+ *   2. 本 skill 仓库内直接运行：<仓库根>/optional/openspec-grill-policy/templates/
  *
  * @returns {string|null} 模板绝对路径，找不到返回 null
  */
 function resolveTemplatePath(projectRoot) {
   const candidates = [
     path.join(projectRoot, '.claude/templates/grill-discussion-log-template.md'),
-    path.join(__dirname, '../../skills/openspec-grill-policy/templates/grill-discussion-log-template.md')
+    path.join(__dirname, '../../optional/openspec-grill-policy/templates/grill-discussion-log-template.md')
   ];
   return candidates.find(p => fs.existsSync(p)) || null;
 }
@@ -121,7 +121,7 @@ function createGrill(changeName) {
     console.error('❌ 模板文件不存在');
     console.error('   已尝试:');
     console.error(`   - ${path.join(projectRoot, '.claude/templates/grill-discussion-log-template.md')}`);
-    console.error(`   - ${path.join(__dirname, '../../skills/openspec-grill-policy/templates/grill-discussion-log-template.md')}`);
+    console.error(`   - ${path.join(__dirname, '../../optional/openspec-grill-policy/templates/grill-discussion-log-template.md')}`);
     console.error('   请先执行 install.sh，或在 agent-skills 仓库内运行');
     process.exit(1);
   }

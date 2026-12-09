@@ -1,7 +1,7 @@
 # 问题卡片与弹窗问题文字（唯一事实源）
 
 > 技术评审汇总 `review-summary.md` 与质量评审汇总 `review/code-review-summary.md` 中「问题卡片」的位置、格式、用词规则与固定句子，三处弹窗问题文字的写法，以及不针对具体问题的流程提示句。
-> 路径：`<SKILL_DIR>/shared/finding-card.md`。技术评审 `SKILL.md`、`technical-review-gate.workflow.js` 与 `shared/apply-gate-check.md` 在 skill 内引用本文件；质量评审跨 skill 引用 `../openspec-technical-review/shared/finding-card.md`；找不到时用 Glob 搜 `**/openspec-technical-review/shared/finding-card.md`。
+> 路径：`<SKILL_DIR>/shared/finding-card.md`。技术评审 `SKILL.md`、`technical-review-gate.workflow.js` 与 `shared/apply-gate-check.md` 在 skill 内引用本文件；质量评审跨 skill 引用 `<SKILL_DIR>/../openspec-technical-review/shared/finding-card.md`；找不到时用 Glob 搜 `**/openspec-technical-review/shared/finding-card.md`。
 >
 > 本文件不规定原始报告的字段（见 `finding-format.md`），也不规定裁决、处理选项与推荐项的判断（见 `gate-policy.md` 与 `../../openspec-code-quality/shared/dual-axis-review.md`）。卡片只转述开放问题，不替代原始报告的 finding。
 

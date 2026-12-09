@@ -96,11 +96,115 @@ class ModelError extends Error {}
 // 读取 design.md
 // ============================================================================
 
-/** 围栏代码块起止行：记录围栏字符与长度，关闭行须使用同种字符且不短于开启行。 */
-const FENCE = /^\s*(`{3,}|~{3,})\s*([^\s`]*)/
+/** 围栏相对于所属容器最多缩进三列。关闭行须使用同种字符且不短于开启行。 */
+const FENCE = /^ {0,3}(`{3,}|~{3,}) *([^\s`]*)/
+const FENCE_END = /^ {0,3}(`{3,}|~{3,}) *$/
+/** CommonMark 的原始文本标签组。块内空行不结束 HTML 块。 */
+const RAW_HTML_TAGS = 'pre|script|style|textarea'
+/** CommonMark §4.6 第 6 类标签。此类 HTML 块遇到空行结束。 */
+const BLOCK_HTML_TAGS = [
+  'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup',
+  'dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset',
+  'h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes',
+  'ol|optgroup|option|p|param|section|search|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul',
+].join('|')
+/** 只列可中断段落的 HTML 块起始条件。 */
+const HTML_BLOCK_BOUNDARIES = [
+  { start: /^ {0,3}<!--/, end: /-->/ },
+  {
+    start: new RegExp(String.raw`^ {0,3}<(?:${RAW_HTML_TAGS})(?:[ \t]|>|$)`, 'i'),
+    end: new RegExp(`</(?:${RAW_HTML_TAGS})>`, 'i'),
+  },
+  { start: /^ {0,3}<\?/, end: /\?>/ },
+  { start: /^ {0,3}<![A-Za-z]/, end: />/ },
+  { start: /^ {0,3}<!\[CDATA\[/, end: /\]\]>/ },
+  { start: new RegExp(String.raw`^ {0,3}</?(?:${BLOCK_HTML_TAGS})(?:[ \t]|/?>|$)`, 'i'), endsAtBlank: true },
+]
+/** CommonMark 按四列制表位计算列表正文的起始列。 */
+const MARKDOWN_TAB_WIDTH = 4
+const LIST_MARKER = /^ {0,3}(?:[-+*]|[0-9]{1,9}[.)])(?= |$)/
+const BLOCK_QUOTE_START = /^ {0,3}> ?/
+const markdownTabWidthAt = column => MARKDOWN_TAB_WIDTH - column % MARKDOWN_TAB_WIDTH
+
+/** 展开制表符仅用于块边界计算，正文和模型各自保留原文的内容。 */
+function markdownColumns(raw) {
+  let addedColumns = 0
+  return raw.replace(/\t/g, (_, offset) => {
+    const width = markdownTabWidthAt(offset + addedColumns)
+    addedColumns += width - 1
+    return ' '.repeat(width)
+  })
+}
+
+/** 只去掉列表容器的列数。跨过边界的制表符用空格保留剩余列。 */
+function stripListIndent(raw, indent) {
+  let column = 0
+  let offset = 0
+  while (column < indent && offset < raw.length) {
+    if (raw[offset] === ' ') column++
+    else if (raw[offset] === '\t') column += markdownTabWidthAt(column)
+    else break
+    offset++
+  }
+  return ' '.repeat(Math.max(0, column - indent)) + raw.slice(offset)
+}
+
+const markdownIndent = text => /^ */.exec(text)[0].length
+const htmlBlockBoundary = text => HTML_BLOCK_BOUNDARIES.find(({ start }) => start.test(text))
+
+/** 检查新块是否中断正文段落。下划线只在正文段落所属容器内成立。 */
+function interruptsParagraph(text) {
+  return HEADING.test(text) || THEMATIC_BREAK.test(text) || BLOCK_QUOTE_START.test(text) ||
+    FENCE.test(text) || Boolean(htmlBlockBoundary(text))
+}
 
 /**
- * 拆分 design.md：提取 `change-model` 代码块，并返回代码块之外的行（用于解析「可视化判定」小节）。
+ * 按行首顺序匹配已打开的列表和引文。返回仍匹配的层数及去掉前缀后的正文。
+ * 列表的缩进以其外层容器为基准。纯空白行可以继续列表，但仍需显式引文标记。
+ */
+function matchContainers(content, containers) {
+  let depth = 0
+  for (const container of containers) {
+    if (container.kind === 'quote') {
+      const marker = BLOCK_QUOTE_START.exec(content)
+      if (!marker) break
+      content = content.slice(marker[0].length)
+    } else {
+      const indent = markdownIndent(content)
+      if (indent < container.width && indent !== content.length) break
+      content = content.slice(container.width)
+    }
+    depth++
+  }
+  return { content, depth }
+}
+
+/** 列表与引文可以交替嵌套。外层段落只限制第一个新容器能否中断它。 */
+function openContainers(content, containers, continuesParagraph) {
+  if (continuesParagraph && !INTERRUPTING_CONTAINER.test(content)) return content
+
+  while (true) {
+    const quote = BLOCK_QUOTE_START.exec(content)
+    if (quote) {
+      containers.push({ kind: 'quote' })
+      content = content.slice(quote[0].length)
+      continue
+    }
+    const list = LIST_MARKER.exec(content)
+    if (!list || THEMATIC_BREAK.test(content)) return content
+
+    const rest = content.slice(list[0].length)
+    const padding = markdownIndent(rest)
+    const empty = padding === rest.length
+    // 空项或标记后有五列以上空白时，只把一列算入标记的间距。
+    const width = list[0].length + (empty || padding > MARKDOWN_TAB_WIDTH ? 1 : padding)
+    containers.push({ kind: 'list', width, empty })
+    content = content.slice(width)
+  }
+}
+
+/**
+ * 拆分 design.md：提取 `change-model` 代码块和围栏、HTML 块及引文之外的正文行。
  * @param {string} text design.md 内容。
  * @returns {{ blocks: { line: number, lines: string[] }[], prose: { line: number, text: string }[] }}
  *   block.line 为代码块第一行内容的行号（从 1 开始）。
@@ -108,25 +212,77 @@ const FENCE = /^\s*(`{3,}|~{3,})\s*([^\s`]*)/
 function splitDesign(text) {
   const blocks = []
   const prose = []
+  const containers = []
   let fence = null
+  let htmlBlock = null
+  let paragraph = false
   text.split(/\r?\n/).forEach((raw, index) => {
     const line = index + 1
+    const expanded = markdownColumns(raw)
+    const match = matchContainers(expanded, containers)
+    const sameContainers = match.depth === containers.length
+    const blank = markdownIndent(match.content) === match.content.length
+
+    // 只有仍在原容器中时，当前行才属于已开启的围栏或 HTML 块。
     if (fence) {
-      const closing = FENCE.exec(raw)
-      if (closing && closing[1][0] === fence.marker[0] && closing[1].length >= fence.marker.length && !closing[2]) {
-        fence = null
-      } else if (fence.block) {
-        fence.block.lines.push(raw)
+      const { marker, block, column } = fence
+      if (sameContainers) {
+        const closing = FENCE_END.exec(match.content)
+        if (closing && closing[1][0] === marker[0] && closing[1].length >= marker.length) {
+          fence = null
+        } else if (block) {
+          block.lines.push(stripListIndent(raw, column))
+        }
+        return
       }
+      fence = null
+    }
+    if (htmlBlock) {
+      if (sameContainers && (!htmlBlock.endsAtBlank || !blank)) {
+        if (htmlBlock.end?.test(match.content)) htmlBlock = null
+        return
+      }
+      htmlBlock = null
+    }
+
+    if (!sameContainers && paragraph && !blank &&
+      !LIST_MARKER.test(match.content) && !interruptsParagraph(match.content)) {
+      // 段落续行可以省略任意外层容器前缀，原容器在下一行仍可显式续接。
+      if (!containers.some(container => container.kind === 'quote')) prose.push({ line, text: raw })
       return
     }
-    const opening = FENCE.exec(raw)
+
+    containers.length = match.depth
+    const item = containers[containers.length - 1]
+    if (item?.kind === 'list') {
+      if (blank && item.empty) containers.pop()
+      if (!blank) item.empty = false
+    }
+    const outerDepth = containers.length
+    const content = openContainers(match.content, containers, paragraph && sameContainers)
+    const quoted = containers.some(container => container.kind === 'quote')
+    const html = htmlBlockBoundary(content)
+    if (html) {
+      if (!html.end?.test(content)) htmlBlock = html
+      paragraph = false
+      return
+    }
+
+    const opening = FENCE.exec(content)
     if (opening) {
-      fence = { marker: opening[1], block: opening[2] === FENCE_INFO ? { line: line + 1, lines: [] } : null }
-      if (fence.block) blocks.push(fence.block)
+      // 引文围栏是示例。只提取引文之外的模型，并保留原 YAML 的缩进和源行号。
+      const block = !quoted && opening[2] === FENCE_INFO ? { line: line + 1, lines: [] } : null
+      fence = { marker: opening[1], column: expanded.length - content.length, block }
+      if (block) blocks.push(block)
+      paragraph = false
       return
     }
-    prose.push({ line, text: raw })
+
+    const contentIndent = markdownIndent(content)
+    const continuesParagraph = paragraph && sameContainers && outerDepth === containers.length
+    paragraph = contentIndent < content.length && (contentIndent < MARKDOWN_TAB_WIDTH || continuesParagraph) &&
+      !interruptsParagraph(content) && !(continuesParagraph && SETEXT_UNDERLINE.test(content))
+    if (!quoted) prose.push({ line, text: raw })
   })
   return { blocks, prose }
 }
@@ -499,37 +655,180 @@ function checkAliases(model, elements, locate, repo) {
 /** 小节标题与两行判定：条件名 → 命中时应声明的模型键。 */
 const DECISION_TITLE = '可视化判定'
 const DECISION_ROWS = Object.freeze({ 状态变动: 'machines', 流程变动: 'flows' })
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?)[ \t]*#*[ \t]*)?$/
+/** 下划线标题可以包含连续的多行正文，列表、引用和分隔线会结束正文。 */
+const PARAGRAPH_LINE = /^ {0,3}(?![-+*](?:[ \t]|$)|\d+[.)](?:[ \t]|$)|>)\S/
+const SETEXT_UNDERLINE = /^ {0,3}(=+|-+)[ \t]*$/
+const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
+/** 列表须有内容才能中断段落，有序列表的起始数值须为 1，允许最多九位数字。 */
+const INTERRUPTING_CONTAINER = /^ {0,3}(?:>|(?:[-+*]|0{0,8}1[.)])[ \t]+[^ \t])/
+const LINK_LABEL_START = /^ {0,3}\[/
+/** CommonMark 限制链接标签最多 999 个字符，反斜杠只转义 ASCII 标点。 */
+const LINK_LABEL_LIMIT = 999
+const MARKDOWN_PUNCTUATION = String.raw`[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]`
+const ESCAPABLE_PUNCTUATION = new RegExp(MARKDOWN_PUNCTUATION)
+const LINK_BACKSLASH = String.raw`\\(?:${MARKDOWN_PUNCTUATION}|(?!${MARKDOWN_PUNCTUATION}))`
+const LINK_TARGET = new RegExp(String.raw`^[ \t]*(<(?:${LINK_BACKSLASH}|[^<>\\])*>|(?!<)(?:${LINK_BACKSLASH}|[^\x00-\x20\x7f\\])+)(?:[ \t]+(.*))?$`)
+const LINK_PARENTHESES = new RegExp(String.raw`\\${MARKDOWN_PUNCTUATION}|[()]`, 'g')
+const LINK_TITLE_CLOSE = { '"': '"', "'": "'", '(': ')' }
 const DECISION_ROW = /^(状态变动|流程变动)\s*[：:]\s*(.*)$/
 /** 命中行：`命中 → machines: a, b`，箭头也接受 `->`。 */
 const HIT = /^命中\s*(?:→|->)\s*([A-Za-z]+)\s*[：:]\s*(.*)$/
 /** 命中行末尾的括号备注（中文或英文括号）：与未命中行一样允许写原因，不参与 ID 解析。 */
 const TRAILING_REMARK = /\s*[（(][^（）()]*[）)]\s*$/
 
+/** 尖括号外的链接目标允许成对的圆括号，转义的括号不参与配对。 */
+function hasBalancedLinkTarget(target) {
+  if (target.startsWith('<')) return true
+  let depth = 0
+  for (const [token] of target.matchAll(LINK_PARENTHESES)) {
+    if (token === '(') depth++
+    if (token === ')' && --depth < 0) return false
+  }
+  return depth === 0
+}
+
+/** 只在同一段落内延续链接定义，保留新块的起始行供标题扫描。 */
+function nextLinkLine(prose, index) {
+  const next = prose[index + 1]
+  // 源行号的间隔表示围栏或 HTML 块已被移除。缩进正文仍可续行。
+  if (next?.line !== prose[index].line + 1 || !/[^ \t]/.test(next.text)) return null
+  const { text } = next
+  if (HEADING.test(text) || SETEXT_UNDERLINE.test(text) || THEMATIC_BREAK.test(text) || INTERRUPTING_CONTAINER.test(text)) {
+    return null
+  }
+  return text
+}
+
+/**
+ * 读完标签或标题。读取范围只到未转义的结束符，保留同一行余下的输入。
+ * @param {{ line: number, text: string }[]} prose 可检查的正文及其原始行号。
+ * @param {number} index 字段起始行索引。
+ * @param {string} text 起始行中打开符后的内容。
+ * @param {string} close 对应的结束符。
+ * @param {string} forbidden 在字段内必须转义的打开符。
+ * @returns {{ index: number, content: string, tail: string }|null} 字段及其后的文本，或 null 表示无法闭合。
+ */
+function readLinkField(prose, index, text, close, forbidden = '') {
+  const lines = []
+  while (text !== null) {
+    for (let offset = 0; offset < text.length; offset++) {
+      const char = text[offset]
+      if (char === '\\' && ESCAPABLE_PUNCTUATION.test(text[offset + 1] ?? '')) {
+        offset++
+      } else if (char === close) {
+        lines.push(text.slice(0, offset))
+        return { index, content: lines.join('\n'), tail: text.slice(offset + 1) }
+      } else if (char === forbidden) {
+        return null
+      }
+    }
+    lines.push(text)
+    text = nextLinkLine(prose, index)
+    index++
+  }
+  return null
+}
+
+/** 标题闭合后的同一行只能有空白，否则整段不是链接标题。 */
+function linkTitleEnd(prose, index, text) {
+  const value = text?.replace(/^[ \t]+/, '')
+  const open = value?.[0]
+  const close = LINK_TITLE_CLOSE[open]
+  if (!close) return null
+  const title = readLinkField(prose, index, value.slice(1), close, open === '(' ? '(' : '')
+  return title && /^[ \t]*$/.test(title.tail) ? title.index : null
+}
+
+/**
+ * 在段落开始时读取链接定义。遇到围栏或 HTML 块留下的行号间隔时，停止读取。
+ * @param {{ line: number, text: string }[]} prose 可检查的正文及其原始行号。
+ * @param {number} index 候选链接定义的索引。
+ * @returns {number|null} 定义最后一行的索引，或 null 表示普通正文。
+ */
+function linkDefinitionEnd(prose, index) {
+  const text = prose[index].text
+  const start = LINK_LABEL_START.exec(text)
+  if (!start) return null
+  const label = readLinkField(prose, index, text.slice(start[0].length), ']', '[')
+  if (!label?.content.trim() || label.content.length > LINK_LABEL_LIMIT || !label.tail.startsWith(':')) return null
+
+  const remainder = label.tail.slice(1).replace(/^[ \t]+/, '')
+  const targetIndex = remainder ? label.index : label.index + 1
+  const targetText = remainder || nextLinkLine(prose, label.index)
+  const target = targetText && LINK_TARGET.exec(targetText)
+  if (!target || !hasBalancedLinkTarget(target[1])) return null
+
+  const inlineTitle = target[2]?.replace(/^[ \t]+/, '')
+  if (inlineTitle) return linkTitleEnd(prose, targetIndex, inlineTitle)
+  // 下一行的标题可选，识别失败时保留该行供常规块扫描。
+  return linkTitleEnd(prose, targetIndex + 1, nextLinkLine(prose, targetIndex)) ?? targetIndex
+}
+
+/**
+ * 按正文行位置记录井号式或下划线式标题。下划线涵盖整个连续段落。
+ * @param {{ line: number, text: string }[]} prose 可检查的正文及其原始行号。
+ * @returns {{ level: number, title: string }[]} 按正文索引存放的标题。
+ */
+function readHeadings(prose) {
+  const headings = new Array(prose.length)
+  let paragraphStart = -1
+  for (let index = 0; index < prose.length; index++) {
+    const { line, text } = prose[index]
+    // 跳过围栏或 HTML 块后，不能将前后两个段落合成一个标题。
+    if (prose[index - 1]?.line !== line - 1) paragraphStart = -1
+    // 链接定义不能打断已开始的段落，否则会把多行标题拆成两个块。
+    if (paragraphStart < 0) {
+      const end = linkDefinitionEnd(prose, index)
+      if (end !== null) {
+        index = end
+        continue
+      }
+    }
+    const atx = HEADING.exec(text)
+    const underline = SETEXT_UNDERLINE.exec(text)
+    if (atx) {
+      headings[index] = { level: atx[1].length, title: atx[2] ?? '' }
+      paragraphStart = -1
+    } else if (underline && paragraphStart >= 0) {
+      const title = prose.slice(paragraphStart, index).map(row => row.text.trim()).join('\n')
+      headings[paragraphStart] = { level: underline[1][0] === '=' ? 1 : 2, title }
+      paragraphStart = -1
+    } else if (!PARAGRAPH_LINE.test(text) || THEMATIC_BREAK.test(text)) {
+      paragraphStart = -1
+    } else if (paragraphStart < 0) {
+      paragraphStart = index
+    }
+  }
+  return headings
+}
+
 /**
  * 规则 5：解析 design.md 的「可视化判定」小节，与模型中的状态机、流程 ID 双向比较。
- * 判定不依赖变更等级：propose 阶段还没有等级，所以 design.md 存在即要求该小节。
  * @param {{ line: number, text: string }[]} prose 代码块之外的行（代码块中的同名标题不算小节）。
  * @param {{ machines: string[], flows: string[] }|null} ids 模型中的 ID；YAML 无法解析时为 null，只检查小节格式。
+ * @param {boolean} hasModelBlock 是否有变更模型代码块，包含无法解析的代码块。
  * @returns {object[]} 检查项。
  */
-function checkDecision(prose, ids) {
+function checkDecision(prose, ids, hasModelBlock) {
   const out = []
   const add = (text, detail, line = null) => out.push(finding(RULE.DECISION, text, detail, { line }))
-  const start = prose.findIndex(({ text }) => {
-    const heading = HEADING.exec(text)
-    return heading && heading[2] === DECISION_TITLE
-  })
+  const headings = readHeadings(prose)
+  const start = headings.findIndex(heading => heading?.title.trim().replace(/^(\*\*|__)(.+)\1$/, '$2') === DECISION_TITLE)
   if (start < 0) {
-    add(DECISION_TITLE, `design.md 缺少「${DECISION_TITLE}」小节：逐条声明状态变动、流程变动是否命中（格式见 shared/change-model.md）`)
+    // 即使模型解析失败，已有变更模型代码块也需要配套的小节。
+    if (hasModelBlock) {
+      add(DECISION_TITLE, `design.md 缺少「${DECISION_TITLE}」小节：逐条声明状态变动、流程变动是否命中（格式见 shared/change-model.md）`)
+    }
     return out
   }
-  const level = HEADING.exec(prose[start].text)[1].length
+  const level = headings[start].level
   const declared = { machines: [], flows: [] }
   const seen = new Set()
-  for (const { line, text } of prose.slice(start + 1)) {
-    const heading = HEADING.exec(text)
-    if (heading && heading[1].length <= level) break
+  for (let index = start + 1; index < prose.length; index++) {
+    const heading = headings[index]
+    if (heading && heading.level <= level) break
+    const { line, text } = prose[index]
     const row = DECISION_ROW.exec(text.replace(/^\s*[-*+]\s+/, '').replace(/\*\*/g, '').trim())
     if (!row) continue
     const [, label, value] = row
@@ -609,7 +908,7 @@ function checkChange(changeRoot, repo) {
       }
       ids = schema.ids || null
     }
-    blocking.push(...checkDecision(prose, ids))
+    blocking.push(...checkDecision(prose, ids, blocks.length > 0))
   }
   const report = { verdict: blocking.length ? 'BLOCKED' : 'PASS', blocking, warnings, exemptions }
   return { report, model: blocking.length ? null : model }

@@ -1,8 +1,8 @@
 # 实现后双轴评审规则（唯一事实源）
 
 > `/opsx:quality`（skill `openspec-code-quality`）在 Phase 5.5 执行的**双轴独立评审**：轴的职责边界、固定基线、报告骨架、汇总与裁决规则。
-> 本 skill 的 `SKILL.md` 与 `roles/*.md` 用 skill 内相对路径 `shared/dual-axis-review.md` 引用本文件；其他 skill 跨 skill 引用 `../openspec-code-quality/shared/dual-axis-review.md`；Glob 兜底搜 `**/openspec-code-quality/shared/dual-axis-review.md`。
-> 确定性校验脚本（下文 `<GATE>`）= `../openspec-technical-review/scripts/implementation-gate.mjs`（相对本 skill 目录解析；解析不到时 Glob 搜 `**/openspec-technical-review/scripts/implementation-gate.mjs`），运行需 Node.js ≥ 16。
+> 本 skill 的 `SKILL.md` 与 `roles/*.md` 用 skill 内相对路径 `shared/dual-axis-review.md` 引用本文件；其他 skill 跨 skill 引用 `<SKILL_DIR>/../openspec-code-quality/shared/dual-axis-review.md`；Glob 兜底搜 `**/openspec-code-quality/shared/dual-axis-review.md`。
+> 确定性校验脚本（下文 `<GATE>`）= `<SKILL_DIR>/../openspec-technical-review/scripts/implementation-gate.mjs`（相对本 skill 目录解析；解析不到时 Glob 搜 `**/openspec-technical-review/scripts/implementation-gate.mjs`），运行需 Node.js ≥ 16。
 
 ## 为什么拆成两个轴
 
@@ -42,7 +42,7 @@ Spec Fidelity 的每条 finding 在「建议修复」列开头写 `[根因 <类�
 | C2 | 规划缺陷 | 修复所需的规划修改属于方案变更档 |
 | C3 | 规划文字错误 | 修复只需措辞档的规划修改，实现不需要改 |
 
-C2 与 C3 按 `../openspec-technical-review/shared/gate-policy.md` 第 5 节的规划档位判据区分；没有 `review-summary.md` 时也用同一判据。无法在 C1 与 C2 之间或 C2 与 C3 之间确定时，判据不确定时取 C2，不把尚未评审的规划修改带进实现。
+C2 与 C3 按 `../../openspec-technical-review/shared/gate-policy.md` 第 5 节的规划档位判据区分；没有 `review-summary.md` 时也用同一判据。无法在 C1 与 C2 之间或 C2 与 C3 之间确定时，判据不确定时取 C2，不把尚未评审的规划修改带进实现。
 
 在 `review/spec-fidelity.md` 的 `## 根因类别记录` 中按 ID 为每个已分类的 SPEC finding 写一个列表项，例如 `- SPEC-02：[根因 C2]`。重跑覆盖报告时保留已有记录，即使对应条目已移出 Findings 表。用户纠正类别时更新同一 ID 的记录；若 Findings 表仍有该条目，同步更新前缀。状态只从 Finding 台账读取，不在列表中重复。旧报告的开放 finding 没有根因前缀时，Step 6 先按判据补判，再写出问题。
 
@@ -124,7 +124,7 @@ node <GATE> baseline <changeRoot> [--base <变更起点 commit>]
 
 ## 原始报告骨架
 
-finding 字段、五条硬规则与维度结论**完全沿用** `../openspec-technical-review/shared/finding-format.md`，此处只规定本评审的差异：
+finding 字段、五条硬规则与维度结论**完全沿用** `../../openspec-technical-review/shared/finding-format.md`，此处只规定本评审的差异：
 
 - `位置` 必须写成 `文件路径:行号`（可带行号区间 `:12-20`）。Spec Fidelity 报告「缺失实现」时，指向 spec / design / tasks 中对应需求所在行。**无法定位到行的 finding 不得提交**。
 - 「触发场景」对 Standards 放宽为维护场景（如「下次改这段折扣规则要同步改 3 处，漏一处就两套算法并存」），但仍须具体到「改什么会漏什么」。
@@ -137,7 +137,7 @@ finding 字段、五条硬规则与维度结论**完全沿用** `../openspec-tec
 ## 评审基线
 <baseline 命令输出，原样粘贴>
 
-## 上轮闭环验证                            ← 仅重跑时，规则见 ../openspec-technical-review/shared/closed-loop-verification.md
+## 上轮闭环验证                            ← 仅重跑时，规则见 ../../openspec-technical-review/shared/closed-loop-verification.md
 
 ## Findings                                ← 只保留未闭环项与本轮新发现的项
 
@@ -203,7 +203,7 @@ Standards Review 结论：有条件通过          ← Spec Fidelity 轴写 Spec
 
 ## 汇总报告 `review/code-review-summary.md`
 
-汇总做索引与裁决，另在「问题卡片」一节转述开放问题，转述以原始报告为准；卡片的格式、用词规则与固定句子见 `../openspec-technical-review/shared/finding-card.md`。汇总不修改、重排或删除原始报告中的任何内容 —— 原始报告才是 finding 的事实源。
+汇总做索引与裁决，另在「问题卡片」一节转述开放问题，转述以原始报告为准；卡片的格式、用词规则与固定句子见 `../../openspec-technical-review/shared/finding-card.md`。汇总不修改、重排或删除原始报告中的任何内容 —— 原始报告才是 finding 的事实源。
 
 ```markdown
 # 实现后双轴评审汇总（<change-name>）
@@ -254,7 +254,7 @@ Code Review Verdict: BLOCKED
 
 - 原始报告缺失、基线不一致、finding 无法定位或前缀与轴不符，说明**评审本身不完整**，不得给出 `PASSED`，补齐后重跑。
 - **未闭环的 Blocker 与 Major 由用户决定处理方式**：quality 收尾时用 `AskUserQuestion` 按「根因类别」逐条询问，裁决为 `PASSED` 时也询问；Minor 不询问，两轴结论中列为条件的 Minor 除外（步骤见 `../SKILL.md`「Step 6」）。quality 不改已有规划内容；规划修改只走 `/opsx:update`。
-- 「有条件通过」的每个条件必须对应 `tasks.md` 的一个勾选项，或者（只需修改规划产物时）对应该产物的 `<文件>:<行号>`，或者已记为 risk accepted、误报；来自 Major 的条件都没有时视同 Blocker（沿用 `../openspec-technical-review/shared/gate-policy.md`），来自 Minor 的条件只询问，用户回答之前与之后都不阻断归档。
+- 「有条件通过」的每个条件必须对应 `tasks.md` 的一个勾选项，或者（只需修改规划产物时）对应该产物的 `<文件>:<行号>`，或者已记为 risk accepted、误报；来自 Major 的条件都没有时视同 Blocker（沿用 `../../openspec-technical-review/shared/gate-policy.md`），来自 Minor 的条件只询问，用户回答之前与之后都不阻断归档。
 - **条件的来源**：条件只能来自 Major，或来自只需修改规划产物的 Minor（经 `/opsx:update` 修改，不改变实现指纹）。要改代码才能修复的 Minor 不列为条件，只有这类 Minor 时结论写「通过」。例外：Standards 的 Minor 违反项目约定时可以列为条件，限两类：仓库中没有先例的新写法（`git grep` 找不到同类写法）、注释与代码不一致；列为条件时，Standards 在结论段写出该 finding ID，结论为「有条件通过」，Step 6 询问该条。这类 Minor 保持 `open`，不阻断归档，由完成清单的「没做与遗留」列出；用户决定修复时，按「修复与重跑」新增任务再做。
 - 误报与 risk accepted 按 `gate-policy.md` 第 4 节在**对应轴的原始报告**里具名留痕，并把该 finding 的闭环状态改为 `false-positive` / `risk-accepted`（保留该行）。驳回人、接受人由 agent 按用户对该 finding ID 的回复写入，记录末尾加一行 `> 来源：AskUserQuestion，交互会话`；用户名取项目的 `git config user.name`。
 - **任一轴未闭环 Blocker 未清零时不得 `/opsx:archive`**。
@@ -283,7 +283,7 @@ node <GATE> review <changeRoot>
 
 ## 修复与重跑
 
-- 修复动作回 `tasks.md` 新增勾选项再做。不在未勾选任务内进行的修改（门禁外提交、评审后的补日志或重构）按档位登记到 `tasks.md` 的 `## 实现后修改登记`，`行为` 档位同时新增任务（规则见 `../openspec-apply-change/shared/post-implementation-changes.md`；门禁外提交的闭环要求见 `closed-loop-verification.md`「实现后双轴评审的差异」）。
+- 修复动作回 `tasks.md` 新增勾选项再做。不在未勾选任务内进行的修改（门禁外提交、评审后的补日志或重构）按档位登记到 `tasks.md` 的 `## 实现后修改登记`，`行为` 档位同时新增任务（规则见 `../../openspec-apply-change/shared/post-implementation-changes.md`；门禁外提交的闭环要求见 `closed-loop-verification.md`「实现后双轴评审的差异」）。
 - **实现未变或只有注释差异时不开新一轮**：`node <GATE> classify <changeRoot> --from <上一轮 Fingerprint>` 的 `other` 为空时，输出「无需新一轮」，不生成新基线；在 `../SKILL.md`「Step 6」核对闭环，再询问剩余开放问题。
 - **只改测试时不开新一轮**：同一命令的 `unregistered` 为空、`registered` 全部为 `仅测试` 时，同样输出「无需新一轮」，不生成新基线，按 Step 6 核对和询问。测试不改变生产代码的行为，不为测试改动重评 Spec Fidelity；断言的修改与删除由 `/opsx:verify` 对照登记行核对。
 - **等价增量轮只跑 Standards**：同一命令的 `unregistered` 为空、`registered` 全部为 `等价` 或 `仅测试`、且至少有一个 `等价` 时，本轮只重跑 Standards，Spec Fidelity 沿用：
@@ -309,9 +309,9 @@ node <GATE> review <changeRoot>
 
 ## 适用范围与兼容
 
-- 分级沿用 `../openspec-technical-review/shared/gate-levels.md`：**L2/L3 必须**；**L0/L1 推荐**，未生成不阻断归档。等级取变更目录 `overview.md` 的分级行；读不到等级时按保守口径要求（等同 L2/L3）。
+- 分级沿用 `../../openspec-technical-review/shared/gate-levels.md`：**L2/L3 必须**；**L0/L1 推荐**，未生成不阻断归档。等级取变更目录 `overview.md` 的分级行；读不到等级时按保守口径要求（等同 L2/L3）。
 - **MVP 且未命中升级信号仍要跑两轴**（L0/L1 的放宽不覆盖它）：这类变更已跳过编码前技术评审，双轴评审是它唯一的代码侧评审（理由见 `gate-levels.md`「方案类型维度」）。
-- **启用判据**（校验脚本据此判定）：`review/` 下存在任一双轴产物，或 `overview.md` 分级行为 MVP、L2、L3（与任务清单是否按切片组织无关），或没有可读的分级行而 `tasks.md` 任一切片声明了 `Evidence:` 引用（按新规则创建的变更）即视为启用（口径见 `../openspec-technical-review/shared/implementation-gate-check.md`「适用范围与不追溯」）；启用后三份文件缺一不可 —— L0/L1 一旦创建了任一双轴产物，也必须按本规则完整产出，不接受半套报告。
+- **启用判据**（校验脚本据此判定）：`review/` 下存在任一双轴产物，或 `overview.md` 分级行为 MVP、L2、L3（与任务清单是否按切片组织无关），或没有可读的分级行而 `tasks.md` 任一切片声明了 `Evidence:` 引用（按新规则创建的变更）即视为启用（口径见 `../../openspec-technical-review/shared/implementation-gate-check.md`「适用范围与不追溯」）；启用后三份文件缺一不可 —— L0/L1 一旦创建了任一双轴产物，也必须按本规则完整产出，不接受半套报告。
 - **不追溯历史变更**：本规则之前产出的 `review/code-quality.md` 继续按原规则被 `/opsx:archive` 识别，不要求补跑双轴。
 
 ## 产物的 git 归属

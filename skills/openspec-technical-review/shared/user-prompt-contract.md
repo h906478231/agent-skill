@@ -1,7 +1,7 @@
 # 用户提问与手写提示（唯一事实源）
 
 > 签署字段的手写操作卡、分档确认弹窗的分档核对句、需要理由或阈值的提问的预拟草稿，以及 8 类非评审弹窗的选项标签与后果。
-> 路径：`<SKILL_DIR>/shared/user-prompt-contract.md`。技术评审 `SKILL.md`、`shared/gate-policy.md` 与 `shared/apply-gate-check.md` 在 skill 内引用本文件；其他 skill 跨 skill 引用 `../openspec-technical-review/shared/user-prompt-contract.md`；找不到时用 Glob 搜 `**/openspec-technical-review/shared/user-prompt-contract.md`。
+> 路径：`<SKILL_DIR>/shared/user-prompt-contract.md`。技术评审 `SKILL.md`、`shared/gate-policy.md` 与 `shared/apply-gate-check.md` 在 skill 内引用本文件；其他 skill 跨 skill 引用 `<SKILL_DIR>/../openspec-technical-review/shared/user-prompt-contract.md`；找不到时用 Glob 搜 `**/openspec-technical-review/shared/user-prompt-contract.md`。
 >
 > 评审问题的卡片、三处评审问题弹窗的问题文字与选项后果，以及流程提示句见 `finding-card.md`，本文件不复制。本文件只规定对话回复与弹窗中给用户看的文字，不改变签署字段、留痕字段、门禁裁决与各档位判据的规则。
 

@@ -14,7 +14,7 @@ OpenSpec Grill 门禁的完整操作依据：从判断是否需要访谈，到�
 
 ```text
 你的项目/                         本 skill 仓库/
-├── .claude/                      ├── skills/openspec-grill-policy/
+├── .claude/                      ├── optional/openspec-grill-policy/
 │   ├── grill-policy.yml          │   ├── grill-policy.yml
 │   └── templates/                │   └── templates/
 ├── scripts/                      ├── scripts/grill/
@@ -24,7 +24,7 @@ OpenSpec Grill 门禁的完整操作依据：从判断是否需要访谈，到�
     └── grill-gate-manual.md          └── grill-gate-manual.md
 ```
 
-**推荐路径是 skill**：调用 `/openspec-grill-policy` 即表示需要 Grill，无需判断、无需安装脚本。脚本路径是为需要批量检查或接入 CI 的场景准备的。
+按快速开始指定 `optional/openspec-grill-policy/` 安装。调用 `/openspec-grill-policy` 即表示需要 Grill。需要批量检查或接入 CI 时使用脚本。 [安装步骤](grill-quickstart.md)
 
 ---
 
@@ -323,7 +323,7 @@ node scripts/grill-check.js health-report
 - [2 分钟快速开始](./grill-quickstart.md)
 - [工作流选择指南](./openspec-workflow-guide.md)
 - [脚本说明与 CI 集成](../scripts/grill/README.md)
-- [skill 完整说明](../skills/openspec-grill-policy/SKILL.md)
+- [skill 完整说明](../optional/openspec-grill-policy/SKILL.md)
 
 ---
 

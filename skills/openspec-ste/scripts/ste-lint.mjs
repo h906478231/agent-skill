@@ -15,7 +15,7 @@
  *
  * 输出：check / text 输出一个 JSON 对象 { verdict, blocking, warnings, exemptions }；config-snippet 输出 YAML；
  *   reply-hook 命中禁用别名时输出 { decision: 'block', reason }，只有告警时输出 { systemMessage }，放行时无输出，退出码恒为 0。
- * 配置：内置默认值 shared/vocabulary.yaml，项目 openspec/ste.yaml 按 add / remove / thresholds 合并。
+ * 配置：项目 openspec/ste.yaml 可覆盖词表与阈值，并为 check / text 按规则启用严格阻断。
  * 退出码：0 通过（无阻断项）；1 存在阻断项；2 参数或环境错误（变更目录不存在、术语表非法等）。
  */
 
@@ -61,7 +61,7 @@ const RULE = Object.freeze({
   ENV: 'ENV',
 })
 
-/** 检查模式：产物（check / text）与对话回复的分级不同，见 ste-rules.md「产物 / 对话」列。 */
+/** 检查模式：产物（check / text）可启用严格阻断，对话回复使用固定分级。 */
 const MODE = Object.freeze({ ARTIFACT: 'artifact', REPLY: 'reply' })
 
 /** 命中级别：阻断项影响退出码，告警项不影响。 */
@@ -300,7 +300,7 @@ function mergeEntries(defaults, override, toEntry, label, where) {
 
 /**
  * 读取内置默认值并合并项目 openspec/ste.yaml。
- * @returns {{ thresholds: object, vocabulary: object[], vague: object[], safetyStarts: string[] }}
+ * @returns {{ thresholds: object, vocabulary: object[], vague: object[], safetyStarts: string[], blockVocabulary?: boolean, blockVague?: boolean }}
  * @throws {LintError} 项目文件不是合法 YAML 或不符合 schema 时抛出。
  */
 function loadConfig(repo) {
@@ -309,27 +309,33 @@ function loadConfig(repo) {
   if (!existsSync(file)) return defaults
   const label = PROJECT_CONFIG
   const data = readYaml(file, label)
-  expectKeys(data, ['version', 'vocabulary', 'vague', 'thresholds'], label, '顶层')
+  expectKeys(data, ['version', 'vocabulary', 'vague', 'thresholds', 'block_vocabulary', 'block_vague'], label, '顶层')
+  const { block_vocabulary: blockVocabulary = false, block_vague: blockVague = false } = data
+  expect(typeof blockVocabulary === 'boolean', label, 'block_vocabulary 必须是布尔值')
+  expect(typeof blockVague === 'boolean', label, 'block_vague 必须是布尔值')
   return {
     thresholds: { ...defaults.thresholds, ...(data.thresholds === undefined ? {} : thresholdValues(data.thresholds, label, false)) },
     vocabulary: mergeEntries(defaults.vocabulary, data.vocabulary, vocabularyEntry, label, 'vocabulary'),
     vague: mergeEntries(defaults.vague, data.vague, vagueEntry, label, 'vague'),
     safetyStarts: defaults.safetyStarts,
+    blockVocabulary,
+    blockVague,
   }
 }
 
 /**
  * 生成词级规则：禁用别名、非受控通用词、模糊词。
- * 对话回复中非受控词与模糊词只告警（level 为 warning），禁用别名在两种模式下都阻断。
+ * 禁用别名始终阻断。其他词命中默认告警，严格开关只用于产物与纯文本检查。
  */
 function wordRules(aliases, config, glossaryNames, mode) {
-  const level = mode === MODE.REPLY ? LEVEL.WARNING : LEVEL.BLOCKING
+  const vocabularyLevel = mode === MODE.ARTIFACT && config.blockVocabulary ? LEVEL.BLOCKING : LEVEL.WARNING
+  const vagueLevel = mode === MODE.ARTIFACT && config.blockVague ? LEVEL.BLOCKING : LEVEL.WARNING
   const shields = entry => [...entry.exceptions, ...longerNames(glossaryNames, entry.word)]
   return [
     ...aliases.map(rule => ({ ...rule, level: LEVEL.BLOCKING })),
     ...config.vocabulary.map(entry => ({ word: entry.word, rule: RULE.VOCABULARY, replacement: entry.replacement,
-      shields: shields(entry), level })),
-    ...config.vague.map(entry => ({ word: entry.word, rule: RULE.VAGUE, shields: shields(entry), level })),
+      shields: shields(entry), level: vocabularyLevel })),
+    ...config.vague.map(entry => ({ word: entry.word, rule: RULE.VAGUE, shields: shields(entry), level: vagueLevel })),
   ]
 }
 

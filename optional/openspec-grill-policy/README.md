@@ -10,9 +10,9 @@
 
 ```bash
 # 根据你使用的 agent 选择
-npx skills add h906478231/agent-skill --skill openspec-grill-policy -a claude-code
-npx skills add h906478231/agent-skill --skill openspec-grill-policy -a codex
-npx skills add h906478231/agent-skill --skill openspec-grill-policy -a opencode
+npx skills add https://github.com/h906478231/agent-skill/tree/main/optional/openspec-grill-policy -a claude-code
+npx skills add https://github.com/h906478231/agent-skill/tree/main/optional/openspec-grill-policy -a codex
+npx skills add https://github.com/h906478231/agent-skill/tree/main/optional/openspec-grill-policy -a opencode
 ```
 
 ### 使用（三个命令）

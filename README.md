@@ -5,7 +5,8 @@
 ## 目录结构
 
 ```
-skills/          跨 agent 通用能力（47 个），SKILL.md 标准格式
+skills/          跨 agent 通用能力（46 个），SKILL.md 标准格式
+optional/        按需安装的 skill
 claude/          Claude Code 专用资产（command / subagent），其他 agent 不支持
 plugins/         Claude Code 插件（browser-bookmarks：收藏网页管理），市场清单在 `.claude-plugin/marketplace.json`
 workflow/        云舟编排脚本（`.workflow.js`）与研发流程文档
@@ -14,7 +15,7 @@ scripts/         打包、引用校验、配置向导
 docs/            接入与使用文档
 ```
 
-`skills/` 是 `npx skills` 扫描的目录；`claude/` 不会被扫描，需手动链接或复制。
+`npx skills` 默认发现 `skills/` 中的通用能力，也可能列出 `plugins/` 中的插件 skill。按需安装时指定 `optional/` 下的 skill 目录。`claude/` 中的命令与子 agent 需手动链接或复制。
 
 ## 快速开始
 
@@ -29,7 +30,7 @@ docs/            接入与使用文档
 
 ### 一键安装（推荐）
 
-安装所有 47 个 skills 到支持的 AI 编码工具：
+将 `skills/` 中的 46 个通用 skill 安装到支持的 AI 编码工具：
 
 ```bash
 npx skills add h906478231/agent-skill -g -a '*'
@@ -158,23 +159,26 @@ npx skills remove --skill ddd-aggregate
 `openspec-verify-change` `openspec-propose` `openspec-apply-change`
 `openspec-update-change` `openspec-archive-change` `openspec-explore` `openspec-sync-specs`
 
-### OpenSpec 流程增强（13 个）
+### OpenSpec 流程增强（12 个）
 
 | skill                      | 作用 | 命令 |
 |---|---|---|
 | `openspec-grill`               | Phase 1 决策树分轮访谈：消除隐含假设，沉淀 CONTEXT.md 领域术语与 ADR（项目级资产） | `/opsx:grill` |
-| `openspec-grill-policy`        | **可选**的项目级 Grill 门禁（给需要访谈留痕与放行签字的团队）：判定表、模板、`grill-check.js` / `create-grill.js`，脚本与操作手册在仓库 `scripts/grill/` 与 `docs/` 下。默认流程用 `/opsx:grill`，不要求装它 | 由主 agent 加载 |
 | `openspec-fact-research` | 事实预调研：explore 之前由一个只读子 agent 针对一个主题或云舟任务取证，带编号的事实写入变更根目录的 `research.md`；只写事实，不推荐方案，不写云舟 | `/opsx:research` |
 | `openspec-technical-review`    | 编码前多维度技术评审门禁（含 `shared/` 规则事实源、roles、hook、workflow） | `/opsx:review` |
 | `openspec-change-overview` | 变更总览：文档地图 / 端到端流程 / 字段变更台账 / 规则条件可追溯矩阵；由一个子 agent 生成，主会话只接收结论 | `/opsx:overview` |
 | `openspec-code-quality`    | 实现后双轴独立评审：同一固定基线并行跑 Standards Review 与 Spec Fidelity Review，汇总按任一轴未闭环 Blocker 阻断；项目配置了 Sonar 时最后扫描本次修改的行 | `/opsx:quality` |
 | `openspec-discussion-sync` | OpenSpec 流程内子 agent 讨论结论回流契约与落盘规则 | 无（由主 agent 加载） |
 | `openspec-finding-explain` | 为单个 finding 生成业务场景解析文档，解释它对业务意味着什么 | `/opsx:explain` |
-| `openspec-ste` | 中文 STE 检查：propose / update / apply / verify 四个卡点阻断禁用别名、非受控通用词与模糊词；含 Claude Code Stop hook（需手动注册） | 无（由四个卡点调用） |
+| `openspec-ste` | STE 检查在 propose / update / apply / verify 四个卡点默认只阻断禁用别名（`C-R1.11`），非受控通用词（`C-R1.1`）与模糊词（`C-R4.1`）只告警。可在 `openspec/ste.yaml` 单独或同时启用 `block_vocabulary: true` 和 `block_vague: true`，分别阻断 `C-R1.1` 和 `C-R4.1`。含 Claude Code Stop hook（需手动注册） | 无（由四个卡点调用） |
 | `openspec-explainer-video` | 按人工要求为含变更模型的变更生成讲解视频：AI 编写分镜，人工签署后用 Manim 渲染配音与中文硬字幕；默认离线 TTS，不进入默认流程。依赖由 `video.mjs doctor` 给出安装指引 | `/opsx:video` |
 | `openspec-change-recap` | 完成清单：为已归档变更按新增、修改、删除、修复、没做与遗留列出事项，以实际结果为准；脚本按主题打印跨变更总表。archive 归档后自动生成，由一个子 agent 生成 | `/opsx:recap` |
 | `openspec-change-progress` | 进度视图：只读当前项目的 `openspec/`，为每个活跃变更列出分级、阶段、任务勾选数、待决定条数、卡点与下一步命令；阶段推导读取门禁脚本 `facts` 的输出，`--json` 供 agent 读取 | `/opsx:progress` |
 | `openspec-autopilot` | 托管：签字后把变更交给本机调度脚本（launchd），按进度规则依次运行 apply、quality、verify、archive；agent 的提问、告警与出口动作（提交与合并、推送）变成飞书决策卡片，用户点选后继续；不代签，不写云舟 | `/opsx:autopilot` |
+
+### 可选 Grill 门禁
+
+需要在项目中记录访谈、签字放行和批量检查时，单独安装 `optional/openspec-grill-policy/`。默认工作流的访谈入口为 `/opsx:grill`。 [安装步骤](docs/grill-quickstart.md)
 
 ### 云舟任务评论（3 个）
 

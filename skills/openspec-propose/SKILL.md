@@ -37,6 +37,9 @@ When ready to implement, run /opsx:apply（本仓自加：先按下文 Output �
    **IMPORTANT**: Do NOT proceed without understanding what the user wants to build.
 
 2. **Create the change directory**
+
+   **主规格模式（本仓自加）**：创建目录前按 `../openspec-technical-review/shared/specs-mode.md` 读取 `specs_mode`。在 `local` 模式下，从当前实现仓代码核实现行行为。`openspec/specs/` 不作为现行基线。仍按 schema 编写增量规格。
+
    ```bash
    openspec new change "<name>"
    ```
@@ -97,11 +100,11 @@ When ready to implement, run /opsx:apply（本仓自加：先按下文 Output �
    - `proposal.md` 要改现有规则时，在 What Changes 之下写「涉及的位置」小节：对每条规则用 `git grep` 搜关键词与同义说法，搜索覆盖文档、命令副本、脚本、hook、测试与主规格，表前写出命令，列为 `位置 | 内容 | 建议`，「位置」写 `文件:行号`，「内容」写原文摘要，建议以「本次改：」或「不改：<理由>」开头，定稿提问逐处列出建议由用户确认。不改现有规则时写「无：本变更不改现有规则」。
    - `design.md` 必须包含「候选方案交叉验证矩阵」（L2/L3：至少 2 个有实质差异的方案 × 成本/性能/复杂度/风险四维，并回答「为什么不选其他方案」；L0/L1 允许单一方案 + 不选其他方案的理由），见 `../openspec-explore/shared/cross-validation.md`；L2/L3 变更还必须包含「测试 Seam 决策」区块，见 `../openspec-explore/shared/seam-decisions.md`。
    - 写 `design.md` 时，按 `../openspec-explore/shared/operating-assumptions.md` 的分级要求和模板编写「运行假设」。
-   - `design.md` 必须包含「可视化判定」小节（本仓自加），逐条声明状态变动、流程变动是否命中；命中时按 `../openspec-change-overview/shared/change-model.md`（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/shared/change-model.md`）在同一 design.md 中编写变更模型（`change-model` 代码块）：删除的元素保留并标 `diff: removed`，新增与修改的迁移、步骤必须引用 Scenario。判定不依赖变更等级。
+   - 编写 `design.md` 时按需添加可视化判定（本仓自加）。状态变动或流程变动命中时，同时写「可视化判定」小节与 `change-model` 代码块。两项均未命中时省略代码块，可省略小节。编写规则见 `../openspec-change-overview/shared/change-model.md`（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/shared/change-model.md`）。删除的元素保留并标 `diff: removed`，新增与修改的迁移和步骤必须引用 Scenario。判定不依赖变更等级。
 
    **STE 检查（本仓自加，非上游原文）** —— 全部产物写完后、输出总结前运行 `node <STE> check <changeRoot>`（`<STE>` = `../openspec-ste/scripts/ste-lint.mjs`，相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-ste/scripts/ste-lint.mjs`），按 `../openspec-ste/shared/gate-check.md` 的「Propose」列处理结果；找不到脚本时在总结中写明「STE 检查已跳过：未找到 openspec-ste（<原因>）」，不得静默跳过。
 
-   **变更模型检查（本仓自加，非上游原文）** —— STE 检查之后、输出总结前运行 `node <CM> check <changeRoot>`（`<CM>` = `../openspec-change-overview/scripts/change-model.mjs`，相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/scripts/change-model.mjs`），退出码按 `../openspec-ste/shared/gate-check.md` 的「Propose」列处理，与 STE 检查相同；按「6 项检查」表修正阻断项并重跑，直到退出码 `0` 才输出总结；修正方式见 `../openspec-change-overview/shared/change-model.md`「6 项检查」。找不到脚本时在总结中写明「变更模型检查已跳过：未找到 openspec-change-overview（<原因>）」，不得静默跳过。
+   **变更模型检查（本仓自加，非上游原文）** —— STE 检查之后、输出总结前运行 `node <CM> check <changeRoot>`（`<CM>` = `../openspec-change-overview/scripts/change-model.mjs`，相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/scripts/change-model.mjs`）。`design.md` 同时缺少 `change-model` 代码块和「可视化判定」小节时，检查直接返回 `0`。任一项存在时执行适用的检查。退出码按 `../openspec-ste/shared/gate-check.md` 的「Propose」列处理，与 STE 检查相同；按「6 项检查」表修正阻断项并重跑，直到退出码 `0` 才输出总结；修正方式见 `../openspec-change-overview/shared/change-model.md`「6 项检查」。找不到脚本时在总结中写明「变更模型检查已跳过：未找到 openspec-change-overview（<原因>）」，不得静默跳过。
 
 5. **Show final status**
    ```bash

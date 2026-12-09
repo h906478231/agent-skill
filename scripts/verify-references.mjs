@@ -23,21 +23,25 @@ import { fileURLToPath } from 'node:url'
 /** 仓库根目录，以脚本自身位置推算，不写死绝对路径。 */
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const SKILLS_DIR = path.join(ROOT, 'skills')
+const SKILL_ROOTS = [SKILLS_DIR, path.join(ROOT, 'optional')]
 
 /** 需要校验的资产目录：只有这几个目录下的 .md 才是规则事实源。 */
 const ASSET_DIRS = ['shared', 'roles', 'hooks']
 
 /** skill 自带脚本的引用写法：只认 scripts/ 下的 .mjs。 */
 const SCRIPT_REF = String.raw`scripts/[A-Za-z0-9._/-]+\.mjs`
+const ASSET_REF = String.raw`(?:(?:${ASSET_DIRS.join('|')})/[A-Za-z0-9._/-]+\.md|${SCRIPT_REF})`
+const DIRECTORY_SEGMENT = '[A-Za-z0-9._-]+/'
 
 /**
  * 引用提取正则。
- * 结构：前缀（<SKILL_DIR>/ 、glob 前缀或若干 ../）+ 可选 skill 名 + 资产目录 + 文件名（或 scripts/*.mjs）。
+ * 显式基准保留全部目录段，避免丢掉路径前缀后误按裸 skill 名解析。
  */
 const REF_PATTERN = new RegExp(
-  String.raw`((?:<SKILL_DIR>/|\*\*/|(?:\.\.?/)*)(?:[A-Za-z0-9._-]+/)?(?:(?:${ASSET_DIRS.join('|')})/[A-Za-z0-9._/-]+\.md|${SCRIPT_REF}))`,
+  String.raw`(?:(?:<SKILL_DIR>/|\.\.?/)(?:${DIRECTORY_SEGMENT})*|(?:\*\*/)?(?:${DIRECTORY_SEGMENT})?)${ASSET_REF}`,
   'g',
 )
+const CROSS_SKILL_REF = new RegExp(`^${DIRECTORY_SEGMENT}${ASSET_REF}$`)
 
 /** 终端着色：非 TTY 环境（如 CI 重定向）不着色，避免日志里出现转义序列。 */
 const useColor = process.stdout.isTTY
@@ -51,7 +55,7 @@ const red = (t) => paint('0;31', t)
  */
 function findSkillRoot(file) {
   let dir = path.dirname(file)
-  while (path.dirname(dir) !== SKILLS_DIR) {
+  while (!SKILL_ROOTS.includes(path.dirname(dir))) {
     const parent = path.dirname(dir)
     if (parent === dir) return null
     dir = parent
@@ -71,33 +75,41 @@ function resolveCandidates(fromFile, ref) {
     return skillRoot ? [path.join(skillRoot, ref.slice('<SKILL_DIR>/'.length))] : []
   }
 
-  // 跨 agent 无法确定相对基准时使用的 glob 写法：在本仓 skills/ 下按剩余路径定位
+  // 跨 agent 的 glob 写法按本仓两个 skill 目录和仓库根定位。
   if (ref.startsWith('**/')) {
     const rest = ref.slice(3)
-    return [path.join(SKILLS_DIR, rest), path.join(ROOT, rest)]
+    return [...SKILL_ROOTS.map(dir => path.join(dir, rest)), path.join(ROOT, rest)]
   }
 
   const candidates = [path.resolve(path.dirname(fromFile), ref)]
+  // 显式相对路径只指向此位置，找不到时必须报告断链。
+  if (/^\.\.?\//.test(ref)) return candidates
+
   // 资产文件内部自指（如 tdd-discipline.md 里写 shared/tdd-discipline.md）需回退到 skill 根
   if (skillRoot) candidates.push(path.resolve(skillRoot, ref))
+  // 裸的 skill 名按仓库目录定位。
+  if (CROSS_SKILL_REF.test(ref)) candidates.push(...SKILL_ROOTS.map(dir => path.join(dir, ref)))
   return candidates
 }
 
 /** 收集待校验的文件：所有 skill 的 SKILL.md，以及资产目录下的 .md。 */
 async function collectFiles() {
   const files = []
-  for (const entry of await readdir(SKILLS_DIR, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    const skillDir = path.join(SKILLS_DIR, entry.name)
+  for (const root of SKILL_ROOTS) {
+    if (root !== SKILLS_DIR && !existsSync(root)) continue
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const skillDir = path.join(root, entry.name)
 
-    const skillFile = path.join(skillDir, 'SKILL.md')
-    if (existsSync(skillFile)) files.push(skillFile)
+      const skillFile = path.join(skillDir, 'SKILL.md')
+      if (existsSync(skillFile)) files.push(skillFile)
 
-    for (const assetDir of ASSET_DIRS) {
-      const dir = path.join(skillDir, assetDir)
-      if (!existsSync(dir)) continue
-      for (const asset of await readdir(dir, { withFileTypes: true })) {
-        if (asset.isFile() && asset.name.endsWith('.md')) files.push(path.join(dir, asset.name))
+      for (const assetDir of ASSET_DIRS) {
+        const dir = path.join(skillDir, assetDir)
+        if (!existsSync(dir)) continue
+        for (const asset of await readdir(dir, { withFileTypes: true })) {
+          if (asset.isFile() && asset.name.endsWith('.md')) files.push(path.join(dir, asset.name))
+        }
       }
     }
   }

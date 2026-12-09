@@ -13,11 +13,19 @@ The STE check SHALL scan `proposal.md`, `design.md`, `tasks.md` and `specs/**/*.
 
 ### Requirement: Findings SHALL be graded as blocking or warning
 
-The check SHALL report forbidden aliases, non-approved general words and vague words in artifacts as blocking findings. It SHALL report noun clusters, passive voice, sentence length, procedure steps and safety notes as warnings. The process SHALL exit with code 1 when at least one blocking finding exists, code 0 when only warnings or no findings exist, and code 2 on argument or environment errors.
+The check SHALL report forbidden aliases (`C-R1.11`) in artifacts as blocking findings by default. By default, it SHALL report non-approved general words (`C-R1.1`), vague words (`C-R4.1`), noun clusters, passive voice, sentence length, procedure steps and safety notes as warnings. When `openspec/ste.yaml` sets `block_vocabulary: true`, the check SHALL report `C-R1.1` findings as blocking. When `openspec/ste.yaml` sets `block_vague: true`, the check SHALL report `C-R4.1` findings as blocking. The process SHALL exit with code 1 when at least one blocking finding exists, code 0 when only warnings or no findings exist, and code 2 on argument or environment errors.
 
-#### Scenario: Forbidden alias blocks
+#### Scenario: Forbidden alias blocks by default
 - **WHEN** CONTEXT.md lists `退单` under `_Avoid_` of `取消` and `design.md` line 12 contains `退单`
-- **THEN** the check exits with code 1 and reports file `design.md`, line 12, rule ID, the word `退单` and the replacement `取消`
+- **THEN** the check exits with code 1 and reports file `design.md`, line 12, rule ID `C-R1.11`, the word `退单` and the replacement `取消` in `blocking`
+
+#### Scenario: Non-approved word and vague word only warn by default
+- **WHEN** `openspec/ste.yaml` does not set `block_vocabulary` or `block_vague`, and `proposal.md` contains `目前` and `适当` without any forbidden alias
+- **THEN** the check exits with code 0, `blocking` is empty, and `warnings` contains the `C-R1.1` and `C-R4.1` findings
+
+#### Scenario: Strict config restores blocking for vocabulary and vague words
+- **WHEN** `openspec/ste.yaml` sets `block_vocabulary: true` and `block_vague: true`, and `proposal.md` contains `目前`
+- **THEN** the check exits with code 1 and reports `目前` in `blocking`
 
 #### Scenario: Long sentence only warns
 - **WHEN** a descriptive sentence in `proposal.md` has 55 characters and no blocking finding exists
@@ -69,11 +77,15 @@ When a forbidden alias or non-approved word appears only as part of a longer ter
 
 ### Requirement: The check SHALL degrade explicitly when the glossary is missing
 
-When the project root has no CONTEXT.md, the check SHALL skip the forbidden-alias rule, SHALL still apply the other rules, and SHALL add the warning `未建立术语表，一词一义无法校验`. When `CONTEXT-MAP.md` exists, the check SHALL read only the root CONTEXT.md and SHALL add a warning that multiple glossaries are not supported.
+When the project root has no CONTEXT.md, the check SHALL skip the forbidden-alias rule, SHALL still apply the other rules according to their configured severity, and SHALL add the warning `未建立术语表，一词一义无法校验`. When `CONTEXT-MAP.md` exists, the check SHALL read only the root CONTEXT.md and SHALL add a warning that multiple glossaries are not supported.
 
-#### Scenario: No CONTEXT.md
-- **WHEN** the project has no CONTEXT.md and the artifacts contain the vague word `适当`
-- **THEN** the check reports `适当` as blocking and adds the missing-glossary warning
+#### Scenario: No CONTEXT.md with default severity
+- **WHEN** the project has no CONTEXT.md, `openspec/ste.yaml` uses default settings, and the artifacts contain `适当`
+- **THEN** the check exits with code 0, reports `适当` in `warnings`, and adds the missing-glossary warning
+
+#### Scenario: No CONTEXT.md with strict vague enabled
+- **WHEN** the project has no CONTEXT.md, `openspec/ste.yaml` sets `block_vague: true`, and the artifacts contain `适当`
+- **THEN** the check exits with code 1, reports `适当` in `blocking`, and adds the missing-glossary warning
 
 ### Requirement: OpenSpec workflow SHALL run the STE check at four points
 
