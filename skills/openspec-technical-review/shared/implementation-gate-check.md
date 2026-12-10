@@ -3,7 +3,6 @@
 > `/opsx:verify` 与 `/opsx:archive` 对**双轴评审**与**切片新鲜证据**的核对方式，以及 `/opsx:archive` 对 **verify 结论字段**的核对方式。`skills/openspec-verify-change/SKILL.md`、`claude/commands/opsx/verify.md`、`skills/openspec-archive-change/SKILL.md`、`claude/commands/opsx/archive.md` 四处都引用本文件，不各写一份。
 > 路径：`<SKILL_DIR>/shared/implementation-gate-check.md`；校验脚本 `<GATE>` = `<SKILL_DIR>/scripts/implementation-gate.mjs`（`<SKILL_DIR>` 为 skill `openspec-technical-review` 的安装目录，解析方式见其 SKILL.md「路径约定」；解析不到时 Glob 搜 `**/openspec-technical-review/scripts/implementation-gate.mjs`），运行需 Node.js ≥ 16。
 > 规则本身不在此重复：双轴评审见 `../../openspec-code-quality/shared/dual-axis-review.md`，切片证据见 `../../openspec-apply-change/shared/slice-evidence.md`。
-
 ## 适用范围与不追溯
 
 - 脚本按产物自动判定是否适用：
@@ -14,7 +13,6 @@
 - **不追溯历史变更**：历史变更与无切片的平铺任务清单的切片证据返回 `applicable: false` 与 `reason`（以「不适用：」开头）；双轴评审不适用时同样返回理由。两者都不阻断，但 Verify 报告与归档摘要**必须原样写出该理由**，不得写成「证据通过」。
 - L0/L1 不强制双轴评审；一旦创建了评审或证据产物，照样按完整性规则校验。
 - 历史变更的 `review/code-quality.md` 仍按 archive 原有规则检查（结论不得为「打回」，未闭环 Blocker 为 0）。
-
 ## Verify（Phase 6）：证据与评审闭环
 
 在三维校验的 Completeness 之后运行：
@@ -43,7 +41,6 @@ node <GATE> review <changeRoot>
 2. **勾选与证据对应**：已勾选任务在证据的验证命令或覆盖行为中有对应项，抽查不到的记 WARNING。
 
 修复时**禁止**为了通过而改写证据结果、删除 `Evidence:` 引用或删除原始 finding；证据只能通过真实重跑来刷新。
-
 ## Archive：归档前置阻断
 
 在移动变更目录之前运行：
@@ -63,7 +60,6 @@ node <GATE> archive <changeRoot>
 - **新报告**：`verification.md` 写有 `Verify-Verdict` 或 `Critical-Count` 时，按两个字段阻断。结论为 `FAIL`、`Critical-Count` 大于 0、任一字段缺失或无法识别时，各记一条 `verify 报告：` 开头的阻断项。新报告的 CRITICAL 由这两个字段覆盖。archive 仍读取报告：字段写 `PASS` 与 `0`、正文却列出 CRITICAL 时拒绝归档，提示重跑 `/opsx:verify`。
 - **旧报告**：两个字段都没有时不阻断，`notes` 写出「verify 报告没有结论字段（旧格式）」的说明。CRITICAL 仍按 archive 原有规则读取 `verification.md` 确认，必须清零。
 - 脚本不解析报告的 CRITICAL 清单，也不比较报告指纹与当前指纹。没有 `verification.md` 时脚本不加阻断项，archive 拒绝归档。
-
 ## 边界
 
 - 校验只读：不改代码、不改评审报告与证据，不代替用户做豁免判断。

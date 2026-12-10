@@ -148,6 +148,10 @@ const REVIEW_SCHEMA = {
     blockers: { type: 'array', items: { type: 'string' } },
     report: { type: 'string' },
     ledger: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'status'], properties: { id: { type: 'string' }, status: FINDING_SCHEMA.properties.status } } },
+    closures: { type: 'array', items: {
+      type: 'object', additionalProperties: false, required: ['id', 'basis'],
+      properties: { id: { type: 'string' }, basis: { type: 'string' } },
+    } },
     findings: { type: 'array', items: FINDING_SCHEMA },
     // 沿用完整 finding 字段，避免汇总补正代码后还要重建丢失的上下文。
     pendingTriggers: { type: 'array', items: FINDING_SCHEMA },
@@ -168,7 +172,7 @@ const baseline = await agent(
     locateHint,
     assumptionsRequired ? `用固定 design 正文按 ${SD}/../openspec-explore/shared/operating-assumptions.md 核对运行假设；缺失或不符时返回 assumptionsValid: false，不分发给评审角色。` : '本等级不要求检查运行假设；assumptionsValid 返回 true。',
     `按 ${SD}/shared/gate-policy.md 第 5 节，在分发前固定 ${base} 的规划内容与文件集合。`,
-    `从同一份内容计算 proposal.md、design.md、tasks.md 与 specs/ 下全部文件的原始 SHA-256、任务内容 SHA-256，并取登记基线序号（空表为 0）。`,
+    `行文输入须与脚本快照中的原始摘要、任务内容摘要一致。通过 node ${SD}/scripts/review-write.mjs publication-context ${base} 读取 baselineSequence 作为 registrationBase。仅存在 .opsx/state.json 时返回 managed: true。`,
     `只读，返回 proposal、design 的全文、planningTexts（tasks.md 及所有 specs 文件的原文）、originalHashes（相对路径到哈希）、tasksHash、registrationBase、priorReview（是否已有任一纳入维度的报告或汇总）。分发前运行 node ${SD}/scripts/review-write.mjs snapshot ${base}，将完整 JSON 输出作为字符串放入 writeSnapshot，并核对与固定规划一致。无法读取或验证时不要编造值。`,
   ].join('\n'),
   { label: 'capture-input', phase: 'Review', schema: {
@@ -180,6 +184,7 @@ const baseline = await agent(
       planningTexts: { type: 'object', additionalProperties: { type: 'string' } },
       priorReview: { type: 'boolean' },
       assumptionsValid: { type: 'boolean' },
+      managed: { type: 'boolean' },
       writeSnapshot: { type: 'string', minLength: 1 },
       originalHashes: { type: 'object', additionalProperties: { type: 'string', pattern: '^[0-9a-f]{64}$' } },
       tasksHash: { type: 'string', pattern: '^[0-9a-f]{64}$' },
@@ -195,7 +200,7 @@ if (!baseline?.proposal?.trim() || !baseline?.design?.trim() || !isHash(baseline
   throw new Error('无法固定评审输入和登记基线，停止评审，不发布可签字裁决')
 }
 if (assumptionsRequired && baseline.assumptionsValid !== true) throw new Error('运行假设缺失或不符合要求，停止分发；先用 /opsx:update 补写')
-const { proposal, design, planningTexts, priorReview, writeSnapshot, assumptionsValid: _assumptionsValid, ...inputVersion } = baseline
+const { proposal, design, planningTexts, priorReview, writeSnapshot, managed, assumptionsValid: _assumptionsValid, ...inputVersion } = baseline
 const { originalHashes } = inputVersion
 const rangeRule = `${SD}/shared/closed-loop-verification.md「重走时的评审范围」`
 
@@ -281,7 +286,9 @@ const reviews = await parallel(rerun.map(r => () =>
       `第三步（上轮闭环验证）：按 ${rangeRule} 先处理上轮闭环。仅当 design.md 末尾存在「## 评审意见闭环记录」区块时执行，完全按 ${SD}/shared/closed-loop-verification.md 的规则处理其中「维度」属于你（${r.title}）的每一行，并结合角色文件里的「本维度闭环判据」判定。你是全新上下文，没有上轮记忆 —— 不做这一步就会重复报同一问题或漏掉验证。`,
       `第四步：按 ${rangeRule}。${scopeNote} 不读取该范围以外的登记结论，不读取 review-summary.md 或其他维度的报告。`,
       `围绕 ${r.focus} 逐项审查。每条 finding 含 id/severity(Blocker|Major|Minor)/location/plainLanguage/trigger/impact/fix，字段含义与硬规则以 ${SD}/shared/finding-format.md 为准。触发方式代码按硬规则 4；Blocker 与 Major 的 impact 以目标关系前缀 [目标 N]、[原有] 或 [不命中] 开头，判据见 finding-format.md 硬规则 5，写不出 N 时不得写 [目标 N]。缺码或错码的 Blocker、Major 连同 ID、触发场景、位置和后果先放入 pendingTriggers，不先写入「建议」或「假设外观察」，也不凭格式降级。新问题用新 ID，避免与闭环记录中的历史 ID 冲突。`,
-      `第五步：返回拟发布的完整 Markdown（report）、Finding 台账（ledger）和 Findings；不直接写入 ${base}/review/${r.key}.md。按 ${SD}/shared/finding-format.md 输出骨架保留台账与处理记录，前提变化用原 ID，Minor 不进台账。`,
+      managed
+        ? `第五步：返回结构化 Findings、ledger、pendingTriggers 和 closures。核对修复已落地的历史 finding 在 closures 提供原 ID 和可定位的 basis。未核实的条目保持开放。report 返回空文本，Markdown 由发布命令生成。`
+        : `第五步：为存量变更返回拟发布的 Markdown（report）、Finding 台账（ledger）和 Findings，不直接写入 ${base}/review/${r.key}.md。`,
       `最后：返回 role/verdict/blockers/findings/pendingTriggers/report/ledger。未闭环 Blocker 列入 blockers；没有待核对条目时返回空数组。`,
     ].join('\n'),
     { label: `review:${r.key}`, phase: 'Review', schema: REVIEW_SCHEMA }
@@ -312,7 +319,16 @@ const reuseNote = mvp
     ].filter(Boolean).join('\n')
 
 const summary = await agent(
-  [
+  (managed ? [
+    reuseNote,
+    `按 ${SD}/shared/artifact-publication.md 与 gate-policy.md 核对角色结果、历史台账、条件落点、撤销和运行假设。`,
+    `新条件保留来源 finding ID、原文和待处理状态。实质阻断或条件未闭环时按 Step 3 交主会话；运行假设放宽须全量重审。`,
+    `调用 node ${SD}/scripts/opsx.mjs review-publish ${change}，从 stdin 传 expected、baselineSequence、round、roles、rerun、findings、closures 和 conditions，tier 为 ${mvp ? 'MVP' : level}。roles 为纳入维度 [${keys(scope)}]，rerun 为重跑维度 [${keys(rerun)}]。expected 原样取分发前固定快照，baselineSequence 为 ${inputVersion.registrationBase}。改写了规划或快照丢失时停止发布。`,
+    `按 artifact-publication.md 转录已复核的 closures 和人工处理决定。未经用户决定不得标记 risk-accepted、false-positive 或 deferred。`,
+    `结构化结果：${JSON.stringify(reviews)}。字段转换：businessImpact → feature，module → modules，plainLanguage → summary，fix → recommendation，role 来自评审维度。`,
+    `固定写入版本：${writeSnapshot ?? '无，停止发布'}`,
+    `只在 CLI 返回可批准时提示负责人运行 opsx approve ${change}。`,
+  ] : [
     `你是技术评审门禁的汇总人。`,
     reuseNote,
     `本轮重跑维度的结构化结论如下（JSON）：`,
@@ -342,11 +358,11 @@ const summary = await agent(
     `使用 ${SD}/scripts/review-write.mjs publish ${base} 通过 stdin 传 JSON：expected 为分发前固定的写入版本、roles 是全部纳入维度、reports 是本轮候选角色 Markdown、summary 是拟写入汇总。没有可核对的版本时停止，拒绝直接写。保护内复核与写入见 gate-policy.md 第 4 节；任何失败不得声称已发布或提示签字。`,
     `固定写入版本：${writeSnapshot ?? '无，停止发布'}`,
     `若本轮裁决为 BLOCKED，按 gate-policy.md 第 6 节判断是否提供收敛选项；第 1、2 轮回改方案时，明确提示回改 design.md 后须登记 Blocker 的闭环记录。只给出决策所需的信息，不替用户选择。`,
-  ].join('\n'),
+  ]).join('\n'),
   { label: 'summarize', phase: 'Summarize' }
 )
 
-log(`技术评审汇总已返回（${mvp ? 'MVP 分层' : incremental ? '增量重走' : '全量'}），先确认共用写入入口成功落盘。请主会话按 SKILL.md 的 Step 3 处理开放 finding 与门禁裁决；可签字时请人工审阅并写入 Technical Review Approved，签字前不得运行 /opsx:apply。`)
+log(`技术评审汇总已返回（${mvp ? 'MVP 分层' : incremental ? '增量重走' : '全量'}），先确认共用写入入口成功落盘。按 SKILL.md 的 Step 3 处理开放 finding。可签字时${managed ? `请在终端运行：opsx approve ${change}` : '请负责人在旧报告写入 Technical Review Approved'}。`)
 
 return { change, level: mvp ? 'MVP' : level, mode: mvp ? 'mvp' : incremental ? 'incremental' : 'full',
   rerun: rerun.map(r => r.key), reuse: reuse.map(r => r.key), notApplicable: excluded.map(r => r.key), skipped, reviews, summary }

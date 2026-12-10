@@ -145,3 +145,19 @@ A delta round MAY run Standards Review only. In that round, `review/code-review-
 #### Scenario: Behavioral change after verify runs all checks
 - **WHEN** a ledger row with the class `行为` lists a file that changed after fingerprint A
 - **THEN** verify runs all checks
+
+### Requirement: Managed changes MAY record post-implementation diffs in state.json
+
+When `<changeRoot>/.opsx/state.json` exists, `opsx diff-check` SHALL record post-implementation file diffs and their classification (`non-behavioral`, `test-only`, `equivalent`, `behavioral`) in `state.codeUpdates`, and `implementation-gate.mjs classify` SHALL read `state.codeUpdates` first while falling back to `tasks.md` `## 实现后修改登记` for legacy changes. Only `non-behavioral` and `test-only` diffs deterministically verified by `implementation-gate.mjs classify` MAY auto-record without TTY, and `--tier` SHALL NOT override script classification. Recording `equivalent` SHALL require `/dev/tty` 4-digit human confirmation (non-TTY exits with code 1), while `behavioral` MAY record non-interactively to mark required task/evidence/re-review actions.
+
+#### Scenario: Comment-only diff recorded in state.json passes classify
+- **WHEN** `.opsx/state.json` exists and `opsx diff-check` deterministically verifies a comment-only diff and records it in `state.codeUpdates`
+- **THEN** `implementation-gate.mjs classify` exits with code 0 without requiring a manual table in `tasks.md`
+
+#### Scenario: Equivalent code diff in non-TTY shell is rejected
+- **WHEN** production code changed with non-comment edits and `opsx diff-check demo-change --tier equivalent` runs without a real `/dev/tty`
+- **THEN** `opsx` exits with code 1 and does not modify `.opsx/state.json`
+
+#### Scenario: Code fingerprint changes before the update is recorded
+- **WHEN** a working-tree change occurs after classification or after `equivalent` confirmation but before `diff-check` records the update
+- **THEN** `diff-check` recomputes the pre-classification fingerprint under lock, exits with code 1 on drift, and leaves `state.codeUpdates` and the baseline unchanged

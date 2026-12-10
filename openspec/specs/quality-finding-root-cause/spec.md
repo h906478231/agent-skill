@@ -1,47 +1,55 @@
 # quality-finding-root-cause Specification
 
 ## Purpose
-按根因类别记录和处理质量评审 finding，并规定切片证据、verify 与完成清单如何保留处理依据。
+按动作类别记录和处理质量评审 finding，并规定切片证据、verify 与完成清单如何保留处理依据。
 
 ## Requirements
 
 ### Requirement: Spec Fidelity finding SHALL 写出根因类别
 
-Spec Fidelity Review 的每条 finding SHALL 在「建议修复」列开头写根因前缀 `[根因 <类别>]`。类别 SHALL 为下表之一：
+Spec Fidelity Review 的每条 finding SHALL 标注直观动作类别（JSON 字段 `actionCategory` 及渲染前缀 `[分类 <动作>]`），取值 SHALL 为下表之一：
 
-| 类别 | 根因 | 判据 |
+| 动作键 | 中文标签 | 判据 |
 |---|---|---|
-| B | 实现偏离规划 | 规划写明了做法，实现没有照做 |
-| C1 | 规划留白 | 规划没有写到这个细节，实现缺少或不一致。修复能只改代码，并且不与规划已写的内容冲突 |
-| C2 | 规划缺陷 | 修复需要的规划修改按 `gate-policy.md` 第 5 节判据属于「方案变更」档 |
-| C3 | 规划文字错误 | 修复只需要措辞档的规划修改，实现不需要改 |
+| `fix-code` | 修代码 | 规划写明了做法而实现未照做（原 A/B） |
+| `add-task` | 补任务 | 规划留白，修复只需补代码任务且不与既有规划冲突（原 C1） |
+| `update-design` | 改设计 | 修复需要改变技术方案或放宽运行假设（原 C2） |
+| `fix-wording` | 改措辞 | 实现正确，只需修改规划文字错误（原 C3） |
 
-类别判据 SHALL 只在 `dual-axis-review.md` 定义。Standards Review 的 finding SHALL 不写根因前缀，按 A 代码质量处理。Spec Fidelity SHALL 不为「另一种做法也可行」写 finding。判据不能确定是 C2 还是 C3 时，类别 SHALL 取 C2。判据不能确定是 C1 还是 C2 时，类别 SHALL 取 C2。
+不能确定是 `update-design` 还是其他类别时，SHALL 取 `update-design`。`render-markdown.mjs` 与 `quality-publish` SHALL 统一映射旧前缀，双轴校验 SHALL 兼容读取新旧前缀。兼容映射为 `[根因 B]` → `fix-code`、`[根因 C1]` → `add-task`、`[根因 C2]` → `update-design`、`[根因 C3]` → `fix-wording`。双轴规则、Spec Fidelity 角色、完成清单规则与问题卡片 SHALL 采用同一映射。完成清单 SHALL 按 finding ID 从类别记录关联 Finding 台账，将 `update-design` 与旧 C2 等价纳入「没做与遗留」，包括已从开放 Findings 移出的条目。
 
-变更没有 `review-summary.md` 时，类别 SHALL 仍按第 5 节的规划档位判据判定。
+类别判据 SHALL 只在 `dual-axis-review.md` 定义。Standards Review 的 finding SHALL 按代码质量处理且不写动作前缀。Spec Fidelity SHALL 不为「另一种做法也可行」写 finding。变更没有 `review-summary.md` 时仍使用同一规划档位判据。
 
-`review/spec-fidelity.md` SHALL 在 `## 根因类别记录` 中为每个已分类的 SPEC finding 按 ID 保留一个列表项，例如 `- SPEC-02：[根因 C2]`。重跑覆盖报告时 SHALL 保留已有类别记录，即使对应条目已移出 Findings 表。用户纠正类别时 SHALL 更新同一 ID 的记录；若 Findings 表仍有该条目，也 SHALL 更新其前缀。该节 SHALL 不记录状态，不新增 Findings 表或 Finding 台账的列。
+`review/spec-fidelity.md` SHALL 在「动作类别记录」中按 ID 保留每个已分类的 SPEC finding。重跑覆盖报告时 SHALL 保留记录，包括已移出 Findings 表的条目。用户纠正类别时 SHALL 更新同一 ID 的记录，并同步更新仍在 Findings 表中的前缀。该节 SHALL 不记录状态，也不新增 Findings 表或 Finding 台账的列。
 
-#### Scenario: 实现没有照做规划写明的做法
-- **WHEN** design D4 写明「分发前固定输入」，实现在汇总时重新读取磁盘文件
-- **THEN** 该 finding 的「建议修复」以 `[根因 B]` 开头，建议修复只改代码
+#### Scenario: 实现偏离已写明的规划做法
+- **WHEN** `design.md` 写明分发前固定输入，而代码在汇总时重新读盘
+- **THEN** 该 finding 标注为 `fix-code`（渲染前缀 `[分类 修代码]`）
+
+#### Scenario: 历史报告旧根因代号兼容读取
+- **WHEN** 存量报告使用 `[根因 B]`、`[根因 C1]`、`[根因 C2]` 或 `[根因 C3]`
+- **THEN** 渲染器按映射输出新动作前缀，双轴校验对新旧表达给出相同结果
+
+#### Scenario: 完成清单包含已关闭的规划缺陷
+- **WHEN** 类别记录中的 `update-design` 或历史 C2 对应条目已关闭并移出开放 Findings
+- **THEN** 完成清单按 finding ID 关联台账状态，将该条目列入「没做与遗留」
 
 #### Scenario: 规划没写到的细节由实现决定
 - **WHEN** design 只写「同轮收窄后保留原始哈希」，没有写登记行与哈希的先后，实现漏处理同轮登记
 - **AND** 实现可以在 D4 的意图内选一种先后，不与已写规则冲突
-- **THEN** 该 finding 的「建议修复」以 `[根因 C1]` 开头，建议修复只改代码
+- **THEN** 该 finding 的「建议修复」以 `[分类 补任务]` 开头，建议修复只改代码
 
 #### Scenario: 修复需要改变技术决策
 - **WHEN** spec 场景要求的结果按 design 的决策无法实现，修复需要新增一个机制
-- **THEN** 该 finding 的「建议修复」以 `[根因 C2]` 开头
+- **THEN** 该 finding 的「建议修复」以 `[分类 改设计]` 开头
 
 #### Scenario: 规划文字错误
 - **WHEN** spec 写「第 3 步」，规则只有 2 步，实现符合规则
-- **THEN** 该 finding 的「建议修复」以 `[根因 C3]` 开头，写出拟改的文字
+- **THEN** 该 finding 的「建议修复」以 `[分类 改措辞]` 开头，写出拟改的文字
 
-#### Scenario: 判据不确定时取 C2
+#### Scenario: 判据不确定时取 update-design
 - **WHEN** agent 不能确定修复需要的规划修改是措辞档还是方案变更档
-- **THEN** 该 finding 的根因类别为 C2
+- **THEN** 该 finding 的动作类别为 `update-design`
 
 ### Requirement: Step 6 SHALL 按根因类别提供处理选项
 
@@ -160,9 +168,9 @@ Spec Fidelity 报告中状态为 `risk-accepted` 的 SPEC finding，有 `gate-po
 
 ### Requirement: recap SHALL 列出 C2 finding
 
-生成完成清单时，recap SHALL 从 `review/spec-fidelity.md` 的「根因类别记录」筛出 C2，并按 ID 读取 Finding 台账的状态。recap SHALL 把这些 C2 合并为 `## 没做与遗留` 的一条事项，不按状态筛选。事项 SHALL 写出数量、ID、每条的状态，并写明「规划缺陷，技术评审没有发现」。变更没有 `review-summary.md` 时，事项 SHALL 写「规划缺陷，变更没有运行技术评审」。
+生成完成清单时，recap SHALL 从 `review/spec-fidelity.md` 的「动作类别记录」筛出 `update-design`，并兼容读取历史「根因类别记录」的 C2。recap SHALL 按 ID 读取 Finding 台账的状态，并把这些条目合并为 `## 没做与遗留` 的一条事项，不按状态筛选。事项 SHALL 写出数量、ID、每条的状态，并写明「规划缺陷，技术评审没有发现」。变更没有 `review-summary.md` 时，事项 SHALL 写「规划缺陷，变更没有运行技术评审」。
 
-旧报告没有某个 ID 的类别记录时，recap SHALL 只使用 Findings 表中仍可读取的根因前缀。两处都没有类别时，recap SHALL 不推断该条属于 C2。没有 C2 finding 时，SHALL 不写该事项。
+旧报告没有某个 ID 的类别记录时，recap SHALL 只使用 Findings 表中仍可读取的根因前缀。两处都没有类别时，recap SHALL 不推断该条属于 C2。没有 `update-design` 或历史 C2 finding 时，SHALL 不写该事项。
 
 #### Scenario: 归档变更有两条 C2 finding
 - **WHEN** 归档变更有 `review-summary.md`，`review/spec-fidelity.md` 的类别记录将 SPEC-02 与 SPEC-05 标为 C2

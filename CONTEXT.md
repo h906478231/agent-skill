@@ -156,12 +156,11 @@ _Avoid_: 签后计划台账、定稿改稿清单
 定稿后规划修改的四种分类：措辞、条件落点、范围收窄、方案变更。用于决定是否重走技术评审，不是用于双轴评审的「修改档位」。
 _Avoid_: 规划修改等级、规划变动级别
 
-**Finding Root Cause Category（根因类别）**:
-质量评审按 finding 的成因选择处理路径的分类。Spec Fidelity 的 B、C1、C2、C3 写在「建议修复」列的前缀与报告的「根因类别记录」中；Standards 按 A 处理，不写前缀。判据见 `skills/openspec-code-quality/shared/dual-axis-review.md`「根因类别」。它不等于规划档位或修改档位，后两者分别描述规划修改和实现后修改。
-_Avoid_: 根因分级、根因档位
+**Finding Action Category（动作类别）**:
+Spec Fidelity 为 finding 选择的处理路径。`fix-code` 修代码，`add-task` 补任务，`update-design` 改设计，`fix-wording` 改措辞。报告按 ID 保留动作类别，兼容读取历史 `[根因 B/C1/C2/C3]`。Standards 的问题走代码质量处理。
 
 **Goal Relation（目标关系）**:
-技术评审的 Blocker 与 Major 写在「不修的后果」列开头的前缀，表示问题与本变更 proposal「What Changes」的关系：`[目标 N]`、`[原有]`、`[不命中]`。后两种不计入裁决，定稿前推荐移到后续变更。判据见 `skills/openspec-technical-review/shared/finding-format.md` 硬规则 5。它不等于根因类别。
+技术评审的 Blocker 与 Major 写在「不修的后果」列开头的前缀，表示问题与本变更 proposal「What Changes」的关系：`[目标 N]`、`[原有]`、`[不命中]`。后两种不计入裁决，定稿前推荐移到后续变更。判据见 `skills/openspec-technical-review/shared/finding-format.md` 硬规则 5。动作类别另见对应术语。
 _Avoid_: 目标标签、命中标记
 
 **MVP Lock（MVP 锁）**:

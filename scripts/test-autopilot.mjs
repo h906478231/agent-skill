@@ -1,6 +1,6 @@
 import { test } from './lib/test-shard.mjs'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync, chmodSync, utimesSync, truncateSync, symlinkSync, realpathSync, renameSync, statSync } from 'node:fs'
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, readdirSync, chmodSync, utimesSync, truncateSync, symlinkSync, realpathSync, renameSync, statSync } from 'node:fs'
 import { tmpdir, uptime } from 'node:os'
 import { join, dirname, delimiter, resolve as resolvePath, sep as pathSep } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
@@ -133,11 +133,8 @@ function pauseScenario(t, options) {
   const progressBin = join(root, 'openspec-change-progress/scripts/progress.mjs')
   const configFile = join(f.home, 'config.json')
   const previous = JSON.parse(readFileSync(configFile, 'utf8'))
-  writeFiles(root, {
-    'openspec-technical-review/scripts/implementation-gate.mjs': readFileSync(gateBin, 'utf8'),
-    'openspec-technical-review/scripts/verify-report-fields.mjs': readFileSync(join(dirname(gateBin), 'verify-report-fields.mjs'), 'utf8'),
-    'openspec-change-progress/scripts/progress.mjs': readFileSync(previous.progressBin, 'utf8'),
-  })
+  cpSync(dirname(dirname(gateBin)), join(root, 'openspec-technical-review'), { recursive: true })
+  writeFiles(root, { 'openspec-change-progress/scripts/progress.mjs': readFileSync(previous.progressBin, 'utf8') })
   const config = writeConfig(f.home, { ...previous, progressBin, gateBin: localGate, trustedSkillRoots: [root] })
   // 恢复后刷新的条目须带原目录实例（add-change-pause design D3 第 3 步，评审 DB-05）：替身输出的 demo 条目补上它。
   const viewFile = join(f.home, 'progress-output.json')

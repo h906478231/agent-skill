@@ -371,3 +371,11 @@ Step 3 SHALL 不提供「继续修复」，SHALL 不为闭环开放问题回改 
 #### Scenario: 已签字但裁决为 BLOCKED
 - **WHEN** `review-summary.md` 已签字，`Gate-Verdict` 为 `BLOCKED`
 - **THEN** hook 拒绝 apply，提示含「第 3 轮起」与「移到后续变更」
+
+### Requirement: Managed changes MAY record post-finalization planning updates in state.json
+
+When `<changeRoot>/.opsx/state.json` exists, `opsx diff-check` SHALL record post-finalization planning updates (`wording`, `condition-landing`, `scope-narrowing`, `design-change`) in `state.planningUpdates` and mirror a read-only summary table into `review-summary.md`, without preserving or refreshing prior `state.approval.planningHashes`. Any post-sign-off planning modification in a managed change SHALL require the human owner to re-run `opsx approve <change>` in a real TTY to approve the new planning version (`design-change` MUST first complete incremental/full re-review); `opsx approve` SHALL append the previous `state.approval` into immutable `state.approvalHistory` before writing the new `state.approval`. For managed changes, `review-write.mjs plan-check` SHALL read `state.planningUpdates` first (falling back to the legacy Markdown table only when `.opsx/state.json` is absent) and `review-write.mjs verify-approval` SHALL require current planning hashes to match the latest `state.approval.planningHashes`.
+
+#### Scenario: Post-sign-off condition landing requires re-running opsx approve
+- **WHEN** a signed managed change lands an approved Major condition via `opsx diff-check <change> --tier condition-landing`
+- **THEN** `state.planningUpdates` records the update as pending approval, `verify-approval` blocks until the owner re-runs `opsx approve <change>` on `/dev/tty`, and re-running `opsx approve` approves the new planning version without triggering a full re-review while archiving the previous approval in `state.approvalHistory`

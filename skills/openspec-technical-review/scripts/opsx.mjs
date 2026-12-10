@@ -26,6 +26,8 @@ import {
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { changedPlanning, digestText, PLANNING_TIERS, planningVersion, prepareOpsxState, publicationMarker, readOpsxState, reviewReceipt, unsignedReview } from './lib/opsx-state.mjs'
+import { findingIndex, normalizeConditions, normalizeFindings, normalizeQualityEvidence, normalizeTechnicalClosures, normalizeVerification, QUALITY_AXES, qualityHistory, renderQualityReview, renderTechnicalReview, renderVerification, TECHNICAL_ROLES } from './lib/render-markdown.mjs'
 
 /** 退出码常量：成功 / 门禁阻断 / 参数或环境错误。 */
 const EXIT = Object.freeze({ OK: 0, BLOCKED: 1, ERROR: 2 })
@@ -36,8 +38,8 @@ const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 /** 合法任务号正则：单行非空标识，防多行模板注入。 */
 const SAFE_TASK_ID = /^[A-Za-z0-9._-]+$/
 
-/** `.opsx/state.json` 最大允许体积（64 KiB）。 */
-const STATE_MAX_BYTES = 64 * 1024
+/** 发布载荷以原始 UTF-8 字节计数，保留一个探测超限的字节。 */
+const PUBLISH_MAX_BYTES = 512 * 1024
 
 /** 与 review-write.mjs 共用的目录锁名称。 */
 const LOCK_NAME = '.review-write.lock'
@@ -177,61 +179,11 @@ function atomicWriteFile(filePath, content) {
   }
 }
 
-/**
- * 校验并读取 `<changeRoot>/.opsx/state.json`：禁止符号链接、非普通文件或超过 64 KiB。
- * 文件不存在时返回 null。
- */
-function readState(changeRoot) {
-  const opsxDir = path.join(changeRoot, '.opsx')
-  if (!existsSync(opsxDir)) return null
-  const dirStat = lstatSync(opsxDir)
-  if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
-    throw new OpsxError(`.opsx 目录不能是符号链接或非目录：${opsxDir}`, EXIT.ERROR)
-  }
-  const statePath = path.join(opsxDir, 'state.json')
-  if (!existsSync(statePath)) return null
-  const fileStat = lstatSync(statePath)
-  if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
-    throw new OpsxError(`.opsx/state.json 必须是非符号链接的普通文件：${statePath}`, EXIT.ERROR)
-  }
-  if (fileStat.size > STATE_MAX_BYTES) {
-    throw new OpsxError(`.opsx/state.json 超过 64 KiB 上限（${fileStat.size} bytes）`, EXIT.ERROR)
-  }
-  let parsed
-  try {
-    parsed = JSON.parse(readFileSync(statePath, 'utf8'))
-  } catch (err) {
-    throw new OpsxError(`.opsx/state.json JSON 解析失败：${err.message}`, EXIT.ERROR)
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.schemaVersion !== 1) {
-    throw new OpsxError('.opsx/state.json 格式或 schemaVersion 无效', EXIT.ERROR)
-  }
-  return parsed
-}
+const readState = readOpsxState
 
-/** 在已持锁前提下校验 `.opsx` 目录安全并原子写入 `.opsx/state.json`。 */
+/** 在已持锁前提下替换状态文件。 */
 function writeStateUnlocked(changeRoot, state) {
-  const body = `${JSON.stringify(state, null, 2)}\n`
-  if (Buffer.byteLength(body, 'utf8') > STATE_MAX_BYTES) {
-    throw new OpsxError('.opsx/state.json 序列化体积超过 64 KiB 上限', EXIT.ERROR)
-  }
-  const opsxDir = path.join(changeRoot, '.opsx')
-  if (existsSync(opsxDir)) {
-    const dirStat = lstatSync(opsxDir)
-    if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
-      throw new OpsxError(`.opsx 目录不能是符号链接或非目录：${opsxDir}`, EXIT.ERROR)
-    }
-  } else {
-    mkdirSync(opsxDir, { mode: 0o700 })
-  }
-  const statePath = path.join(opsxDir, 'state.json')
-  if (existsSync(statePath)) {
-    const fileStat = lstatSync(statePath)
-    if (fileStat.isSymbolicLink() || !fileStat.isFile()) {
-      throw new OpsxError(`.opsx/state.json 必须是非符号链接的普通文件：${statePath}`, EXIT.ERROR)
-    }
-  }
-  atomicWriteFile(statePath, body)
+  prepareOpsxState(changeRoot, state)(atomicWriteFile)
 }
 
 /** 调用 review-write.mjs snapshot 获取规划文件哈希与 taskContent 哈希。 */
@@ -244,6 +196,187 @@ function capturePlanningSnapshot(changeRoot) {
     throw new OpsxError(`获取规划快照失败：${(res.stderr || res.stdout || '').trim()}`, EXIT.ERROR)
   }
   return JSON.parse(res.stdout)
+}
+
+/** 通过既有写入入口共享目录锁，避免 CLI 和写入端重复持锁。 */
+function reviewWrite(verb, changeRoot, request) {
+  const result = spawnSync(process.execPath, [REVIEW_WRITE_BIN, verb, changeRoot], {
+    encoding: 'utf8', env: CLI_ENV, input: request && JSON.stringify(request), maxBuffer: 8 * 1024 * 1024,
+  })
+  if (result.error || result.status !== 0) {
+    throw new OpsxError((result.stderr || result.error?.message || '评审写入入口失败').trim(), result.status === 1 ? EXIT.BLOCKED : EXIT.ERROR)
+  }
+  return JSON.parse(result.stdout)
+}
+
+function publicationArgs(command, argv) {
+  const { positionals, flags } = parseArgs(argv, new Set(['--repo', ...(command === 'quality-publish' ? ['--base', '--since'] : [])]))
+  if (positionals.length !== 1) throw new OpsxError(`用法：opsx ${command} <change> [--repo <dir>]`)
+  const [change] = positionals
+  const repo = resolveRepoRoot(flags['--repo'])
+  const root = resolveActiveChangeRoot(repo, change)
+  return { change, repo, root, flags }
+}
+
+function publicationInput(validate) {
+  return validatedPublication(() => {
+    const buffer = Buffer.alloc(PUBLISH_MAX_BYTES + 1)
+    let size = 0
+    while (size < buffer.length) {
+      const count = readSync(0, buffer, size, buffer.length - size, null)
+      if (!count) break
+      size += count
+    }
+    if (size > PUBLISH_MAX_BYTES) throw new Error('JSON 输入超过 512 KiB 上限')
+    const json = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, size))
+    return validate(JSON.parse(json))
+  })
+}
+
+function validatedPublication(validate) {
+  try { return validate() } catch (error) {
+    throw new OpsxError(error.message, EXIT.BLOCKED)
+  }
+}
+
+function cmdReviewPublish(argv) {
+  const { change, root } = publicationArgs('review-publish', argv)
+  const state = readState(root)
+  const input = publicationInput(input => {
+    const { roles, rerun = roles, round, expected, baselineSequence } = input
+    if (!expected?.planning || !/^[a-f0-9]{64}$/.test(expected.taskContent) || !Number.isSafeInteger(baselineSequence) || baselineSequence < 0) {
+      throw new Error('缺少分发前评审快照或登记基线序号，请按新输入重走评审')
+    }
+    if (!Array.isArray(roles) || !roles.length || new Set(roles).size !== roles.length || roles.some(role => !TECHNICAL_ROLES.includes(role)) || !/^R[1-9]\d*$/.test(round)) {
+      throw new Error('评审维度或轮次无效')
+    }
+    if (!Array.isArray(rerun) || !rerun.length || new Set(rerun).size !== rerun.length || rerun.some(role => !roles.includes(role))) throw new Error('重跑维度无效')
+    if (input.tier !== undefined && !['MVP', 'L1', 'L2', 'L3'].includes(input.tier)) throw new Error('技术评审分级无效')
+    return { roles, rerun, round, expected, baselineSequence, tier: input.tier ?? state?.tier ?? 'MVP',
+      findings: normalizeFindings(input.findings, rerun), closures: normalizeTechnicalClosures(input.closures, rerun), conditions: normalizeConditions(input.conditions) }
+  })
+  const receipt = digestText(JSON.stringify(input))
+  const context = reviewWrite('publication-context', root)
+  const submitted = input.conditions.filter(item => input.rerun.includes(item.role))
+  const conflict = submitted.find(item => context.conditions.some(old =>
+    old.id === item.id && (old.role !== item.role || old.finding && old.finding !== item.finding)))
+  if (conflict) throw new OpsxError(`评审条件 ID 已属于其他来源：${conflict.id}`, EXIT.BLOCKED)
+  const invalidCondition = submitted.find(item => item.status !== '待处理' &&
+    !context.conditions.some(old => old.id === item.id))
+  if (invalidCondition) throw new OpsxError(`首次上报的评审条件须为待处理：${invalidCondition.id}`, EXIT.BLOCKED)
+  const retained = context.conditions.filter(item => input.roles.includes(item.role) && !submitted.some(next => next.id === item.id))
+  const conditionLandings = Object.fromEntries(submitted.filter(item => item.landingText).map(item => [item.id, item.landingText]))
+  input.conditions = [...submitted, ...retained].map(item => {
+    const previous = context.conditions.find(old => old.id === item.id)
+    if (item.status === '待处理') return { ...item, location: '' }
+    return item.status === '已写入' && previous && (previous.landingChanged || previous.status === '待处理' || previous.location !== item.location) && !conditionLandings[item.id]
+      ? { ...item, status: '待处理', location: '' } : item
+  })
+  const candidate = validatedPublication(() => renderTechnicalReview(change, input, {
+    ...context, conditionReady: input.conditions.every(item => item.status !== '待处理'),
+  }))
+  const { expected, roles, baselineSequence } = input
+  const summary = state ? `${publicationMarker(receipt)}\n${candidate.summary}` : candidate.summary
+  const statePatch = { technicalReview: { findings: findingIndex(candidate.findings), counts: candidate.counts } }
+  const result = reviewWrite('publish', root, { expected, roles, baselineSequence, reports: candidate.reports, summary, receipt, statePatch, conditionLandings })
+  process.stdout.write(`${JSON.stringify(result)}\n`)
+  return EXIT.OK
+}
+
+function gateOutput(verb, root, repo, extra = [], allowBlocked = false) {
+  const result = spawnSync(process.execPath, [GATE_BIN, verb, root, '--repo', repo, ...extra], { cwd: repo, env: CLI_ENV, encoding: 'utf8' })
+  if (result.error || result.status !== 0 && !(allowBlocked && result.status === EXIT.BLOCKED)) throw new OpsxError((result.stderr || result.error?.message || `门禁 ${verb} 无法执行`).trim(), EXIT.ERROR)
+  return result.stdout
+}
+
+function cmdQualityPublish(argv) {
+  const { change, root, repo, flags } = publicationArgs('quality-publish', argv)
+  const cleanBaseline = body => body.replace(/^- Baseline Recorded At:.*\n/m, '').trimEnd()
+  const field = (body, key) => body.match(new RegExp(`^- ${key}: (\\S+)$`, 'm'))?.[1]
+  const { expectedFingerprint, fixedBaseline, findings, evidence, carried } = publicationInput(input => {
+    if (typeof input.baseline !== 'string' || !field(input.baseline, 'Fingerprint') || !field(input.baseline, 'Base Commit')) throw new Error('双轴发布需要评审前固定的基线')
+    if (input.carriedAxis !== undefined && input.carriedAxis !== 'spec-fidelity') throw new Error('只有 Spec Fidelity 可以沿用')
+    const carried = input.carriedAxis === 'spec-fidelity'
+    const evidence = normalizeQualityEvidence(input.evidence)
+    if (carried && evidence['spec-fidelity']) throw new Error('沿用 Spec Fidelity 时不可替换该轴证据')
+    return { expectedFingerprint: input.expectedFingerprint, carried, evidence,
+      fixedBaseline: cleanBaseline(input.baseline),
+      findings: normalizeFindings(input.findings, carried ? ['standards'] : QUALITY_AXES, { quality: true }) }
+  })
+  const base = flags['--base'] ?? field(fixedBaseline, 'Base Commit')
+  const since = flags['--since'] ?? field(fixedBaseline, 'Delta Since')
+  const scope = [...(base ? ['--base', base] : []), ...(since ? ['--since', since] : [])]
+  return withLock(root, () => {
+    const baseline = cleanBaseline(gateOutput('baseline', root, repo, scope))
+    const fingerprint = field(baseline, 'Fingerprint')
+    if (fixedBaseline !== baseline || (expectedFingerprint !== undefined && expectedFingerprint !== fingerprint)) {
+      throw new OpsxError('双轴评审的固定范围或指纹已变化，请重新评审', EXIT.BLOCKED)
+    }
+    if (carried) {
+      if (!since || field(baseline, 'Delta Since') !== since) throw new OpsxError('沿用 Spec Fidelity 需要有效的增量基线', EXIT.BLOCKED)
+      const check = JSON.parse(gateOutput('check-carried', root, repo, ['--to', fingerprint], true))
+      if (check.issues.length) throw new OpsxError(check.issues.join('；'), EXIT.BLOCKED)
+    }
+    const state = readState(root)
+    const reviewDir = path.join(root, 'review')
+    if (existsSync(reviewDir) && !lstatSync(reviewDir).isDirectory()) throw new OpsxError('评审报告目录不是普通目录')
+    const prior = {}
+    for (const role of QUALITY_AXES) {
+      const file = path.join(reviewDir, `${role}.md`)
+      if (existsSync(file)) {
+        if (!lstatSync(file).isFile()) throw new OpsxError(`评审报告不是普通文件：${role}`)
+        prior[role] = readFileSync(file, 'utf8')
+      }
+    }
+    const retained = validatedPublication(() => QUALITY_AXES.flatMap(role => qualityHistory(prior[role], role, findings, carried && role === 'spec-fidelity')))
+    const all = [...findings, ...retained]
+    if (all.length > 100) throw new OpsxError('含历史台账的 findings 超过 100 条', EXIT.BLOCKED)
+    const candidate = renderQualityReview(change, all, baseline, { carried, evidence, prior })
+    const receipt = publicationMarker(digestText(JSON.stringify([baseline, all])))
+    const reports = Object.entries({ ...candidate.reports, 'code-review-summary': candidate.summary }).map(([name, body]) =>
+      [`review/${name}.md`, state ? `${receipt}\n${body}` : body])
+    const commit = state && prepareOpsxState(root, { ...state, qualityReview: {
+      verdict: candidate.verdict, counts: candidate.counts, fingerprint,
+      findings: findingIndex(all), reports: Object.fromEntries([
+        ...(carried ? [['review/spec-fidelity.md', { digest: digestText(prior['spec-fidelity']) }]] : []),
+        ...reports.map(([file, body]) => [file, { digest: digestText(body) }]),
+      ]),
+    } })
+    try { mkdirSync(reviewDir) } catch (error) { if (error.code !== 'EEXIST') throw error }
+    if (!lstatSync(reviewDir).isDirectory()) throw new OpsxError('评审报告目录不是普通目录')
+    for (const [file, body] of reports) atomicWriteFile(path.join(root, file), body)
+    if (commit && process.env.OPSX_FAULT_INJECT === 'before-state-commit') throw new OpsxError('故障注入：before-state-commit', EXIT.BLOCKED)
+    if (commit) commit(atomicWriteFile)
+    process.stdout.write(`${JSON.stringify({ verdict: candidate.verdict, fingerprint })}\n`)
+    return EXIT.OK
+  })
+}
+
+function cmdVerifyPublish(argv) {
+  const { change, root, repo } = publicationArgs('verify-publish', argv)
+  const input = publicationInput(value => {
+    const { expected, expectedFingerprint } = value
+    if (!expected?.planning || !expected?.reports || !/^git-tree:[0-9a-f]{40,64}$/.test(expectedFingerprint)) {
+      throw new Error('验证发布需要开始核对时固定的快照和指纹')
+    }
+    return { ...normalizeVerification(value), expected, expectedFingerprint }
+  })
+  const { expected, expectedFingerprint } = input
+  const facts = JSON.parse(gateOutput('facts', root, repo))
+  const fingerprint = facts.verification.expectedFingerprint
+  if (fingerprint !== expectedFingerprint) throw new OpsxError('实现指纹与 verify 核对版本不匹配', EXIT.BLOCKED)
+  const conditions = reviewWrite('publication-context', root).conditions
+  const issues = [...input.issues, ...facts.archive.evidence.issues.map(message => ({ severity: 'CRITICAL', message }))]
+  const candidate = renderVerification(change, { ...input, issues, conditions, fingerprint })
+  const statePatch = { verification: {} }
+  const state = readState(root)
+  const marked = state ? `${publicationMarker(digestText(JSON.stringify([expected, candidate.report])))}\n${candidate.report}` : candidate.report
+  reviewWrite('verify', root, {
+    expected, repo, report: marked, fingerprint, statePatch,
+    conditions: conditions.map(item => ({ id: item.id, closed: item.current, handling: item.handling })),
+  })
+  process.stdout.write(`${JSON.stringify({ verdict: candidate.verdict, criticalCount: candidate.criticalCount, fingerprint })}\n`)
+  return EXIT.OK
 }
 
 /** 格式化当天 YYYY-MM-DD 日期。 */
@@ -549,6 +682,7 @@ function runPreSignPlanCheck(changeRoot) {
 
 /** 比较两份快照的规划文件哈希、任务内容哈希与 review-summary.md 哈希是否完全一致。 */
 function snapshotsMatchForApproval(a, b) {
+  if (a.directory.dev !== b.directory.dev || a.directory.ino !== b.directory.ino || a.directory.path !== b.directory.path) return false
   const keysA = Object.keys(a.planning).sort()
   const keysB = Object.keys(b.planning).sort()
   if (keysA.length !== keysB.length) return false
@@ -559,12 +693,12 @@ function snapshotsMatchForApproval(a, b) {
 }
 
 /** 直接从控制终端 /dev/tty 展示提示并读取一行确认码，不经管道读取。 */
-function promptOnTty(promptText) {
+function promptOnTty(promptText, command = 'approve') {
   let fd
   try {
     fd = openSync('/dev/tty', 'r+')
   } catch {
-    throw new OpsxError('无法打开控制终端 /dev/tty；请在真实交互终端中运行 opsx approve', EXIT.BLOCKED)
+    throw new OpsxError(`无法打开控制终端 /dev/tty；请在真实交互终端中运行 opsx ${command}`, EXIT.BLOCKED)
   }
   try {
     writeFileSync(fd, promptText, 'utf8')
@@ -582,6 +716,13 @@ function promptOnTty(promptText) {
   } finally {
     closeSync(fd)
   }
+}
+
+function terminalUser(repoRoot) {
+  const local = spawnSync('git', ['-C', repoRoot, 'config', 'user.name'], { encoding: 'utf8', env: CLI_ENV })
+  const name = local.stdout?.trim()
+  if (local.status !== 0 || !name || /[\r\n]/.test(name)) throw new OpsxError('项目未设置可记录的 git user.name')
+  return name
 }
 
 /** 将 review-summary.md 最后一个行首 `Technical Review Approved:` 行的签字值替换为批准人与日期。 */
@@ -623,16 +764,18 @@ function cmdApprove(argv) {
 
   // 阶段 1（不持有 .review-write.lock）：校验 state.json 合法性、执行 plan-check --pre-sign 并固定展示快照。
   const existingState = readState(changeRoot)
-  const preCheck = runPreSignPlanCheck(changeRoot)
   const displaySnap = capturePlanningSnapshot(changeRoot)
+  const preCheck = runPreSignPlanCheck(changeRoot)
+  if (!snapshotsMatchForApproval(displaySnap, capturePlanningSnapshot(changeRoot))) {
+    throw new OpsxError('终端展示前规划或评审汇总已变化，请重新运行 opsx approve', EXIT.BLOCKED)
+  }
 
   const digestSummary = Object.entries(displaySnap.planning)
     .filter(([, sha]) => sha !== null)
     .map(([file, sha]) => `  - ${file}: ${sha.slice(0, 12)}`)
     .join('\n')
-  const confirmRowsNote = preCheck.rowsToConfirm?.length
-    ? `\n已核对的签字前条件落点/规划登记：${preCheck.rowsToConfirm.length} 条\n`
-    : ''
+  const rows = preCheck.rowsToConfirm ?? []
+  const confirmRowsNote = rows.length ? `\n签字前请核对 ${rows.length} 条规划登记：\n${rows.map(row => `  #${row[0]} ${row[5]} ${row[3]} ${row[4]} ${row[6]}`).join('\n')}\n措辞不改变约定行为。条件落点对应已通过的条件。范围收窄移除范围并保留其余约定。\n` : ''
   const code = String(randomInt(1000, 10000))
   const answer = promptOnTty(
     `变更：${changeName}\n分级：${existingState?.tier ?? 'MVP'}\n规划文件摘要：\n${digestSummary}\n任务内容哈希：${String(displaySnap.taskContent || '').slice(0, 12)}${confirmRowsNote}\n请输入 4 位确认码 ${code} 完成批准：\n`
@@ -648,24 +791,16 @@ function cmdApprove(argv) {
     if (!snapshotsMatchForApproval(displaySnap, lockSnap)) {
       throw new OpsxError('等待确认期间规划或评审汇总已变化（CAS 核对失败），请重新运行 opsx approve', EXIT.BLOCKED)
     }
-
-    const gitName = spawnSync('git', ['-C', repoRoot, 'config', 'user.name'], { encoding: 'utf8', env: CLI_ENV })
-    const approver = (gitName.stdout || '').trim()
-    if (gitName.status !== 0 || !approver) {
-      throw new OpsxError('项目未设置 git user.name，无法记录签署人', EXIT.ERROR)
+    const lockedState = readState(changeRoot)
+    if (JSON.stringify(lockedState) !== JSON.stringify(existingState)) {
+      throw new OpsxError('等待确认期间批准状态已变化，请重新运行 opsx approve', EXIT.BLOCKED)
     }
+
+    const approver = terminalUser(repoRoot)
 
     // 固定双文件写入顺序：先原子替换 review-summary.md，最后原子替换 .opsx/state.json 作为提交点。
     const summaryPath = path.join(changeRoot, 'review-summary.md')
-    const updatedSummary = updateSummarySignature(readFileSync(summaryPath, 'utf8'), approver)
-    atomicWriteFile(summaryPath, updatedSummary)
-
-    // 故障注入点（仅测试验证两文件写入间中断仍保持失败关闭；不放松任何安全检查）。
-    if (process.env.OPSX_FAULT_INJECT === 'after-summary-write') {
-      throw new OpsxError('故障注入：已在写入 review-summary.md 后、提交 .opsx/state.json 前中断', EXIT.BLOCKED)
-    }
-
-    const baseState = readState(changeRoot) ?? {
+    const baseState = lockedState ?? {
       schemaVersion: 1,
       changeName,
       taskId: null,
@@ -675,19 +810,35 @@ function cmdApprove(argv) {
       approval: null,
       slices: {},
     }
+    const updates = (baseState.planningUpdates ?? []).map(row => row.status === 'pending-approval' ? { ...row, status: 'approved' } : row)
+    const mirror = updates.length ? reviewWrite('planning-mirror', changeRoot, { updates }).summary : readFileSync(summaryPath, 'utf8')
+    const updatedSummary = updateSummarySignature(mirror, approver)
+    const receipt = reviewReceipt(updatedSummary)
+    const previous = baseState.approval
+    const changed = previous && changedPlanning({ planning: previous.planningHashes, taskContent: previous.taskContentHash }, lockSnap).length > 0
+    const approvalHistory = changed ? [...(baseState.approvalHistory ?? []), previous] : baseState.approvalHistory
     const approvedAt = new Date().toISOString()
-    writeStateUnlocked(changeRoot, {
+    const commit = prepareOpsxState(changeRoot, {
       ...baseState,
       planningHashes: lockSnap.planning,
       taskContentHash: lockSnap.taskContent,
+      ...(baseState.planningUpdates && { planningUpdates: updates }),
+      ...(approvalHistory && { approvalHistory }),
+      ...(receipt && { technicalReview: { ...baseState.technicalReview, digest: digestText(unsignedReview(updatedSummary)) } }),
       approval: {
         approver,
         approvedAt,
         method: 'tty',
         planningHashes: lockSnap.planning,
         taskContentHash: lockSnap.taskContent,
+        ...(receipt && { reviewReceipt: receipt }),
       },
     })
+    atomicWriteFile(summaryPath, updatedSummary)
+    if (process.env.OPSX_FAULT_INJECT === 'after-summary-write') {
+      throw new OpsxError('故障注入：已在写入 review-summary.md 后、提交 .opsx/state.json 前中断', EXIT.BLOCKED)
+    }
+    commit(atomicWriteFile)
     process.stdout.write(JSON.stringify({ ok: true, change: changeName, approver, approvedAt, method: 'tty' }) + '\n')
     return EXIT.OK
   })
@@ -708,6 +859,136 @@ function getFingerprint(changeRoot, repoRoot) {
     throw new OpsxError(`实现指纹格式无效：${fp}`, EXIT.ERROR)
   }
   return fp
+}
+
+/** 规划差异只在分发前快照和锁内快照一致时写入，旧批准保留作审计。 */
+function recordPlanningDiff(changeRoot, state, before, files, flags, baseline) {
+  const tier = flags['--tier'] ?? 'design-change'
+  if (!Object.keys(PLANNING_TIERS).includes(tier)) throw new OpsxError('规划差异的档位须为 wording、condition-landing、scope-narrowing 或 design-change', EXIT.BLOCKED)
+  const version = planningVersion(before)
+  const id = flags['--condition']
+  const source = flags['--basis']
+  let linkage = {}
+  let landingProof = null
+  if (tier === 'condition-landing') {
+    const condition = reviewWrite('publication-context', changeRoot).conditions.find(item => item.id === id)
+    if (condition && condition.location && condition.status === '已写入') {
+      const target = condition.location.split(':')[0]
+      const destination = target.endsWith('.md') ? target : 'tasks.md'
+      if (files.length !== 1 || files[0] !== destination) throw new OpsxError('条件落点须与本次规划差异的文件一致', EXIT.BLOCKED)
+      linkage = { condition: condition.id, basis: condition.location }
+    } else {
+      const tasksBefore = flags['--tasks-before'] && path.resolve(flags['--tasks-before'])
+      landingProof = reviewWrite('planning-landing', changeRoot, { id, source, files, baselineTaskContent: baseline.taskContent, tasksBefore })
+      if (landingProof.taskContent !== before.taskContent) throw new OpsxError('核对具名修复时任务内容已变化', EXIT.BLOCKED)
+      linkage = { condition: id, basis: source }
+    }
+  } else if (id || source || flags['--tasks-before']) {
+    throw new OpsxError('--condition、--basis 和 --tasks-before 只用于条件落点', EXIT.BLOCKED)
+  }
+  return withLock(changeRoot, () => {
+    const current = capturePlanningSnapshot(changeRoot)
+    if (!snapshotsMatchForApproval(before, current) || JSON.stringify(state) !== JSON.stringify(readState(changeRoot))) {
+      throw new OpsxError('记账前规划或状态已变化，请重新运行 opsx diff-check', EXIT.BLOCKED)
+    }
+    if (landingProof) {
+      const file = path.join(changeRoot, landingProof.file)
+      if (!existsSync(file) || !lstatSync(path.dirname(file)).isDirectory() || !lstatSync(file).isFile() ||
+        digestText(readFileSync(file)) !== landingProof.reportHash) {
+        throw new OpsxError('记账前具名修复的报告已变化，请重新运行 opsx diff-check', EXIT.BLOCKED)
+      }
+    }
+    const updates = state.planningUpdates ?? []
+    const last = updates[updates.length - 1]
+    if (last?.version === version) {
+      if (last.tier !== tier || last.condition !== linkage.condition || last.basis !== linkage.basis) throw new OpsxError('当前规划版本已有其他登记', EXIT.BLOCKED)
+      return last
+    }
+    const summaryPath = path.join(changeRoot, 'review-summary.md')
+    const prior = readFileSync(summaryPath, 'utf8')
+    const round = /^定稿轮：(R\d+)\s*$/m.exec(prior)?.[1] ?? 'R1'
+    const record = { sequence: (last?.sequence ?? 0) + 1, date: todayDate(), round, tier, files, version, ...linkage, status: 'pending-approval', requiresReReview: tier === 'design-change' }
+    const next = [...updates, record]
+    const summary = reviewWrite('planning-mirror', changeRoot, { updates: next }).summary
+    const commit = prepareOpsxState(changeRoot, { ...state, planningUpdates: next,
+      ...(reviewReceipt(summary) && { technicalReview: { ...state.technicalReview, digest: digestText(unsignedReview(summary)) } }),
+    })
+    atomicWriteFile(summaryPath, summary)
+    commit(atomicWriteFile)
+    return record
+  })
+}
+
+/** 从门禁已经核对的报告选最近的基线，变更终点由 facts 统一解析。 */
+function codeDiffScope(changeRoot, repoRoot) {
+  const facts = JSON.parse(gateOutput('facts', changeRoot, repoRoot))
+  const verify = facts.verification
+  const { review, evidence } = facts.archive
+  const accepted = evidence.slices.filter(item => item.fingerprint && !['missing', 'incomplete', 'failed'].includes(item.status))
+    .map(slice => [slice.fingerprint, Date.parse(slice.recordedAt) || 0])
+  if (verify.verdict === 'PASS' && verify.fingerprint) accepted.push([verify.fingerprint, lstatSync(path.join(changeRoot, 'verification.md')).mtimeMs])
+  if (review.verdict !== 'INCOMPLETE' && review.baseline?.Fingerprint && !review.issues.length) {
+    accepted.push([review.baseline.Fingerprint, lstatSync(path.join(changeRoot, 'review/code-review-summary.md')).mtimeMs])
+  }
+  const baseline = accepted.sort((left, right) => right[1] - left[1])[0]?.[0] ?? null
+  return { baseline, fingerprint: verify.expectedFingerprint }
+}
+
+/** 代码档位复用 classify 的确定性分类，生产等价修改单独走终端确认。 */
+function recordCodeDiff(changeRoot, repoRoot, state, requested) {
+  const directory = dirIdentity(changeRoot)
+  const before = capturePlanningSnapshot(changeRoot)
+  const { baseline, fingerprint } = codeDiffScope(changeRoot, repoRoot)
+  if (!baseline) throw new OpsxError('缺少认可的验证、双轴评审或切片证据基线', EXIT.BLOCKED)
+  const classify = JSON.parse(gateOutput('classify', changeRoot, repoRoot, ['--from', baseline, '--to', fingerprint], true))
+  const files = [...classify.unrecordedComments, ...classify.unregistered]
+  if (!files.length) return null
+  const automatic = !classify.unregistered.length ? 'non-behavioral' : classify.unregistered.every(file => classify.testOnly.includes(file)) ? 'test-only' : null
+  const tier = requested ?? automatic ?? 'behavioral'
+  if (automatic ? tier !== automatic : !['equivalent', 'behavioral'].includes(tier)) {
+    throw new OpsxError('指定档位与 classify 判定不符', EXIT.BLOCKED)
+  }
+  let confirmation = {}
+  if (tier === 'equivalent') {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) throw new OpsxError('等价修改须通过真实终端 /dev/tty 确认', EXIT.BLOCKED)
+    const code = String(randomInt(1000, 10000))
+    const answer = promptOnTty(`等价修改：${files.map(file => JSON.stringify(file)).join('、')}\n请核对输入、输出、数据写入、外部调用与异常路径。\n请输入 4 位确认码 ${code} 完成确认：\n`, 'diff-check')
+    if (answer !== code) throw new OpsxError('确认码不匹配，已取消等价修改登记', EXIT.BLOCKED)
+    confirmation = { confirmedBy: terminalUser(repoRoot), confirmedAt: new Date().toISOString() }
+  }
+  return withLock(changeRoot, () => {
+    const locked = codeDiffScope(changeRoot, repoRoot)
+    const now = capturePlanningSnapshot(changeRoot)
+    if (dirIdentity(changeRoot) !== directory || locked.fingerprint !== fingerprint || locked.baseline !== baseline || !snapshotsMatchForApproval(before, now) ||
+      before.reports['verification.md'] !== now.reports['verification.md'] || JSON.stringify(state) !== JSON.stringify(readState(changeRoot))) {
+      throw new OpsxError('记账前实现指纹或状态已变化，请重新运行 opsx diff-check', EXIT.BLOCKED)
+    }
+    const updates = state.codeUpdates ?? []
+    const last = updates[updates.length - 1]
+    if (last?.fingerprint === fingerprint && last.tier === tier) return last
+    const record = { sequence: (last?.sequence ?? 0) + 1, tier, files, fingerprint, ...confirmation,
+      ...(tier === 'behavioral' && { requiresTask: true, requiresEvidence: true, requiresReReview: true }),
+    }
+    writeStateUnlocked(changeRoot, { ...state, codeUpdates: [...updates, record] })
+    return record
+  })
+}
+
+function cmdDiffCheck(argv) {
+  const { positionals, flags } = parseArgs(argv, new Set(['--repo', '--tier', '--condition', '--basis', '--tasks-before']))
+  if (positionals.length !== 1) throw new OpsxError('用法：opsx diff-check <change> [--tier <tier>] [--repo <dir>]')
+  const repo = resolveRepoRoot(flags['--repo'])
+  const root = resolveActiveChangeRoot(repo, positionals[0])
+  const state = readState(root)
+  if (!state) throw new OpsxError('diff-check 需要受管变更的 .opsx/state.json', EXIT.BLOCKED)
+  const before = capturePlanningSnapshot(root)
+  const baseline = state.approval ? { planning: state.approval.planningHashes, taskContent: state.approval.taskContentHash }
+    : reviewWrite('publication-context', root).reviewedPlanning
+  const files = baseline ? changedPlanning(baseline, before) : []
+  if (!files.length && (flags['--condition'] || flags['--basis'] || flags['--tasks-before'])) throw new OpsxError('当前版本无待登记的规划差异', EXIT.BLOCKED)
+  const record = files.length ? recordPlanningDiff(root, state, before, files, flags, baseline) : recordCodeDiff(root, repo, state, flags['--tier'])
+  process.stdout.write(`${JSON.stringify({ ok: true, record })}\n`)
+  return EXIT.OK
 }
 
 /** 定位 tasks.md 中指定切片的起止行与标题/Seam 元数据。 */
@@ -1127,7 +1408,7 @@ function main() {
   const [subcommand, ...rest] = process.argv.slice(2)
   if (!subcommand || subcommand === '--help' || subcommand === '-h') {
     process.stdout.write(
-      '用法：opsx <init|status|check-plan|approve|slice-done|finish|cleanup|ci-check> [args...]\n'
+      '用法：opsx <init|status|check-plan|approve|review-publish|quality-publish|verify-publish|diff-check|slice-done|finish|cleanup|ci-check> [args...]\n'
     )
     return EXIT.OK
   }
@@ -1136,6 +1417,10 @@ function main() {
     case 'status': return cmdStatus(rest)
     case 'check-plan': return cmdCheckPlan(rest)
     case 'approve': return cmdApprove(rest)
+    case 'review-publish': return cmdReviewPublish(rest)
+    case 'quality-publish': return cmdQualityPublish(rest)
+    case 'verify-publish': return cmdVerifyPublish(rest)
+    case 'diff-check': return cmdDiffCheck(rest)
     case 'slice-done': return cmdSliceDone(rest)
     case 'finish': return cmdFinish(rest)
     case 'cleanup': return cmdCleanup(rest)

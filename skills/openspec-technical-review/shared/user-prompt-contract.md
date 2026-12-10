@@ -4,10 +4,9 @@
 > 路径：`<SKILL_DIR>/shared/user-prompt-contract.md`。技术评审 `SKILL.md`、`shared/gate-policy.md` 与 `shared/apply-gate-check.md` 在 skill 内引用本文件；其他 skill 跨 skill 引用 `<SKILL_DIR>/../openspec-technical-review/shared/user-prompt-contract.md`；找不到时用 Glob 搜 `**/openspec-technical-review/shared/user-prompt-contract.md`。
 >
 > 评审问题的卡片、三处评审问题弹窗的问题文字与选项后果，以及流程提示句见 `finding-card.md`，本文件不复制。本文件只规定对话回复与弹窗中给用户看的文字，不改变签署字段、留痕字段、门禁裁决与各档位判据的规则。
-
 ## 手写操作卡
 
-流程停在签署字段、等用户填写时，agent 在对话回复中输出一张手写操作卡。签署字段只能由用户写，聊天回复不能代替写入（ADR-0009）。手写操作卡写出要打开哪个文件、写什么、写完运行什么。
+受管变更停在技术评审批准时，输出「请在终端运行：`opsx approve <变更名>`」。旧变更的技术评审批准，以及所有变更的变更终点、待环境补测和分镜签署，仍输出手写操作卡。签署字段只能由用户写，聊天回复不能代替写入（ADR-0009）。手写操作卡写出要打开哪个文件、写什么、写完运行什么。
 
 格式固定为 4 行，按顺序写：
 
@@ -22,7 +21,7 @@
 
 | 签署字段 | 文件与位置 | 预查参考值 | 保存文件后运行 |
 |---|---|---|---|
-| 技术评审签字行 `Technical Review Approved` | `openspec/changes/<变更名>/review-summary.md`（最后一节人工确认区的签字行） | 用户名 | `/opsx:apply <变更名>` |
+| 旧变更技术评审签字行 `Technical Review Approved` | `openspec/changes/<变更名>/review-summary.md`（最后一节人工确认区的签字行） | 用户名 | `/opsx:apply <变更名>` |
 | 变更终点 `## 变更终点` | `openspec/changes/<变更名>/tasks.md`（`## 变更终点`） | 用户名、当天日期、`git log` 查出的候选 40 位提交 SHA 与提交说明 | 刚才停下的命令：`/opsx:quality <变更名>`、`/opsx:verify <变更名>` 或 `/opsx:archive <变更名>` |
 | 待环境补测的 `确认人` | `openspec/changes/<变更名>/evidence/slice-<id>.md`（`## 待环境补测` 的 `确认人` 列） | 用户名、当天日期 | `/opsx:verify <变更名>` |
 | 分镜签署行 `Storyboard Approved` | `openspec/changes/<变更名>/video/storyboard.md`（签署行） | 用户名、当天日期与 `check-storyboard` 输出的 8 位哈希，拼成整行的替换值 | `/opsx:video <变更名>` |
@@ -34,7 +33,6 @@
 - 技术评审签字行：不输出以签字行键名开头的独立一行。在同一句话中写替换说明，例如：把最后一节 `Technical Review Approved: __________` 的下划线改为 `<用户名>`。
 - 分镜签署行：在同一句话中写整行的替换值，例如：把 `Storyboard Approved: ____` 改为 `Storyboard Approved: <用户名> <日期> <8 位哈希>`。
 - 一次停在签署字段时，只输出 1 张手写操作卡。
-
 ## 分档核对句表
 
 弹窗请用户确认规划档位、实现后修改的档位或运行假设的修改方向时，问题文字从下表选择对应的句子，不只写档位名。句子原样写，不改写。
@@ -53,7 +51,6 @@
 - `plan-check` 返回 `NEED_CONFIRM`：待确认的完整登记行与关联条件原文。第一行仍写 `finding-card.md`「流程提示句」中的句子，核对句写在登记行之后。
 - 实现后修改提议登记为 `等价`：修改文件与修改摘要。
 - 修改运行假设、请用户选择方向：原值、新值与所依据的方向判据行，以及运行假设 `措辞` 与 `收窄` 两句核对句。
-
 ## 预拟草稿规则
 
 需要用户写理由、复查触发阈值、捡起条件或去向时，agent 先按当前方案、问题原文或规格差异拟好草稿，写入弹窗问题文字或停驻提示。用户核对草稿，不用自己记住必填字段。
@@ -70,103 +67,6 @@
 - 用户在弹窗自填文字，或在对话中给出修改值时，用用户的输入代替草稿。
 - 草稿只是候选。处理记录照常写决定人、日期与回复来源（留痕字段）；草稿不写入签署字段。
 - 第 1、2 轮开放 Blocker 的回复模板，每条 Blocker 写一行，例如：`ARCH-03 risk accepted，理由：<预拟理由>，复查触发阈值：<预拟阈值>`；判为误报时写 `ARCH-03 误报，理由：<预拟理由>`。
-
 ## 非评审弹窗选项后果表
 
-`finding-card.md` 已规定三处评审问题弹窗。下列 8 类流程弹窗的选项标签从下表选择：
-
-- 选项清单以各自的规则文件为准。任一处修改选项时，同步修改本表；文档一致性测试比较两处。
-- 选项标签写成 `<选项原名>（<选完后的下一步>）`；推荐项写成 `<选项原名>（推荐：<选完后的下一步>）`。选项原名在最前，写入与分支判定按标签开头的选项原名执行，托管也按同一原名回填。
-- 问题文字的最后为每个选项写本例后果行，写法见 `finding-card.md`「弹窗问题文字」。
-- 第 7 类有三个弹窗，分三张表。
-
-### 1. 规划档位确认
-
-规则文件：`apply-gate-check.md` 中 `plan-check` 返回 `NEED_CONFIRM` 与旧版核对第 4 步。
-
-| 选项 | 选完后的下一步 |
-|---|---|
-| `确认` | 继续 apply |
-| `不确认` | 停止，重走受影响维度的评审 |
-
-### 2. 运行假设方向
-
-规则文件：`../../openspec-explore/shared/operating-assumptions.md`「修改运行假设」。
-
-| 选项 | 选完后的下一步 |
-|---|---|
-| `收窄` | 登记为范围收窄并写触发阈值，不重走评审 |
-| `措辞` | 登记为措辞并写含义不变的理由，不重走评审 |
-| `按放宽处理` | 登记为方案变更，全量重走评审，签字失效 |
-
-### 3. 实现后修改确认
-
-规则文件：`../../openspec-apply-change/shared/post-implementation-changes.md`「登记步骤」第 3 步。
-
-| 选项 | 选完后的下一步 |
-|---|---|
-| `确认等价` | 登记为等价，运行受影响模块的完整测试 |
-| `按行为处理` | 新增任务，回到 apply 完成任务 |
-
-### 4. 定稿前修 Blocker 减法对比
-
-规则文件：`gate-policy.md` 第 5 节「定稿前闭环 Blocker 的减法对比」。
-
-| 选项 | 选完后的下一步 |
-|---|---|
-| `减法替代` | 按删除、收窄或失败关闭修改 design.md |
-| `新增机制` | 按新增对象修改 design.md，重走受影响维度 |
-
-### 5. 范围扩展拆分
-
-规则文件：`../../openspec-update-change/SKILL.md`「范围扩展拆分提示」。
-
-| 选项 | 选完后的下一步 |
-|---|---|
-| `创建变更` | 不写入扩展部分，运行 /opsx:propose 创建新变更 |
-| `继续当前变更` | 写入全部修改，继续当前变更 |
-
-### 6. 发布前四问
-
-规则文件：`../../openspec-propose/shared/task-slicing.md`「发布前四问」。问题文字逐条列出四问的自查结论。
-
-| 选项 | 选完后的下一步 |
-|---|---|
-| `按此拆分定稿` | tasks.md 定稿，进入技术评审或 apply |
-| `调整切片` | 按你的意见修改切片，再问一次四问 |
-
-### 7. 归档：主规格差异同步
-
-规则文件：`../../openspec-archive-change/SKILL.md` 第 4 步。
-
-| 选项 | 选完后的下一步 |
-|---|---|
-| `Sync now` | 归档后同步主规格 |
-| `Archive without syncing` | 只归档，记下跳过理由 |
-
-### 7. 归档：云舟任务完成
-
-规则文件：`../../openspec-archive-change/shared/yunzhou-task-completion.md` 第 2 步。
-
-| 选项 | 选完后的下一步 |
-|---|---|
-| `标记为完成` | 把云舟任务标记为完成 |
-| `暂不处理` | 不改任务状态，结束 |
-
-### 7. 归档：云舟任务未登记提交
-
-规则文件：`../../openspec-archive-change/shared/yunzhou-task-completion.md` 第 3 步。
-
-| 选项 | 选完后的下一步 |
-|---|---|
-| `仍然完成` | 加 --confirm-completion 重新标记为完成 |
-| `先登记 commit` | 不改任务状态，先登记代码提交 |
-
-### 8. 视频在线语音确认
-
-规则文件：`../../openspec-explainer-video/SKILL.md` 第 5 步。
-
-| 选项 | 选完后的下一步 |
-|---|---|
-| `允许本次渲染` | 加 --allow-online-tts，只渲染这一次 |
-| `拒绝` | 不渲染，可改回 tts: piper |
+选项名称与执行结果由当前步骤定义。标签以选项原名开头，后接下一步。推荐项写「推荐」及理由。问题最后逐项写出本例后果。托管按选项原名回填。旧规划档位看 `apply-gate-check.md`，运行假设看 `../../openspec-explore/shared/operating-assumptions.md`，切片看 `../../openspec-propose/shared/task-slicing.md`，归档与同步看 `../../openspec-archive-change/SKILL.md`。受管规划和等价代码的确认使用 CLI 终端。

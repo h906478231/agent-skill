@@ -5,10 +5,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readOpsxState } from '../skills/openspec-technical-review/scripts/lib/opsx-state.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const OPSX_BIN = path.join(REPO_ROOT, 'skills/openspec-technical-review/scripts/opsx.mjs')
@@ -41,14 +43,952 @@ function createTempRepo(extraConfig = '') {
   }
 }
 
-function runOpsx(args, { cwd, env, input } = {}) {
+function runOpsx(args, { cwd, env, input, timeout } = {}) {
   return spawnSync(process.execPath, [OPSX_BIN, ...args], {
     cwd,
     env: env ?? { ...process.env, OPENSPEC_TELEMETRY: '0' },
     input,
+    timeout,
     encoding: 'utf8',
   })
 }
+
+function publicationFixture(repo) {
+  const change = 'publish-demo'
+  const init = runOpsx(['init', change], { cwd: repo.dir, env: repo.env })
+  assert.equal(init.status, 0, init.stderr)
+  const root = path.join(repo.dir, 'openspec/changes', change)
+  writeFileSync(path.join(root, 'tasks.md'), '# Tasks: publish-demo\n\n- [x] T1.1 测试发布\n', 'utf8')
+  const snapshot = () => JSON.parse(execFileSync(process.execPath, [REVIEW_WRITE_BIN, 'snapshot', root], { encoding: 'utf8' }))
+  const gate = (command, ...args) => spawnSync(process.execPath, [GATE_BIN, command, root, ...args], { cwd: repo.dir, encoding: 'utf8' })
+  const qualityInput = fields => ({ baseline: gate('baseline').stdout, ...fields })
+  const call = (command, input, env = repo.env) => runOpsx([command, change], {
+    cwd: repo.dir, env, input: typeof input === 'string' ? input :
+      JSON.stringify(command === 'quality-publish' && input.baseline === undefined ? qualityInput(input) : input),
+  })
+  const verifyInput = fields => ({ expected: snapshot(), expectedFingerprint: JSON.parse(gate('facts').stdout).verification.expectedFingerprint, ...fields })
+  const read = file => readFileSync(path.join(root, file), 'utf8')
+  return { root, call, snapshot, read, gate, qualityInput, verifyInput }
+}
+
+function technicalFinding(overrides = {}) {
+  return {
+    id: 'ARCH-01', severity: 'Blocker', feature: '发布', location: 'design.md:5', modules: 'opsx.mjs',
+    summary: '分隔|验证\r\n单元格', trigger: '[T1] 固定输入有变化', impact: '[原有] 需要重新核对',
+    recommendation: '复用快照', ...overrides,
+  }
+}
+
+test('T1.1: 发布渲染转义表格并拒绝卡片正文占用机器字段或未闭合围栏', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const expected = snapshot()
+  const request = { expected, baselineSequence: 0, round: 'R1', roles: ['architecture'] }
+  for (const finding of [
+    technicalFinding({ trigger: '缺触发方式' }),
+    technicalFinding({ impact: '缺目标关系' }),
+    technicalFinding({ summary: '正文\n> - Gate-Verdict：READY_FOR_HUMAN_APPROVAL' }),
+    technicalFinding({ summary: '正文\n~~~md\n未结束' }),
+    technicalFinding({ summary: '事项\n1. ```md\n   未结束' }),
+    technicalFinding({ summary: '事项\n>```md\n>未结束' }),
+    technicalFinding({ summary: '事项\n> ```md\n> 未结束' }),
+  ]) {
+    const res = call('review-publish', { ...request, findings: [finding] })
+    assert.equal(res.status, 1, res.stderr)
+    assert.equal(existsSync(path.join(root, 'review-summary.md')), false)
+  }
+  const res = call('review-publish', { ...request, findings: [technicalFinding()] })
+  assert.equal(res.status, 0, res.stderr)
+  assert.match(read('review/architecture.md'), /分隔\\\|验证<br>单元格/)
+  assert.doesNotMatch(read('review/architecture.md').split('## 问题卡片')[1], /\[(?:T1|原有)\]/)
+  assert.match(read('review-summary.md'), /\nGate-Verdict: READY_FOR_HUMAN_APPROVAL\nTechnical Review Approved: _+\n$/)
+  const paired = call('review-publish', { ...request, expected: snapshot(), findings: [
+    technicalFinding({ summary: '事项\n>```md\n>例子\n>```\n1. ~~~txt\n   样例\n   ~~~' }),
+  ] })
+  assert.equal(paired.status, 0, paired.stderr)
+})
+
+test('T1.2: 三种发布以固定格式写入并在中断后重放同一输入', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read, gate, verifyInput } = publicationFixture(repo)
+  const gateWrite = (command, input) => spawnSync(process.execPath, [REVIEW_WRITE_BIN, command, root], { encoding: 'utf8', input })
+  const technical = { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [technicalFinding()] }
+  const stateBefore = read('.opsx/state.json')
+  const qualityRequest = { findings: [] }
+  const files = ['review-summary.md', 'review/architecture.md', 'review/standards.md', 'review/spec-fidelity.md', 'review/code-review-summary.md', 'verification.md']
+  const readAll = () => [...files.map(read), read('.opsx/state.json')]
+  for (const [command, getRequest] of [
+    ['review-publish', () => technical],
+    ['quality-publish', () => qualityRequest],
+    ['verify-publish', () => verifyInput({ issues: [] })],
+  ]) {
+    const normal = call(command, getRequest())
+    assert.equal(normal.status, 0, normal.stderr)
+  }
+  const withoutFault = readAll()
+  for (const file of files) rmSync(path.join(root, file))
+  writeFileSync(path.join(root, '.opsx/state.json'), stateBefore)
+  for (const fault of ['after-blocked-summary', 'after-reports-write', 'before-state-commit']) {
+    const failed = call('review-publish', technical, { ...repo.env, OPSX_FAULT_INJECT: fault })
+    assert.equal(failed.status, 1, failed.stderr)
+    if (fault !== 'before-state-commit') assert.match(read('review-summary.md'), /^Gate-Verdict: BLOCKED$/m)
+    assert.equal(read('.opsx/state.json'), stateBefore)
+    assert.equal(gateWrite('plan-check').status, 1)
+    assert.equal(gateWrite('verify-approval').status, 1)
+    const archive = gateWrite('archive', JSON.stringify({
+      expected: snapshot(), repo: repo.dir, sync: { choice: 'not-needed' },
+      target: path.join(root, '../archive/2026-12-10-publish-demo'),
+    }))
+    assert.equal(archive.status, 1, archive.stderr)
+    assert.match(archive.stderr, /技术评审发布未提交/)
+    assert.equal(existsSync(path.join(root, '.review-write.lock')), false)
+  }
+  const review = call('review-publish', technical)
+  assert.equal(review.status, 0, review.stderr)
+  const summary = read('review-summary.md')
+  const replay = call('review-publish', { findings: technical.findings, ...technical, model: 'second-model' })
+  assert.equal(replay.status, 0, replay.stderr)
+  assert.equal(read('review-summary.md'), summary)
+  const fault = { ...repo.env, OPSX_FAULT_INJECT: 'before-state-commit' }
+  const beforeQuality = read('.opsx/state.json')
+  assert.equal(call('quality-publish', qualityRequest, fault).status, 1)
+  assert.equal(read('.opsx/state.json'), beforeQuality)
+  assert.match(gate('review').stdout, /发布未提交/)
+  assert.match(gate('archive').stdout, /发布未提交/)
+  const quality = call('quality-publish', qualityRequest)
+  assert.equal(quality.status, 0, quality.stderr)
+  assert.match(read('review/code-review-summary.md'), /Code Review Verdict: PASSED/)
+  const verifyRequest = verifyInput({ issues: [] })
+  const beforeVerify = read('.opsx/state.json')
+  assert.equal(call('verify-publish', verifyRequest, fault).status, 1)
+  assert.equal(read('.opsx/state.json'), beforeVerify)
+  assert.match(gate('archive').stdout, /verify 报告发布未提交/)
+  const verify = call('verify-publish', verifyRequest)
+  assert.equal(verify.status, 0, verify.stderr)
+  assert.match(read('verification.md'), /Verify-Verdict: PASS\n- Critical-Count: 0\n\n- Review-Conditions-SHA256: [0-9a-f]{64}\n$/)
+  assert.equal(JSON.parse(read('.opsx/state.json')).verification.verdict, 'PASS')
+  const completed = [read('verification.md'), read('.opsx/state.json')]
+  assert.equal(call('verify-publish', verifyRequest).status, 0)
+  assert.deepEqual([read('verification.md'), read('.opsx/state.json')], completed)
+  assert.deepEqual(readAll(), withoutFault)
+})
+
+test('首报非法条件在写入前拒绝，待处理条件跨三个中断点重放', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const condition = { id: 'C-ARCH-01', role: 'architecture', finding: 'ARCH-01', wording: '核对发布边界', location: 'design.md:1' }
+  const expected = snapshot()
+  const input = { expected, baselineSequence: 0, round: 'R1', roles: ['architecture'],
+    findings: [technicalFinding({ severity: 'Major', impact: '[目标 1] 核对缺失' })] }
+  const state = read('.opsx/state.json')
+  const faults = ['after-blocked-summary', 'after-reports-write', 'before-state-commit']
+  for (const fault of faults) {
+    const invalid = call('review-publish', { ...input, conditions: [{ ...condition, status: '已写入', landingText: '## Context' }] },
+      { ...repo.env, OPSX_FAULT_INJECT: fault })
+    assert.equal(invalid.status, 1, invalid.stderr)
+    assert.match(invalid.stderr, /首次上报的评审条件须为待处理/)
+    assert.equal(read('.opsx/state.json'), state)
+    assert.equal(existsSync(path.join(root, 'review-summary.md')), false)
+  }
+  const pending = { ...input, conditions: [{ ...condition, status: '待处理', location: '' }] }
+  for (const fault of faults) {
+    const interrupted = call('review-publish', pending, { ...repo.env, OPSX_FAULT_INJECT: fault })
+    assert.equal(interrupted.status, 1, interrupted.stderr)
+    assert.match(interrupted.stderr, /故障注入/)
+    assert.equal(read('.opsx/state.json'), state)
+  }
+  const published = call('review-publish', pending)
+  assert.equal(published.status, 0, published.stderr)
+  assert.equal(JSON.parse(published.stdout).verdict, 'BLOCKED')
+  const reports = ['review-summary.md', 'review/architecture.md', '.opsx/state.json']
+  const before = reports.map(read)
+  const replay = call('review-publish', pending)
+  assert.equal(replay.status, 0, replay.stderr)
+  assert.deepEqual(reports.map(read), before)
+  writeFileSync(path.join(root, 'design.md'), '## 新规划\n')
+  assert.equal(call('review-publish', pending).status, 1)
+  assert.deepEqual(reports.map(read), before)
+})
+
+test('T1.3: 100 findings、50 条更新及历次批准共存，状态按 64 KiB 边界提交', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const stateFile = path.join(root, '.opsx/state.json')
+  const rejectBefore = () => [read('.opsx/state.json'), read('review-summary.md'), read('review/architecture.md')]
+  for (let i = 0; i < 5; i++) {
+    const dir = path.join(root, 'specs', `demo-${i}`)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, 'spec.md'), `# 规格 ${i}\n`)
+  }
+  const slices = Array.from({ length: 10 }, (_, slice) => {
+    const id = String(slice + 1).padStart(2, '0')
+    const tasks = Array.from({ length: 10 }, (_, task) => `- [ ] T${slice + 1}.${task + 1} 验证发布场景`)
+    return [`## Slice ${id}: 发布场景`, 'Blocked by: 无', 'Seam: CLI', `Evidence: evidence/slice-${id}.md`, '', ...tasks].join('\n')
+  })
+  writeFileSync(path.join(root, 'tasks.md'), `# Tasks\n\n${slices.join('\n\n')}\n`)
+  const expected = snapshot()
+  const hashes = (file, version) => createHash('sha256').update(`${file}:${version}`).digest('hex')
+  const approval = index => ({
+    approver: 'owner', approvedAt: `2026-12-10T10:${String(index).padStart(2, '0')}:00Z`, method: 'tty',
+    planningHashes: Object.fromEntries(Object.keys(expected.planning).map(file => [file, hashes(file, index)])),
+    taskContentHash: hashes('tasks-content', index),
+    reviewReceipt: hashes('review', index),
+  })
+  const state = { ...JSON.parse(read('.opsx/state.json')), approval: approval(50), approvalHistory: Array.from({ length: 50 }, (_, i) => approval(i)),
+    planningUpdates: Array.from({ length: 50 }, (_, i) => ({ sequence: i + 1, round: 'R1', date: '2026-12-10', tier: 'wording',
+      status: 'approved', files: Object.keys(expected.planning), version: hashes('version', i) })),
+  }
+  const save = data => writeFileSync(stateFile, `${JSON.stringify(data)}\n`)
+  save(state)
+  const content = '完整正文只保存在评审报告'.repeat(30)
+  const findings = Array.from({ length: 100 }, (_, i) => technicalFinding({ id: `ARCH-${i + 1}`, summary: content }))
+  const request = { expected, baselineSequence: 50, round: 'R1', roles: ['architecture'], findings }
+  const published = call('review-publish', request)
+  assert.equal(published.status, 0, published.stderr)
+  const compact = JSON.parse(read('.opsx/state.json'))
+  assert.equal(compact.technicalReview.findings.length, 100)
+  assert.equal(compact.planningUpdates.length, 50)
+  assert.deepEqual(compact.approval, state.approval)
+  assert.deepEqual(readOpsxState(root).approvalHistory, state.approvalHistory)
+  assert.ok(Buffer.byteLength(read('.opsx/state.json')) < 65536)
+  assert.ok(!read('.opsx/state.json').includes(content))
+  assert.ok(read('review/architecture.md').includes(content))
+  const padding = 65536 - Buffer.byteLength(`${JSON.stringify({ ...compact, pad: '' })}\n`)
+  const { technicalReview: _, ...withoutResult } = compact
+  save({ ...withoutResult, approvedTaskIndex: { sections: ['b'.repeat(5000)] } })
+  const migrated = call('review-publish', request)
+  assert.equal(migrated.status, 0, migrated.stderr)
+  assert.equal(Object.hasOwn(JSON.parse(read('.opsx/state.json')), 'approvedTaskIndex'), false)
+  assert.deepEqual(readOpsxState(root).approvalHistory, state.approvalHistory)
+  save({ ...withoutResult, pad: 'x'.repeat(padding) })
+  const boundary = call('review-publish', request)
+  assert.equal(boundary.status, 0, boundary.stderr)
+  assert.equal(Buffer.byteLength(read('.opsx/state.json')), 65536)
+  save({ ...withoutResult, pad: 'x'.repeat(padding + 1) })
+  const before = rejectBefore()
+  const overflow = call('review-publish', request)
+  assert.equal(overflow.status, 2, overflow.stderr)
+  assert.deepEqual(rejectBefore(), before)
+})
+
+test('T1.4: 按分发前快照核对文件集合、原始摘要、任务内容和登记基线', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const delta = path.join(root, 'specs/demo/spec.md')
+  mkdirSync(path.dirname(delta), { recursive: true })
+  writeFileSync(delta, '# 固定规格\n')
+  const expected = snapshot()
+  const request = { expected, baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] }
+  const initialState = read('.opsx/state.json')
+  const reject = input => {
+    const result = call('review-publish', input)
+    assert.equal(result.status, 1, result.stderr)
+    assert.equal(read('.opsx/state.json'), initialState)
+    assert.equal(existsSync(path.join(root, 'review-summary.md')), false)
+  }
+  reject({ ...request, expected: undefined })
+  reject({ ...request, baselineSequence: 1 })
+  reject({ ...request, expected: { ...expected, taskContent: '0'.repeat(64) } })
+  const extra = path.join(root, 'specs/demo/extra.md')
+  writeFileSync(extra, '# 额外文件\n')
+  reject(request)
+  rmSync(extra)
+  rmSync(delta)
+  reject(request)
+  writeFileSync(delta, '# 规格已改写\n')
+  reject(request)
+  writeFileSync(delta, '# 固定规格\n')
+  const good = call('review-publish', request)
+  assert.equal(good.status, 0, good.stderr)
+  const summary = read('review-summary.md')
+  for (const [file, sha] of Object.entries(expected.planning).filter(([, sha]) => sha)) {
+    assert.ok(summary.includes(`| ${file} | ${sha} |`), `${file} 摘要须原样转录`)
+  }
+  assert.ok(summary.includes(`任务内容 SHA-256：\`${expected.taskContent}\``))
+  assert.match(summary, /^登记基线序号：0$/m)
+})
+
+test('T1.5: 发布使用 CLI 重算的开放问题数、裁决与当前指纹，并拒绝使用过期证据', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read, verifyInput } = publicationFixture(repo)
+  const claimed = { verdict: 'PASS', criticalCount: 0, counts: [0, 0, 0], fingerprint: `git-tree:${'0'.repeat(40)}` }
+  const technical = call('review-publish', {
+    ...claimed, expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'],
+    findings: [technicalFinding({ impact: '[目标 1] 发布受阻' })],
+  })
+  assert.equal(technical.status, 0, technical.stderr)
+  assert.equal(JSON.parse(technical.stdout).verdict, 'BLOCKED')
+  assert.deepEqual(JSON.parse(read('.opsx/state.json')).technicalReview.counts, [1, 0, 0])
+  const quality = call('quality-publish', {
+    ...claimed, findings: [technicalFinding({ id: 'STD-01', trigger: '[B1] 内容不可定位' })],
+  })
+  assert.equal(quality.status, 0, quality.stderr)
+  const qualityResult = JSON.parse(quality.stdout)
+  assert.equal(qualityResult.verdict, 'BLOCKED')
+  const fingerprint = () => execFileSync(process.execPath, [GATE_BIN, 'fingerprint', root], { cwd: repo.dir, encoding: 'utf8' }).trim()
+  assert.equal(qualityResult.fingerprint, fingerprint())
+  assert.deepEqual(JSON.parse(read('.opsx/state.json')).qualityReview.counts, [1, 0, 0])
+  const critical = call('verify-publish', verifyInput({ ...claimed, issues: [{ severity: 'CRITICAL', message: '缺少验收条件' }] }))
+  assert.equal(critical.status, 0, critical.stderr)
+  assert.deepEqual(JSON.parse(critical.stdout), { verdict: 'FAIL', criticalCount: 1, fingerprint: fingerprint() })
+  writeFileSync(path.join(root, 'tasks.md'), '# Tasks\n\n## Slice 01: 验证\nSeam: CLI\nEvidence: evidence/slice-01.md\n\n- [ ] T1.1 验证发布\n')
+  const slice = runOpsx(['slice-done', 'publish-demo', '01', '--cmd', 'true'], { cwd: repo.dir, env: repo.env })
+  assert.equal(slice.status, 0, slice.stderr)
+  writeFileSync(path.join(repo.dir, 'README.md'), '# 修改实现指纹\n')
+  const stale = call('verify-publish', verifyInput({ ...claimed, issues: [] }))
+  assert.equal(stale.status, 0, stale.stderr)
+  assert.deepEqual(JSON.parse(stale.stdout), { verdict: 'FAIL', criticalCount: 1, fingerprint: fingerprint() })
+})
+
+test('T1.6: 三个发布命令按原始 stdin 字节数接受 524,288 并拒绝 524,289', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read, verifyInput, qualityInput } = publicationFixture(repo)
+  const cases = [
+    ['review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] }, 'review-summary.md'],
+    ['quality-publish', qualityInput({ findings: [] }), 'review/code-review-summary.md'],
+    ['verify-publish', { issues: [] }, 'verification.md'],
+  ]
+  for (const [command, input, file] of cases) {
+    const json = JSON.stringify({ ...(command === 'verify-publish' ? verifyInput(input) : input), model: '模型' })
+    const boundary = json + ' '.repeat(524288 - Buffer.byteLength(json))
+    const res = call(command, boundary)
+    assert.equal(res.status, 0, res.stderr)
+    const before = [read('.opsx/state.json'), read(file), snapshot()]
+    const overflow = call(command, boundary + ' ')
+    assert.equal(overflow.status, 1, overflow.stderr)
+    assert.match(overflow.stderr, /512 KiB/)
+    assert.deepEqual([read('.opsx/state.json'), read(file), snapshot()], before)
+    assert.equal(existsSync(path.join(root, '.review-write.lock')), false)
+  }
+})
+
+test('T2.1: 质量发布统一读旧根因和新动作，闭环后按 ID 保留类别', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { call, read, root } = publicationFixture(repo)
+  const items = [
+    ['[根因 B] 修正代码', '修代码'], ['[根因 C1] 补任务', '补任务'],
+    ['[根因 C2] 修改规划', '改设计'], ['[根因 C3] 更新文字', '改措辞'],
+  ]
+  const findings = items.map(([recommendation], i) => technicalFinding({ id: `SPEC-0${i + 1}`, severity: 'Major', recommendation }))
+  findings.push(technicalFinding({ id: 'SPEC-05', severity: 'Major', recommendation: '调整原决策', actionCategory: 'update-design', status: 'closed', closure: 'proposal.md:1' }))
+  const res = call('quality-publish', { findings })
+  assert.equal(res.status, 0, res.stderr)
+  const report = read('review/spec-fidelity.md')
+  for (const [[, label], i] of items.map((item, i) => [item, i + 1])) assert.ok(report.includes(`- SPEC-0${i}：[分类 ${label}]`), label)
+  assert.ok(report.includes('- SPEC-05：[分类 改设计]'))
+  assert.ok(!report.split('## Finding 台账')[0].includes('SPEC-05'))
+  assert.match(report, /\| SPEC-05 \| Major \| R1 \| closed \| R1 \| proposal.md:1 \|/)
+  const review = spawnSync(process.execPath, [GATE_BIN, 'review', root], { cwd: repo.dir, encoding: 'utf8' })
+  assert.equal(review.status, 0, review.stdout || review.stderr)
+  const next = call('quality-publish', { findings: findings.slice(0, 4) })
+  assert.equal(next.status, 0, next.stderr)
+  assert.match(read('review/spec-fidelity.md'), /- SPEC-05：\[分类 改设计\]/)
+})
+
+test('T2.2: diff-check 自动记账仅测试与纯注释，规划修改需要新的终端批准', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const source = path.join(repo.dir, 'App.java')
+  writeFileSync(source, 'class App {}\n')
+  const invoke = (...args) => runOpsx(args, { cwd: repo.dir, env: repo.env })
+  const approved = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] })
+  assert.equal(approved.status, 0, approved.stderr)
+  const sign = () => runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
+  const first = sign()
+  assert.equal(first.status, 0, first.stdout || first.stderr)
+  const state = () => JSON.parse(read('.opsx/state.json'))
+  const initial = state().approval
+  const quality = call('quality-publish', { findings: [] })
+  assert.equal(quality.status, 0, quality.stderr)
+  writeFileSync(source, '// 纯注释\nclass App {}\n')
+  const override = invoke('diff-check', 'publish-demo', '--tier', 'behavioral')
+  assert.equal(override.status, 1, override.stderr)
+  assert.deepEqual(state().codeUpdates ?? [], [])
+  const comment = invoke('diff-check', 'publish-demo')
+  assert.equal(comment.status, 0, comment.stderr)
+  assert.equal(state().codeUpdates.at(-1).tier, 'non-behavioral')
+  writeFileSync(path.join(repo.dir, 'test-app.mjs'), 'export const checked = true\n')
+  const testOnly = invoke('diff-check', 'publish-demo')
+  assert.equal(testOnly.status, 0, testOnly.stderr)
+  assert.equal(state().codeUpdates.at(-1).tier, 'test-only')
+  const profile = path.join(root, 'proposal.md')
+  writeFileSync(profile, `${read('proposal.md')}\n补充说明。\n`)
+  const rejected = invoke('diff-check', 'publish-demo', '--tier', 'condition-landing')
+  assert.equal(rejected.status, 1, rejected.stderr)
+  const plan = invoke('diff-check', 'publish-demo', '--tier', 'wording')
+  assert.equal(plan.status, 0, plan.stderr)
+  assert.equal(state().planningUpdates.at(-1).status, 'pending-approval')
+  assert.deepEqual(state().approval, initial)
+  assert.match(read('review-summary.md'), /\| 1 \|.*\| 措辞 \|/)
+  const check = () => spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'verify-approval', root], { encoding: 'utf8' })
+  assert.equal(check().status, 1)
+  const second = sign()
+  assert.equal(second.status, 0, second.stdout || second.stderr)
+  assert.equal(check().status, 0, check().stdout)
+  assert.deepEqual(readOpsxState(root).approvalHistory, [initial])
+  assert.notEqual(state().approval.planningHashes['proposal.md'], initial.planningHashes['proposal.md'])
+})
+
+test('T2.3: 规划差异、代码分类和终端确认后发生漂移时锁内拒绝记账', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const technical = () => ({ expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] })
+  assert.equal(call('review-publish', technical()).status, 0)
+  const sign = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
+  assert.equal(sign.status, 0, sign.stdout || sign.stderr)
+  assert.equal(call('quality-publish', { findings: [] }).status, 0)
+  const invoke = (tier, env = repo.env) => runOpsx(['diff-check', 'publish-demo', '--tier', tier], { cwd: repo.dir, env })
+  const preload = path.join(root, 'test-lock-race.cjs')
+  // 夹具在锁创建后改输入，将漂移固定在分类或确认之后，避免依赖定时等待。
+  writeFileSync(preload, `const fs = require('node:fs')\nconst mkdir = fs.mkdirSync\nfs.mkdirSync = (name, ...args) => {\n  const result = mkdir(name, ...args)\n  if (process.argv[2] === 'diff-check' && String(name).endsWith('/.review-write.lock')) {\n    fs.appendFileSync(process.env.TEST_RACE_FILE, '\\n// drift\\n')\n  }\n  return result\n}\nrequire('node:module').syncBuiltinESMExports()\n`)
+  const race = file => ({ ...repo.env, TEST_RACE_FILE: file, NODE_OPTIONS: `--require=${preload}` })
+  const before = [read('.opsx/state.json'), read('review-summary.md')]
+  const proposal = path.join(root, 'proposal.md')
+  const original = read('proposal.md')
+  writeFileSync(proposal, `${original}\n拟改规划\n`)
+  const planning = invoke('wording', race(proposal))
+  assert.equal(planning.status, 1, planning.stderr)
+  assert.match(planning.stderr, /记账前规划或状态已变化/)
+  assert.deepEqual([read('.opsx/state.json'), read('review-summary.md')], before)
+  writeFileSync(proposal, original)
+  const source = path.join(repo.dir, 'README.md')
+  writeFileSync(source, '# 更新实现\n')
+  const behavioral = invoke('behavioral', race(source))
+  assert.equal(behavioral.status, 1, behavioral.stderr)
+  assert.match(behavioral.stderr, /记账前实现指纹或状态已变化/)
+  assert.deepEqual([read('.opsx/state.json'), read('review-summary.md')], before)
+  const nonTty = invoke('equivalent')
+  assert.equal(nonTty.status, 1, nonTty.stderr)
+  assert.match(nonTty.stderr, /真实终端/)
+  const equivalent = runApproveInPty(['diff-check', 'publish-demo', '--tier', 'equivalent'], { cwd: repo.dir, env: race(source) })
+  assert.equal(equivalent.status, 1, equivalent.stdout || equivalent.stderr)
+  assert.match(equivalent.stdout, /记账前实现指纹或状态已变化/)
+  assert.deepEqual([read('.opsx/state.json'), read('review-summary.md')], before)
+  const matching = invoke('behavioral')
+  assert.equal(matching.status, 0, matching.stderr)
+  const record = JSON.parse(matching.stdout).record
+  assert.ok(record.requiresTask && record.requiresEvidence && record.requiresReReview)
+  const state = JSON.parse(read('.opsx/state.json'))
+  const old = JSON.parse(before[0])
+  assert.deepEqual(state.qualityReview, old.qualityReview)
+  assert.deepEqual(state.approval, old.approval)
+})
+
+test('存量技术评审中断后仍可重放，且不创建受管状态', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  rmSync(path.join(root, '.opsx'), { recursive: true })
+  writeFileSync(path.join(root, '.openspec.yaml'), 'schema: spec-driven\n')
+  const input = { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] }
+  const fault = { ...repo.env, OPSX_FAULT_INJECT: 'after-blocked-summary' }
+  assert.equal(call('review-publish', input, fault).status, 1)
+  assert.match(read('review-summary.md'), /^Gate-Verdict: BLOCKED$/m)
+  const result = call('review-publish', input)
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(read('review-summary.md'), /^Gate-Verdict: READY_FOR_HUMAN_APPROVAL$/m)
+  assert.doesNotMatch(read('review-summary.md'), /opsx-publication/)
+  assert.equal(existsSync(path.join(root, '.opsx/state.json')), false)
+})
+
+test('技术评审增量保留沿用报告和裁决，重跑可登记上轮原发现的闭环', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const publish = fields => call('review-publish', { expected: snapshot(), baselineSequence: 0, ...fields })
+  const roles = ['architecture', 'concurrency']
+  const item = technicalFinding({ impact: '[目标 1] 发布受阻' })
+  const initial = publish({ round: 'R1', roles, findings: [item] })
+  assert.equal(initial.status, 0, initial.stderr)
+  const architecture = read('review/architecture.md')
+  const before = [read('review-summary.md'), read('.opsx/state.json'), architecture]
+  const omitted = publish({ round: 'R2', roles: ['concurrency'], findings: [] })
+  assert.equal(omitted.status, 1, omitted.stderr)
+  assert.match(omitted.stderr, /不能省略.*architecture/)
+  assert.deepEqual([read('review-summary.md'), read('.opsx/state.json'), read('review/architecture.md')], before)
+  const changed = publish({ round: 'R2', roles, rerun: ['concurrency'], findings: [] })
+  assert.equal(changed.status, 0, changed.stderr)
+  assert.equal(read('review/architecture.md'), architecture)
+  assert.equal(JSON.parse(changed.stdout).verdict, 'BLOCKED')
+  assert.match(read('review-summary.md'), /\| \[architecture\]\(review\/architecture\.md\) \| 打回 \| 1 .*沿用上轮/)
+  const summary = read('review-summary.md')
+  assert.equal(publish({ round: 'R3', roles: [...roles, 'security'], rerun: ['concurrency'], findings: [] }).status, 1)
+  assert.equal(read('review-summary.md'), summary)
+  const closed = publish({ round: 'R3', roles, rerun: ['architecture'], findings: [], closures: [{
+    id: item.id, role: 'architecture', status: 'closed', basis: 'design.md:1', actor: 'arch-reviewer',
+    date: '2026-12-10', source: 'R3 原维度复核', reason: '复核新设计的发布顺序',
+  }] })
+  assert.equal(closed.status, 0, closed.stderr)
+  assert.equal(JSON.parse(closed.stdout).verdict, 'READY_FOR_HUMAN_APPROVAL')
+  assert.match(read('review/architecture.md'), /\| ARCH-01 \| Blocker \| R1 \| closed \| R3 \| design.md:1 \|/)
+  assert.match(read('review/architecture.md'), /### ARCH-01 · R3:ARCH-01:1[\s\S]*原维度复核[\s\S]*分隔\\\|验证/)
+  const approved = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
+  assert.equal(approved.status, 0, approved.stdout || approved.stderr)
+  const checked = spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'verify-approval', root], { encoding: 'utf8' })
+  assert.equal(checked.status, 0, checked.stdout)
+})
+
+test('技术评审发布拒绝省略尚有目标 Major 和待处理条件的维度', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { call, snapshot, read } = publicationFixture(repo)
+  const roles = ['architecture', 'concurrency']
+  const findings = [technicalFinding({ severity: 'Major', impact: '[目标 1] 尚待处理' })]
+  const conditions = [{ id: 'C-ARCH-01', role: 'architecture', finding: 'ARCH-01', wording: '核对实现边界', status: '待处理' }]
+  const publish = fields => call('review-publish', { expected: snapshot(), baselineSequence: 0, ...fields })
+  const initial = publish({ round: 'R1', roles, findings, conditions })
+  assert.equal(initial.status, 0, initial.stderr)
+  assert.equal(JSON.parse(initial.stdout).verdict, 'BLOCKED')
+  const files = ['review-summary.md', 'review/architecture.md', 'review/concurrency.md', '.opsx/state.json']
+  const before = files.map(read)
+  const omitted = publish({ round: 'R2', roles: ['concurrency'], findings: [] })
+  assert.equal(omitted.status, 1, omitted.stderr)
+  assert.deepEqual(files.map(read), before)
+  const carried = publish({ round: 'R2', roles, rerun: ['concurrency'], findings: [] })
+  assert.equal(carried.status, 0, carried.stderr)
+  assert.equal(JSON.parse(carried.stdout).verdict, 'BLOCKED')
+  assert.match(read('review-summary.md'), /C-ARCH-01.*核对实现边界.*待处理/)
+  const landed = [{ ...conditions[0], status: '已写入', location: 'design.md:1', landingText: '## Context' }]
+  const closed = publish({ round: 'R3', roles, rerun: ['architecture'], findings: [], conditions: landed, closures: [{
+    id: 'ARCH-01', role: 'architecture', status: 'closed', basis: 'design.md:1', actor: 'reviewer',
+    date: '2026-12-10', source: 'R3 原维度复核', reason: '设计已写明边界',
+  }] })
+  assert.equal(closed.status, 0, closed.stderr)
+  assert.equal(JSON.parse(closed.stdout).verdict, 'READY_FOR_HUMAN_APPROVAL')
+  const prior = files.map(read)
+  const movedWithoutProof = publish({ round: 'R4', roles, rerun: ['architecture'], findings: [],
+    conditions: [{ ...landed[0], location: 'design.md:3', landingText: undefined }] })
+  assert.equal(movedWithoutProof.status, 0, movedWithoutProof.stderr)
+  assert.equal(JSON.parse(movedWithoutProof.stdout).verdict, 'BLOCKED')
+  assert.match(read('review-summary.md'), /C-ARCH-01.*待处理/)
+  for (const [index, file] of files.entries()) writeFileSync(path.join(snapshot().directory.path, file), prior[index])
+  writeFileSync(path.join(snapshot().directory.path, 'design.md'), `\n${read('design.md')}`)
+  const invalidated = files.map(read)
+  const omittedAfterChange = publish({ round: 'R4', roles: ['concurrency'], findings: [] })
+  assert.equal(omittedAfterChange.status, 1, omittedAfterChange.stderr)
+  assert.deepEqual(files.map(read), invalidated)
+  writeFileSync(path.join(snapshot().directory.path, 'design.md'), `## 无关标题\n${read('design.md')}`)
+  const omittedAfterReplacement = publish({ round: 'R4', roles: ['concurrency'], findings: [] })
+  assert.equal(omittedAfterReplacement.status, 1, omittedAfterReplacement.stderr)
+  assert.deepEqual(files.map(read), invalidated)
+  const conflict = publish({ round: 'R4', roles, rerun: ['concurrency'], findings: [], conditions: [
+    { ...landed[0], role: 'concurrency', finding: 'CONC-01' },
+  ] })
+  assert.equal(conflict.status, 1, conflict.stderr)
+  assert.match(conflict.stderr, /评审条件 ID 已属于其他来源/)
+  assert.deepEqual(files.map(read), invalidated)
+  const badProofWithBlocker = publish({
+    round: 'R4', roles, findings: [technicalFinding({ id: 'CONC-01', role: 'concurrency', impact: '[目标 1] 独立阻断' })],
+    conditions: landed,
+  })
+  assert.equal(badProofWithBlocker.status, 1, badProofWithBlocker.stderr)
+  assert.match(badProofWithBlocker.stderr, /缺少重新核对的落点原文/)
+  assert.deepEqual(files.map(read), invalidated)
+  const retained = publish({ round: 'R4', roles, rerun: ['architecture'], findings: [] })
+  assert.equal(retained.status, 0, retained.stderr)
+  assert.equal(JSON.parse(retained.stdout).verdict, 'BLOCKED')
+  assert.match(read('review-summary.md'), /C-ARCH-01.*待处理/)
+  const denied = spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'plan-check', snapshot().directory.path, '--pre-sign'], { encoding: 'utf8' })
+  assert.equal(denied.status, 1)
+  assert.equal(publish({ round: 'R5', roles, rerun: ['architecture'], findings: [], conditions: landed }).status, 1)
+  writeFileSync(path.join(snapshot().directory.path, 'design.md'), read('design.md').replace('## 无关标题', '## 核对实现边界'))
+  const confirmed = publish({ round: 'R5', roles, rerun: ['architecture'], findings: [],
+    conditions: [{ ...landed[0], landingText: '## 核对实现边界' }] })
+  assert.equal(confirmed.status, 0, confirmed.stderr)
+  assert.equal(JSON.parse(confirmed.stdout).verdict, 'READY_FOR_HUMAN_APPROVAL')
+})
+
+test('质量发布使用固定终点和增量基线，沿用规格轴原字节', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, read, gate } = publicationFixture(repo)
+  const git = (...args) => execFileSync('git', args, { cwd: repo.dir, encoding: 'utf8' }).trim()
+  const base = git('rev-parse', 'HEAD')
+  const source = path.join(repo.dir, 'App.java')
+  writeFileSync(source, 'class App { boolean loaded = true; }\n')
+  git('add', 'App.java')
+  git('commit', '-q', '-m', '实现')
+  const head = git('rev-parse', 'HEAD')
+  const tasks = read('tasks.md')
+  const setHead = commit => writeFileSync(path.join(root, 'tasks.md'), `${tasks}\n## 变更终点\n\n- 提交：${commit}\n- 判定人：owner\n`)
+  setHead(head)
+  const baseline = gate('baseline', '--base', base).stdout
+  const evidence = { 'spec-fidelity': {
+    coverage: [['发布', 'App.java:1', '测试用例', '通过'], ['旧场景', 'App.java:1', '旧用例', '通过']],
+    deviations: [['SPEC-01', '已写明', '复核'], ['旧偏离项', '已修复', '移出']],
+    decisions: [['SPEC-01', '核对', 'reviewer 2026-12-10', 'R1', '按设计']],
+  } }
+  const findings = [technicalFinding({ id: 'SPEC-01', severity: 'Major', actionCategory: 'fix-code', trigger: '正常发布适用范围', summary: '沿用开放发现' })]
+  const quality = call('quality-publish', { findings, baseline, evidence })
+  assert.equal(quality.status, 0, quality.stderr)
+  assert.match(read('review/spec-fidelity.md'), /规格覆盖矩阵[\s\S]*设计偏离清单[\s\S]*处理记录/)
+  const retained = call('quality-publish', { findings, baseline })
+  assert.equal(retained.status, 0, retained.stderr)
+  assert.match(read('review/spec-fidelity.md'), /设计偏离清单\n\n\|/)
+  const reduced = call('quality-publish', { findings, baseline, evidence: { 'spec-fidelity': {
+    coverage: evidence['spec-fidelity'].coverage.slice(0, 1), deviations: evidence['spec-fidelity'].deviations.slice(0, 1),
+  } } })
+  assert.equal(reduced.status, 0, reduced.stderr)
+  assert.doesNotMatch(read('review/spec-fidelity.md'), /旧场景|旧偏离项/)
+  const cleared = call('quality-publish', { findings, baseline, evidence: { 'spec-fidelity': { deviations: [] } } })
+  assert.equal(cleared.status, 0, cleared.stderr)
+  const spec = read('review/spec-fidelity.md')
+  assert.match(spec, /设计偏离清单\n\n无。/)
+  const fingerprint = JSON.parse(quality.stdout).fingerprint
+  writeFileSync(source, 'class App { boolean loaded = !false; }\n')
+  git('add', 'App.java')
+  git('commit', '-q', '-m', '等价表达式')
+  setHead(git('rev-parse', 'HEAD'))
+  writeFileSync(path.join(repo.dir, 'README.md'), '终点之后的文件变化\n')
+  const delta = gate('baseline', '--base', base, '--since', fingerprint).stdout
+  const blocked = call('quality-publish', { findings: [], baseline: delta, carriedAxis: 'spec-fidelity' })
+  assert.equal(blocked.status, 1, blocked.stderr)
+  const equivalent = runApproveInPty(['diff-check', 'publish-demo', '--tier', 'equivalent'], { cwd: repo.dir, env: repo.env })
+  assert.equal(equivalent.status, 0, equivalent.stdout || equivalent.stderr)
+  assert.deepEqual(readOpsxState(root).codeUpdates[0].files, ['App.java'])
+  const update = call('quality-publish', { findings: [], baseline: delta, carriedAxis: 'spec-fidelity' })
+  assert.equal(update.status, 0, update.stderr)
+  assert.equal(read('review/spec-fidelity.md'), spec)
+  const summary = read('review/code-review-summary.md')
+  assert.match(summary, /\| \[spec-fidelity\]\(review\/spec-fidelity\.md\) \| 有条件通过 \| 0 \| 1 \| 0 \|/)
+  assert.match(summary, /### SPEC-01[\s\S]*沿用开放发现/)
+  assert.match(summary, /Delta Since: git-tree:[a-f0-9]+\n- Delta Files:\n  - App\.java[\s\S]*Carried Axis: spec-fidelity/)
+  assert.equal(gate('review').status, 0, gate('review').stdout)
+  assert.equal(call('quality-publish', { findings: [], baseline }).status, 1)
+  const state = read('.opsx/state.json')
+  const missing = call('quality-publish', JSON.stringify({ findings: [], expectedFingerprint: JSON.parse(update.stdout).fingerprint }))
+  assert.equal(missing.status, 1, missing.stderr)
+  assert.match(missing.stderr, /评审前固定的基线/)
+  assert.deepEqual([read('review/code-review-summary.md'), read('review/spec-fidelity.md'), read('.opsx/state.json')], [summary, spec, state])
+})
+
+test('等价增量沿用旧报告中带反引号的开放 Blocker，保持原字节和阻断', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, read, gate, qualityInput } = publicationFixture(repo)
+  const stateFile = path.join(root, '.opsx/state.json')
+  const finding = technicalFinding({ id: 'SPEC-01', actionCategory: 'fix-code', trigger: '[B4] 旧报告需要复核', summary: '沿用旧报告阻断项' })
+  const input = qualityInput({ findings: [finding] })
+  const initial = call('quality-publish', input)
+  assert.equal(initial.status, 0, initial.stderr)
+  const { fingerprint } = JSON.parse(initial.stdout)
+  const spec = read('review/spec-fidelity.md').replace(/^<!-- opsx-publication:.*\n/, '')
+    .replaceAll('| SPEC-01 |', '| `SPEC-01` |')
+  writeFileSync(path.join(root, 'review/spec-fidelity.md'), spec)
+  writeFileSync(path.join(repo.dir, 'App.java'), 'class App { boolean enabled; }\n')
+  const equivalent = runApproveInPty(['diff-check', 'publish-demo', '--tier', 'equivalent'], { cwd: repo.dir, env: repo.env })
+  assert.equal(equivalent.status, 0, equivalent.stdout || equivalent.stderr)
+  assert.equal(JSON.parse(read('.opsx/state.json')).codeUpdates[0].tier, 'equivalent')
+  const baseline = gate('baseline', '--since', fingerprint).stdout
+  const result = call('quality-publish', { findings: [], baseline, carriedAxis: 'spec-fidelity' })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(JSON.parse(result.stdout).verdict, 'BLOCKED')
+  assert.equal(read('review/spec-fidelity.md'), spec)
+  assert.match(read('review/code-review-summary.md'), /### SPEC-01[\s\S]*沿用旧报告阻断项/)
+  const checked = JSON.parse(gate('review').stdout)
+  assert.equal(checked.verdict, 'BLOCKED')
+  assert.deepEqual(checked.issues, [])
+  assert.equal(existsSync(stateFile), true)
+})
+
+test('质量闭环缺少可定位依据时在产物首写前拒绝', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, read } = publicationFixture(repo)
+  const before = read('.opsx/state.json')
+  const finding = technicalFinding({ id: 'STD-01', status: 'closed', closure: '已经确认', trigger: '[B4] 发布失败' })
+  assert.equal(call('quality-publish', { findings: [finding] }).status, 1)
+  assert.equal(read('.opsx/state.json'), before)
+  assert.equal(existsSync(path.join(root, 'review/standards.md')), false)
+})
+
+test('验证先固定快照及适用指纹，拒绝发布前变更并保留评分与条件原文', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read, verifyInput } = publicationFixture(repo)
+  const condition = { id: 'C-ARCH-01', role: 'architecture', finding: 'ARCH-01', wording: '核对已写入任务', location: 'T1.1', status: '已写入' }
+  const review = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [], conditions: [condition] })
+  assert.equal(review.status, 1, review.stderr)
+  assert.match(review.stderr, /首次上报/)
+  const pending = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [],
+    conditions: [{ ...condition, status: '待处理', location: '' }] })
+  assert.equal(pending.status, 0, pending.stderr)
+  assert.equal(JSON.parse(pending.stdout).verdict, 'BLOCKED')
+  assert.match(read('review-summary.md'), /C-ARCH-01.*\|  \| 待处理 \|/)
+  const denied = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
+  assert.equal(denied.status, 1, denied.stdout || denied.stderr)
+  const rechecked = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R2', roles: ['architecture'], findings: [],
+    conditions: [{ ...condition, landingText: '- [ ] T1.1 测试发布' }] })
+  assert.equal(rechecked.status, 0, rechecked.stderr)
+  assert.equal(JSON.parse(rechecked.stdout).verdict, 'READY_FOR_HUMAN_APPROVAL')
+  const request = verifyInput({ issues: [], scorecard: [{ dimension: '完整性', result: '1/1' }] })
+  const verification = call('verify-publish', request)
+  assert.equal(verification.status, 0, verification.stderr)
+  const report = read('verification.md')
+  assert.match(report, /Summary[\s\S]*完整性 \| 1\/1[\s\S]*核对已写入任务[\s\S]*Final Assessment/)
+  const state = read('.opsx/state.json')
+  const fresh = verifyInput({ issues: [] })
+  const design = read('design.md')
+  writeFileSync(path.join(root, 'design.md'), `${design}\n规划变化\n`)
+  assert.equal(call('verify-publish', fresh).status, 1)
+  writeFileSync(path.join(root, 'design.md'), design)
+  writeFileSync(path.join(repo.dir, 'README.md'), '实现变化\n')
+  assert.equal(call('verify-publish', fresh).status, 1)
+  assert.deepEqual([read('verification.md'), read('.opsx/state.json')], [report, state])
+})
+
+test('定稿后可在首次批准前登记，并从切片基线区分连续两次代码修改', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read, gate } = publicationFixture(repo)
+  const invoke = (...args) => runOpsx(args, { cwd: repo.dir, env: repo.env })
+  writeFileSync(path.join(root, 'tasks.md'), '# Tasks\n\n## Slice 01: 验证\nSeam: CLI\nEvidence: evidence/slice-01.md\n\n- [ ] T1.1 测试发布\n')
+  const review = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] })
+  assert.equal(review.status, 0, review.stderr)
+  writeFileSync(path.join(root, 'proposal.md'), `${read('proposal.md')}\n补充排版说明。\n`)
+  const planning = invoke('diff-check', 'publish-demo', '--tier', 'wording')
+  assert.equal(planning.status, 0, planning.stderr)
+  assert.equal(JSON.parse(planning.stdout).record.tier, 'wording')
+  assert.equal(readOpsxState(root).approval, null)
+  const signed = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
+  assert.equal(signed.status, 0, signed.stdout || signed.stderr)
+  const slice = invoke('slice-done', 'publish-demo', '01', '--cmd', 'true')
+  assert.equal(slice.status, 0, slice.stderr)
+  const baseline = readOpsxState(root).slices['01'].fingerprint
+  writeFileSync(path.join(repo.dir, 'app.js'), 'export const changed = true\n')
+  const first = invoke('diff-check', 'publish-demo', '--tier', 'behavioral')
+  assert.equal(first.status, 0, first.stderr)
+  writeFileSync(path.join(repo.dir, 'test-app.js'), 'export const tested = true\n')
+  const next = invoke('diff-check', 'publish-demo')
+  assert.equal(next.status, 0, next.stderr)
+  const state = readOpsxState(root)
+  assert.deepEqual(state.codeUpdates.map(({ tier, files }) => ({ tier, files })), [
+    { tier: 'behavioral', files: ['app.js'] }, { tier: 'test-only', files: ['test-app.js'] },
+  ])
+  const classified = gate('classify', '--from', baseline)
+  assert.equal(classified.status, 0, classified.stderr || classified.stdout)
+  assert.deepEqual(JSON.parse(classified.stdout).registered.map(({ file, id }) => [file, id]), [['app.js', '1'], ['test-app.js', '2']])
+})
+
+test('条件落点登记保留原条件及文件依据，旧批准失效直到重新批准', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const condition = { id: 'C-ARCH-01', role: 'architecture', finding: 'ARCH-01', wording: '明确发布条件',
+    location: 'design.md:1', status: '已写入' }
+  const initial = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'],
+    findings: [technicalFinding({ severity: 'Major', impact: '[目标 1] 条件没有说明' })],
+    conditions: [{ ...condition, status: '待处理', location: '' }] })
+  assert.equal(initial.status, 0, initial.stderr)
+  assert.equal(JSON.parse(initial.stdout).verdict, 'BLOCKED')
+  const fixed = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R2', roles: ['architecture'],
+    findings: [technicalFinding({ severity: 'Major', impact: '[目标 1] 条件没有说明' })],
+    conditions: [{ ...condition, landingText: '## Context' }] })
+  assert.equal(fixed.status, 0, fixed.stderr)
+  const approve = () => runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
+  assert.equal(approve().status, 0)
+  const oldApproval = readOpsxState(root).approval
+  writeFileSync(path.join(root, 'design.md'), read('design.md').replace('## Context', '## 发布条件'))
+  const diff = id => runOpsx(['diff-check', 'publish-demo', '--tier', 'condition-landing', '--condition', id], { cwd: repo.dir, env: repo.env })
+  const before = read('.opsx/state.json')
+  assert.equal(diff('C-ARCH-02').status, 1)
+  assert.equal(read('.opsx/state.json'), before)
+  const registered = diff(condition.id)
+  assert.equal(registered.status, 0, registered.stderr)
+  assert.match(read('review-summary.md'), /\| C-ARCH-01 \| 条件落点 \| design\.md:1 \|/)
+  assert.deepEqual(readOpsxState(root).approval, oldApproval)
+  const verifyApproval = () => spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'verify-approval', root], { encoding: 'utf8' })
+  assert.equal(verifyApproval().status, 1)
+  const signed = approve()
+  assert.equal(signed.status, 0, signed.stdout || signed.stderr)
+  assert.match(signed.stdout, /C-ARCH-01 design\.md:1/)
+  assert.equal(verifyApproval().status, 0)
+  assert.deepEqual(readOpsxState(root).approvalHistory, [oldApproval])
+})
+
+test('具名修复须关联处理记录及实际任务，普通开放发现行不能作为依据', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const initial = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] })
+  assert.equal(initial.status, 0, initial.stderr)
+  const approval = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
+  assert.equal(approval.status, 0, approval.stdout || approval.stderr)
+  const findings = [technicalFinding({ id: 'SPEC-01', severity: 'Major', actionCategory: 'fix-code' })]
+  const quality = call('quality-publish', { findings, evidence: { 'spec-fidelity': {
+    decisions: [['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录 1', '已有的关联任务 T1.1 仅供参考。新增关联任务 T1.2。旧任务 T1.1 仅供参考'],
+      ['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录 2', '引用已有任务 T1.1'],
+      ['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录 3', '独立切片的新增关联任务 T2.1'],
+      ['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录 4', '新增关联任务 T1.2、T2.1']],
+  } } })
+  assert.equal(quality.status, 0, quality.stderr)
+  const rows = read('review/spec-fidelity.md').split('\n')
+  const locate = prefix => 'review/spec-fidelity.md:' + (rows.findIndex(line => line.startsWith(prefix)) + 1)
+  const decide = source => runOpsx(['diff-check', 'publish-demo', '--tier', 'condition-landing', '--condition', 'SPEC-01', '--basis', source], { cwd: repo.dir, env: repo.env })
+  const tasks = read('tasks.md')
+  writeFileSync(path.join(root, 'tasks.md'), `${tasks}- [ ] T1.3 无关任务\n`)
+  const before = read('.opsx/state.json')
+  assert.equal(decide(locate('| SPEC-01 | 修复 |')).status, 1)
+  const existingTask = 'review/spec-fidelity.md:' + (rows.findIndex(line => line.includes('引用已有任务 T1.1')) + 1)
+  assert.equal(decide(existingTask).status, 1)
+  const altered = tasks.replace('测试发布', '取消发布核对')
+  const source = locate('| SPEC-01 | 修复 |')
+  writeFileSync(path.join(root, 'tasks.md'), altered)
+  assert.equal(decide(source).status, 1)
+  writeFileSync(path.join(root, 'tasks.md'), `${altered}\n- [ ] T1.2 修正发布\n`)
+  assert.equal(decide(source).status, 1)
+  writeFileSync(path.join(root, 'tasks.md'), `${tasks}\n- [ ] T1.2 修正发布\n`)
+  assert.equal(decide(locate('| SPEC-01 | Major |')).status, 1)
+  assert.equal(read('.opsx/state.json'), before)
+  const design = read('design.md')
+  writeFileSync(path.join(root, 'design.md'), `${design}\n无关规划修改。\n`)
+  assert.equal(decide(source).status, 1)
+  assert.equal(read('.opsx/state.json'), before)
+  writeFileSync(path.join(root, 'design.md'), design)
+  const valid = decide(source)
+  assert.equal(valid.status, 0, valid.stderr)
+  assert.equal(JSON.parse(valid.stdout).record.basis, source)
+  assert.match(read('review-summary.md'), /\| SPEC-01 \| 条件落点 \| review\/spec-fidelity\.md:\d+ \|/)
+  const recorded = read('.opsx/state.json')
+  assert.equal(decide(source).status, 0)
+  assert.equal(read('.opsx/state.json'), recorded)
+  const sliceSource = 'review/spec-fidelity.md:' + (rows.findIndex(line => line.includes('独立切片的新增关联任务 T2.1')) + 1)
+  const sliced = `${tasks}\n##\tSlice 02 : 修正质量发布\nBlocked by: Slice 01\nSeam: CLI\nEvidence: evidence/slice-02.md\n\n- [ ] T2.1 修正质量发布\n  - 完成标准：CLI 用例通过\n`
+  writeFileSync(path.join(root, 'tasks.md'), `${sliced}\n- [ ] T2.2 不相关任务\n`)
+  assert.equal(decide(sliceSource).status, 1)
+  assert.equal(read('.opsx/state.json'), recorded)
+  writeFileSync(path.join(root, 'tasks.md'), sliced)
+  const registeredSlice = decide(sliceSource)
+  assert.equal(registeredSlice.status, 0, registeredSlice.stderr)
+  assert.equal(JSON.parse(registeredSlice.stdout).record.basis, sliceSource)
+  const multiple = 'review/spec-fidelity.md:' + (rows.findIndex(line => line.includes('新增关联任务 T1.2、T2.1')) + 1)
+  const sliceState = read('.opsx/state.json')
+  assert.equal(decide(multiple).status, 1)
+  assert.equal(read('.opsx/state.json'), sliceState)
+  writeFileSync(path.join(root, 'tasks.md'), sliced.replace('\n##\tSlice 02', '\n- [ ] T1.2 修正发布\n\n##\tSlice 02'))
+  const both = decide(multiple)
+  assert.equal(both.status, 0, both.stderr)
+})
+
+test('同一具名修复可在七个切片按各自分隔空行登记，拒绝夹带旧任务修改', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const tasksFile = path.join(root, 'tasks.md')
+  const slices = Array.from({ length: 7 }, (_, index) => {
+    const number = index + 1
+    return [
+      `## Slice 0${number}: 核对发布`, 'Blocked by: 无', 'Seam: CLI', 'Evidence: evidence/slice-0' + number + '.md', '',
+      `- [x] T${number}.1 保留既有处理`, ...(index >= 5 ? [''] : []), `- [x] T${number}.3 核对既有测试`,
+    ].join('\n')
+  })
+  writeFileSync(tasksFile, `# Tasks\n\n${slices.join('\n\n')}\n`)
+  const initial = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] })
+  assert.equal(initial.status, 0, initial.stderr)
+  const approved = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
+  assert.equal(approved.status, 0, approved.stdout || approved.stderr)
+  const changes = slices.map((slice, index) => {
+    const number = index + 1
+    return slice.replace(`- [x] T${number}.3`, `\n- [ ] T${number}.2 修正接口\n  - 完成标准：CLI 通过\n\n- [x] T${number}.3`)
+  })
+  const ids = slices.map((_, i) => `T${i + 1}.2`).join('、')
+  const extra = [...slices.slice(0, 6).map((_, i) => `T${i + 1}.2`), 'T8.1'].join('、')
+  const finding = technicalFinding({ id: 'SPEC-01', severity: 'Major', actionCategory: 'add-task' })
+  const published = call('quality-publish', { findings: [finding], evidence: { 'spec-fidelity': { decisions: [
+    ['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录', `新增关联任务 ${ids}`],
+    ['SPEC-01', '修复', 'owner 2026-12-10', '同时新增切片', `新增关联任务 ${extra}`],
+  ] } } })
+  assert.equal(published.status, 0, published.stderr)
+  const line = read('review/spec-fidelity.md').split('\n').findIndex(line => line.includes('新增关联任务')) + 1
+  const register = (source = line, ...flags) => runOpsx(['diff-check', 'publish-demo', '--tier', 'condition-landing', '--condition', 'SPEC-01', '--basis', `review/spec-fidelity.md:${source}`, ...flags],
+    { cwd: repo.dir, env: repo.env })
+  const state = read('.opsx/state.json')
+  const valid = `# Tasks\n\n${changes.join('\n\n')}\n`
+  writeFileSync(tasksFile, valid.replace('保留既有处理', '改写既有处理'))
+  assert.equal(register().status, 1)
+  assert.equal(read('.opsx/state.json'), state)
+  writeFileSync(tasksFile, valid)
+  const good = register()
+  assert.equal(good.status, 0, good.stderr)
+  assert.equal(JSON.parse(good.stdout).record.condition, 'SPEC-01')
+  const extraLine = read('review/spec-fidelity.md').split('\n').findIndex(line => line.includes('同时新增切片')) + 1
+  const validExtra = `# Tasks\n\n${[...changes.slice(0, 6), slices[6]].join('\n\n')}\n\n## Slice 08: 复核证据\nBlocked by: Slice 07\nSeam: CLI\nEvidence: evidence/slice-08.md\n\n- [ ] T8.1 核对重放\n`
+  writeFileSync(tasksFile, validExtra)
+  const addedSlice = register(extraLine)
+  assert.equal(addedSlice.status, 0, addedSlice.stderr)
+  const original = path.join(root, 'before-tasks.txt')
+  writeFileSync(original, `# Tasks\n\n${slices.join('\n\n')}\n`)
+  assert.equal(register(extraLine, '--tasks-before', original).status, 0)
+  writeFileSync(original, validExtra)
+  assert.equal(register(extraLine, '--tasks-before', original).status, 1)
+})
+
+test('原任务文件参与批量落点核对，拒绝末段旧任务变化及锁内报告漂移', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, snapshot, read } = publicationFixture(repo)
+  const taskFile = path.join(root, 'tasks.md')
+  const original = path.join(root, 'before-tasks.txt')
+  const slices = Array.from({ length: 24 }, (_, index) => {
+    const n = index + 1
+    return [`## Slice ${n}: 核对发布`, 'Blocked by: 无', 'Seam: CLI', `Evidence: evidence/slice-${n}.md`, '',
+      `- [x] T${n}.1 保留既有处理`, ...(n < 24 ? [''] : []), `- [x] T${n}.3 核对既有测试`].join('\n')
+  })
+  const planningText = `# Tasks\n\n${slices.join('\n\n')}\n`
+  writeFileSync(taskFile, planningText)
+  writeFileSync(original, planningText)
+  const review = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] })
+  assert.equal(review.status, 0, review.stderr)
+  const sign = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
+  assert.equal(sign.status, 0, sign.stderr)
+  const ids = slices.map((_, i) => `T${i + 1}.2`).join('、')
+  const finding = technicalFinding({ id: 'SPEC-01', severity: 'Major', actionCategory: 'add-task' })
+  const quality = call('quality-publish', { findings: [finding], evidence: { 'spec-fidelity': { decisions: [
+    ['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录', `新增关联任务 ${ids}`],
+  ] } } })
+  assert.equal(quality.status, 0, quality.stderr)
+  const report = read('review/spec-fidelity.md')
+  const line = report.split('\n').findIndex(value => value.includes('新增关联任务')) + 1
+  const register = (env = repo.env) => runOpsx(['diff-check', 'publish-demo', '--tier', 'condition-landing', '--condition', 'SPEC-01',
+    '--basis', `review/spec-fidelity.md:${line}`, '--tasks-before', original], { cwd: repo.dir, env, timeout: 7000 })
+  const updated = slices.map((slice, i) => slice.replace(`- [x] T${i + 1}.3`, `- [ ] T${i + 1}.2 修正接口\n\n- [x] T${i + 1}.3`))
+  const valid = `# Tasks\n\n${updated.join('\n\n')}\n`
+  writeFileSync(taskFile, valid.replace('T24.1 保留既有处理', 'T24.1 改写既有处理'))
+  const before = [read('.opsx/state.json'), read('review-summary.md')]
+  const rejected = register()
+  assert.equal(rejected.status, 1, rejected.error?.message || rejected.stderr)
+  assert.deepEqual([read('.opsx/state.json'), read('review-summary.md')], before)
+  writeFileSync(taskFile, valid)
+  const preload = path.join(root, 'test-landing-drift.cjs')
+  writeFileSync(preload, [
+    "const fs = require('node:fs')",
+    'const mkdir = fs.mkdirSync',
+    'fs.mkdirSync = (dir, ...args) => {',
+    '  const result = mkdir(dir, ...args)',
+    "  if (process.argv[2] === 'diff-check' && String(dir).endsWith('/.review-write.lock')) fs.appendFileSync(process.env.TEST_REPORT, '\\n报告漂移\\n')",
+    '  return result',
+    '}',
+    "require('node:module').syncBuiltinESMExports()",
+  ].join('\n'))
+  const file = path.join(root, 'review/spec-fidelity.md')
+  const drift = register({ ...repo.env, NODE_OPTIONS: `--require=${preload}`, TEST_REPORT: file })
+  assert.equal(drift.status, 1, drift.error?.message || drift.stderr)
+  assert.match(drift.stderr, /具名修复的报告已变化/)
+  assert.deepEqual([read('.opsx/state.json'), read('review-summary.md')], before)
+  writeFileSync(file, report)
+  const accepted = register()
+  assert.equal(accepted.status, 0, accepted.error?.message || accepted.stderr)
+})
 
 test('Slice 01: opsx init 生成增强骨架、opsx_managed 标记与 .opsx/state.json，且 hygiene 零告警', () => {
   const repo = createTempRepo()

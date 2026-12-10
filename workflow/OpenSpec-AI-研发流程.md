@@ -317,7 +317,7 @@ Skill(skill: "openspec-explore", args: "user-nickname-field")
 #   → review/standards.md       Standards Review：重复/可读性/死代码/复杂度/测试可维护性/项目约定
 #   → review/spec-fidelity.md   Spec Fidelity Review：需求/场景/任务/设计决策/Seam 的实现忠实度
 #   → review/code-review-summary.md  汇总裁决：任一轴未闭环 Blocker 即 BLOCKED，不得归档
-#   → 收尾询问：open 的 Blocker、Major 按根因类别询问（PASSED 时也问），Sonar 未处理行另问
+#   → 收尾询问：open 的 Blocker、Major 按动作类别询问（PASSED 时也问），Sonar 未处理行另问
 #     普通 Minor 不问。任一轴在结论中列为条件的 Minor 按收尾规则询问。两类均不阻断归档
 #   → review/sonar.md           项目配置了 Sonar 时：SonarScanner 扫描，只处理本次修改行上的问题
 #     （规则：skills/openspec-code-quality/shared/sonar-scan.md）
@@ -735,6 +735,14 @@ OpenSpec Archive → 归档前置阻断 → 按主规格模式决定是否同步
 
 > 表中标「按需」的环节（Grill 访谈、讨论回流、变更总览、完成清单、讲解视频）只在触发条件命中时运行，**不进入每次变更的默认路径**。默认路径是：explore → propose → 分级判定 → （纳入范围时）review + 人工签字 → apply → quality → verify → archive。
 
+## 受管变更的发布和批准
+
+`opsx review-publish` 固定分发前评审输入并渲染 Markdown。评审裁决可签字后，由负责人在终端运行 `opsx approve <变更名>`。受管变更修改规划后运行 `opsx diff-check`，方案变更先重审，再由负责人批准。旧批准可从历史记录追溯。
+
+同一实现基线上的两个独立评审结果交 `opsx quality-publish`。Spec Fidelity 使用 `fix-code`、`add-task`、`update-design`、`fix-wording`。Verify 核对证据和人工检查后经 `opsx verify-publish` 发布。结构化输入与旧格式兼容见 `skills/openspec-technical-review/shared/artifact-publication.md`。
+
+纯注释和仅测试修改由 `opsx diff-check` 确定性分类。等价修改需要真实终端确认，行为修改需要任务、切片证据和重审。变更终点、待环境补测与分镜保留手写操作卡。
+
 ## 主规格模式
 
 在规划仓的 `openspec/config.yaml` 中设置顶层键 `specs_mode`。配置文件或该键缺失时使用 `tracked`。读到无效值时报告配置路径和该值，停止当前命令。
@@ -960,7 +968,7 @@ openspec-technical-review/
 
 ### finding 统一字段
 
-finding 的 10 个字段、五条硬规则与「建议修复」的写法由 `skills/openspec-technical-review/shared/finding-format.md` 统一定义，本文档不复制（见上方「事实源划分」）。这些字段的设计目标是让**没参与设计的人**也能读懂问题、评估影响、执行修复。汇总另为每条开放问题写问题卡片，写出现在卡住什么、在哪一步、会看到什么、什么时候碰到、你可以怎么选；卡片与弹窗问题文字的固定句子由 `skills/openspec-technical-review/shared/finding-card.md` 定义，以原始报告为准。签署字段停驻时的手写操作卡、分档确认的核对句、预拟草稿与其余 8 类流程弹窗的选项标签由 `skills/openspec-technical-review/shared/user-prompt-contract.md` 定义。
+finding 的 10 个字段、五条硬规则与「建议修复」的写法由 `skills/openspec-technical-review/shared/finding-format.md` 统一定义，本文档不复制（见上方「事实源划分」）。这些字段的设计目标是让**没参与设计的人**也能读懂问题、评估影响、执行修复。汇总另为每条开放问题写问题卡片，写出现在卡住什么、在哪一步、会看到什么、什么时候碰到、你可以怎么选；卡片与弹窗问题文字的固定句子由 `skills/openspec-technical-review/shared/finding-card.md` 定义，以原始报告为准。手写操作卡、终端批准提示、分档核对与预拟草稿由 `skills/openspec-technical-review/shared/user-prompt-contract.md` 定义。
 
 ---
 
@@ -1110,7 +1118,7 @@ AI 评审会误报。**被误报卡死不是流程的本意**，两条逃生通�
 - 任一轴存在未闭环 Blocker 即 `BLOCKED`，不得归档
 - Blocker 只能按判据 B1–B5 判定（写错数据 / 越权 / 假勾选 / 正常输入下已有功能失败 / 吞异常记成功），触发场景以 `[Bn]` 开头；只在依赖故障或边界输入下出现的问题为 Major
 - 修复走 `tasks.md` 勾选；门禁外提交等实现后修改按档位（`非行为` / `仅测试` / `等价` / `行为`）登记到 `tasks.md` 的 `## 实现后修改登记`，每行写登记指纹，同一文件再次修改时新增一行；`行为` 档位同时新增任务（规则唯一事实源：`skills/openspec-apply-change/shared/post-implementation-changes.md`）
-- 收尾用 `AskUserQuestion` 询问 `open` 的 Blocker 与 Major（裁决为 `PASSED` 时也问）以及未处理的 Sonar 行。任一轴在结论中列为条件的 Minor 按 Step 6 的询问与跳过规则处理。其他 Minor 不询问。两类 Minor 均不阻断归档，列为条件的 Minor 在用户回答前后都不阻断。质量 finding 按 `skills/openspec-code-quality/shared/dual-axis-review.md`「根因类别」处理：代码修复新增任务，规划修改只提示 `/opsx:update`。按回复写留痕字段与来源行，签署字段仍只能由用户写（步骤见 `skills/openspec-code-quality/SKILL.md`「Step 6」，决策见 ADR-0009 与 ADR-0017）。
+- 收尾用 `AskUserQuestion` 询问 `open` 的 Blocker 与 Major（裁决为 `PASSED` 时也问）以及未处理的 Sonar 行。任一轴在结论中列为条件的 Minor 按 Step 6 的询问与跳过规则处理。其他 Minor 不询问。两类 Minor 均不阻断归档，列为条件的 Minor 在用户回答前后都不阻断。质量 finding 按 `skills/openspec-code-quality/shared/dual-axis-review.md`「动作类别」处理：代码修复新增任务，规划修改只提示 `/opsx:update`。按回复写留痕字段与来源行，签署字段仍只能由用户写（步骤见 `skills/openspec-code-quality/SKILL.md`「Step 6」，决策见 ADR-0009 与 ADR-0017）。
 - 重跑前运行 `classify --from <上一轮指纹>`：只有注释差异，或注释差异之外全部登记为 `仅测试`（只改测试路径下的文件）时不开新一轮（仍询问处理方式），断言修改由 verify 核对；否则用 `baseline --since <上一轮指纹>` 生成增量基线，两轴都重跑但只审查 delta
 - 第 2 轮起只报告 Blocker 与 Major：增量轮新发现的 Minor 写进报告的 `## 建议` 小节，不进台账、不要求落地；「有条件通过」的条件只能来自 Major 或只需修改规划产物的 Minor，要改代码的 Minor 保持 `open`、不阻断归档，由完成清单列出
 - 晚归档（实现提交之后又有其他变更的提交）：由用户在 `tasks.md` 写 `## 变更终点`。评审范围为 `Base Commit..变更终点`，基线带 `Change Head` 行；`classify` 比到终点指纹，终点之后的修改不要求登记；登记指纹与 verify 的 `Fingerprint` 写 `fingerprint --rev <变更终点>` 的输出；切片证据仍与当前实现比较（规则唯一事实源：`skills/openspec-apply-change/shared/post-implementation-changes.md`「变更终点」，决策见 ADR-0008）

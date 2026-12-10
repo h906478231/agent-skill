@@ -285,7 +285,7 @@ test('文件名是另一个文件名的后缀：gate-check.md 判为孤立文件
 
 // —— 本仓库的真实文件 ——
 
-test('本仓库当前的阶段表通过检查：交接、命令、孤立文件与规则文本对账全部通过，耗时不超过 1 秒', () => {
+test('本仓库当前的阶段表通过检查：交接、委托命令、引用与规则文本对账', () => {
   const started = performance.now()
   const { stageRows, issues } = checkRepo(REPO_ROOT)
   const elapsed = performance.now() - started

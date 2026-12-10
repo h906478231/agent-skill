@@ -777,6 +777,27 @@ test('baseline 输出 Rules Version: 2', t => {
   assert.equal(field(f.run('baseline', f.changeRoot).out, 'Rules Version'), '2')
 })
 
+test('双轴校验接受新旧动作前缀，使用状态中的仅测试登记', t => {
+  const f = fixture(t)
+  const baseline = f.run('baseline', f.changeRoot).out
+  for (const prefix of ['[分类 改设计]', '[根因 C2]']) {
+    writeReview(f, baseline, { spec: [finding('SPEC-01', 'Major').replace('具体修复', `${prefix} 具体修复`)] })
+    const result = f.run('review', f.changeRoot)
+    assert.equal(result.code, 0, result.out || result.err)
+    assert.equal(result.json().verdict, 'PASSED')
+  }
+  const from = field(baseline, 'Fingerprint')
+  f.write('tests/order.test.js', 'export const added = true\n')
+  const to = f.run('fingerprint', f.changeRoot).out.trim()
+  f.write('openspec/changes/demo/.opsx/state.json', JSON.stringify({ schemaVersion: 1, codeUpdates: [
+    { sequence: 1, tier: 'test-only', files: ['tests/order.test.js'], fingerprint: to },
+  ] }))
+  const result = f.run('classify', f.changeRoot, '--from', from, '--to', to)
+  assert.equal(result.code, 0, result.out || result.err)
+  assert.deepEqual(result.json().registered, [{ file: 'tests/order.test.js', id: '1', tier: '仅测试' }])
+  assert.deepEqual(result.json().testOnly, ['tests/order.test.js'])
+})
+
 test('Rules Version 2：Blocker 触发场景不以 [B1]–[B5] 开头时报结构问题，带判据时不报', t => {
   const f = fixture(t)
   writeReview(f, f.run('baseline', f.changeRoot).out, {

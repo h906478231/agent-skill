@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -748,9 +748,7 @@ test('变更暂缓：统一安装根中的门禁不需要登记；托管配置�
   const empty = realpathSync(mkdtempSync(join(tmpdir(), 'progress-empty-home-')))
   t.after(() => { for (const dir of [user, empty]) rmSync(dir, { recursive: true, force: true }) })
   const installed = join(user, '.tigger/skills', GATE_RELATIVE)
-  mkdirSync(dirname(installed), { recursive: true })
-  writeFileSync(installed, readFileSync(gate))
-  writeFileSync(join(dirname(installed), 'verify-report-fields.mjs'), readFileSync(join(dirname(gate), 'verify-report-fields.mjs')))
+  cpSync(dirname(dirname(gate)), dirname(dirname(installed)), { recursive: true })
   const env = { HOME: user, OPENSPEC_AUTOPILOT_HOME: empty }
   const ok = p.run(['--json', '--gate', installed], env)
   assert.equal(ok.code, 0, ok.err)
