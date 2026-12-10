@@ -46,6 +46,7 @@ openspec-technical-review/
 │   ├── architecture.md  concurrency.md  performance.md  database.md  security.md
 ├── hooks/check-review-approval.sh    # PreToolUse 门禁 hook（拦截未签字的 openspec apply）
 ├── scripts/implementation-gate.mjs   # 实现阶段确定性校验：实现指纹 / 评审基线 / 双轴评审 / 切片证据 / 归档阻断 / 变更状态读取
+├── scripts/opsx.mjs                  # 跨 agent 统一 CLI 入口（init / status / check-plan / approve / slice-done / finish / cleanup / ci-check）
 ├── agents/openai.yaml                # skill 接口描述
 └── technical-review-gate.workflow.js # Pi Workflow：并行 fan-out 五角色 + 结构化汇总
 ```

@@ -92,6 +92,28 @@ if [ -z "$CHANGE_NAME" ]; then
   exit 0
 fi
 
+# 受管变更（存在 .opsx/state.json 或 .openspec.yaml 含 opsx_managed: true）：
+# 委托 review-write.mjs verify-approval 单一 Node 入口联合校验 state.json、taskContentHash、签字后登记与签字行，
+# 避免 Bash 侧重复解析且阻断缺失 state.json 时静默降级。
+CHANGE_DIR="$ROOT/openspec/changes/$CHANGE_NAME"
+IS_MANAGED=0
+if [ -e "$CHANGE_DIR/.opsx/state.json" ] || [ -L "$CHANGE_DIR/.opsx/state.json" ]; then
+  IS_MANAGED=1
+elif [ -f "$CHANGE_DIR/.openspec.yaml" ] && LC_ALL=C grep -qE '^opsx_managed:[[:space:]]*true[[:space:]]*$' "$CHANGE_DIR/.openspec.yaml"; then
+  IS_MANAGED=1
+fi
+if [ "$IS_MANAGED" -eq 1 ]; then
+  REVIEW_WRITE_BIN="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/scripts/review-write.mjs"
+  VERIFY_OUT=""
+  if VERIFY_OUT="$(node "$REVIEW_WRITE_BIN" verify-approval "$CHANGE_DIR" 2>&1)"; then
+    exit 0
+  else
+    VERIFY_REASON="$(printf '%s' "$VERIFY_OUT" | jq -r '.reason // empty' 2>/dev/null || true)"
+    [ -z "$VERIFY_REASON" ] && VERIFY_REASON="$VERIFY_OUT"
+    deny "变更 [$CHANGE_NAME] 受管批准核对未通过：${VERIFY_REASON}。请使用真实终端运行 opsx approve $CHANGE_NAME 完成后再执行 apply。"
+  fi
+fi
+
 # summary 不存在 → 该变更未启用技术门禁 → 放行。
 # 设计取舍：不是所有变更都需要走技术评审（小改动、文档、L0 豁免、MVP 未命中升级信号等）。
 # review-summary.md 的存在即「本变更已纳入门禁管辖」的开关：

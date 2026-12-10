@@ -14,6 +14,7 @@ import {
 import { GATE_TRACE_SAMPLES, STANDARD_TRACE_REPORT } from './lib/gate-trace-samples.mjs'
 import { snapshot } from './lib/fs-snapshot.mjs'
 import { alertCard, exitCard, questionCard } from '../skills/openspec-autopilot/scripts/lib/card.mjs'
+import { trustedScript } from '../skills/openspec-autopilot/scripts/lib/trusted-scripts.mjs'
 
 /**
  * 托管入口的测试（add-autopilot-loop Slice 01，Seam：autopilot.mjs start|cancel|status）。
@@ -7376,4 +7377,28 @@ test('launchd 文件写出 node 绝对路径与 PATH，托管目录与配置按�
   assert.ok(readFileSync(join(f.agents, 'com.openspec.autopilot.bridge.plist'), 'utf8').includes('<key>ThrottleInterval</key>'))
   assert.equal(statSync(f.autopilotHome).mode & 0o777, 0o700)
   assert.equal(statSync(join(f.autopilotHome, 'config.json')).mode & 0o777, 0o600)
+})
+
+test('trusted-scripts 登记 opsxBin 指向可信 skills 根且拒绝项目内路径', t => {
+  const root = tempDir(t, 'trusted-opsx-')
+  const skillRoot = join(root, 'skills')
+  const projectRoot = join(root, 'proj')
+  const opsxPath = join(skillRoot, 'openspec-technical-review/scripts/opsx.mjs')
+  const insideProject = join(projectRoot, 'skills/openspec-technical-review/scripts/opsx.mjs')
+  writeFiles(root, {
+    'skills/openspec-technical-review/scripts/opsx.mjs': '#!/usr/bin/env node\n',
+    'proj/skills/openspec-technical-review/scripts/opsx.mjs': '#!/usr/bin/env node\n',
+  })
+  const resolved = trustedScript({
+    opsxBin: opsxPath,
+    trustedSkillRoots: [skillRoot],
+    projects: [{ root: projectRoot }],
+  }, 'opsxBin')
+  assert.equal(resolved, realpathSync(opsxPath))
+
+  assert.throws(() => trustedScript({
+    opsxBin: insideProject,
+    trustedSkillRoots: [join(projectRoot, 'skills')],
+    projects: [{ root: projectRoot }],
+  }, 'opsxBin'), /opsxBin 的安装来源无法核验/)
 })

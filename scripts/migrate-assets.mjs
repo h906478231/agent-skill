@@ -14,9 +14,11 @@ const repo = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const fail = message => { throw new Error(message) }
 const exists = p => { try { fs.lstatSync(p); return true } catch (e) { if (e.code === 'ENOENT') return false; throw e } }
 const within = (root, p) => p === root || p.startsWith(`${root}${path.sep}`)
-// 只维护这两处的工具入口。opencode 与 Codex 经它们读取普通 skill，其他目录中的已有链接保持原状（ADR-0018）。
+// 只维护这两处的工具入口与 ~/.tigger/bin/opsx。opencode 与 Codex 经两处入口读取普通 skill，其他目录中的已有链接保持原状（ADR-0018）。
 const ENTRY_ROOTS = ['.claude', '.agents']
-const managedEntry = (home, p) => ENTRY_ROOTS.some(root => within(path.join(home, root), p))
+const opsxLinkPath = home => path.join(home, '.tigger', 'bin', 'opsx')
+const opsxTargetPath = root => path.join(root, 'skills', 'openspec-technical-review', 'scripts', 'opsx.mjs')
+const managedEntry = (home, p) => ENTRY_ROOTS.some(root => within(path.join(home, root), p)) || p === opsxLinkPath(home)
 const hash = value => crypto.createHash('sha256').update(value).digest('hex')
 // 仅复制资产已引用的配套文件，不把整个仓库、变更产物或缓存作为安装内容。
 const supportKey = key => /^(docs|scripts)\//.test(key) || ['README.md', 'CONTEXT.md', 'CLAUDE.md', 'AGENTS.md'].includes(key)
@@ -351,6 +353,10 @@ function plan(home, opt) {
   const skillKeys = [...selected.keys()].filter(key => key.startsWith('skills/'))
   link(shared, path.join(target, 'skills'))
   for (const key of skillKeys) link(path.join(home, '.claude', key), path.join(target, key))
+  const reviewSkill = selected.get('skills/openspec-technical-review')
+  if (reviewSkill && exists(path.join(reviewSkill.source, 'scripts', 'opsx.mjs'))) {
+    link(opsxLinkPath(home), opsxTargetPath(target))
+  }
   for (const [key, entry] of selected) {
     if (key.startsWith('skills/') || supportKey(key)) continue
     const pieces = key.split('/')
@@ -374,11 +380,28 @@ function plan(home, opt) {
       if (!exists(p) || !fs.lstatSync(p).isSymbolicLink() || linkedParent(home, path.dirname(p))) continue
       if (path.resolve(path.dirname(p), fs.readlinkSync(p)) === path.join(target, key)) links.set(p, null)
     }
+    if (key === 'skills/openspec-technical-review') {
+      const bin = opsxLinkPath(home)
+      if (exists(bin) && fs.lstatSync(bin).isSymbolicLink() && !linkedParent(home, path.dirname(bin)) &&
+          path.resolve(path.dirname(bin), fs.readlinkSync(bin)) === opsxTargetPath(target)) {
+        links.set(bin, null)
+      }
+    }
   }
   // 日常同步不会扫描旧安装，但仍须核验上次记录的兼容入口。
   // 旧记录中两处以外的入口不再维护，跳过：用户人工删除它们与下次同步的先后不影响结果。
   for (const [file, destination] of state.links ?? []) {
     if (destination === null || links.has(file) || !within(target, destination) || !managedEntry(home, file)) continue
+    if (file === opsxLinkPath(home)) {
+      const removing = stale.includes('skills/openspec-technical-review')
+      if (!removing && !selected.has('skills/openspec-technical-review')) continue
+      plainParents(home, path.dirname(file))
+      const before = snapshot(file)
+      const matches = before?.link && path.resolve(path.dirname(file), before.link) === destination
+      if (matches) links.set(file, removing ? null : destination)
+      else if (!removing) fail(`入口目标偏离或悬空: ${file}`)
+      continue
+    }
     const key = path.relative(target, destination)
     const removing = stale.includes(key)
     if (!removing && !selected.has(key)) continue
@@ -617,6 +640,13 @@ function check(home) {
     if (!fs.statSync(path.join(root, 'skills', name)).isDirectory() || !exists(path.join(root, 'skills', name, 'SKILL.md'))) continue
     const p = path.join(home, '.claude/skills', name)
     if (!exists(p) || !fs.lstatSync(p).isSymbolicLink() || path.resolve(path.dirname(p), fs.readlinkSync(p)) !== path.join(root, 'skills', name)) fail(`普通 skill 尚未补齐工具入口: ${p}`)
+  }
+  if (exists(opsxTargetPath(root))) {
+    const bin = opsxLinkPath(home)
+    plainParents(home, path.dirname(bin))
+    if (!exists(bin) || !fs.lstatSync(bin).isSymbolicLink() || path.resolve(path.dirname(bin), fs.readlinkSync(bin)) !== opsxTargetPath(root) || !fs.existsSync(bin)) {
+      fail(`opsx CLI 入口缺失、偏离或悬空: ${bin}`)
+    }
   }
   for (const tool of ENTRY_ROOTS) {
     for (const kind of ['skills', 'commands', 'workflows', 'agents']) {

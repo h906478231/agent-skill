@@ -49,7 +49,11 @@ import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { clean, escapeRegExp, findLineField, GIT_TREE_FINGERPRINT, readVerifyFields } from './verify-report-fields.mjs'
+
+/** 同目录下技术评审写入与受管批准单一核对入口。 */
+const REVIEW_WRITE_SCRIPT = fileURLToPath(new URL('./review-write.mjs', import.meta.url))
 
 /** 退出码：通过 / 存在阻断项 / 参数或环境错误。 */
 const EXIT = Object.freeze({ PASS: 0, BLOCKED: 1, ERROR: 2 })
@@ -1686,6 +1690,7 @@ const ARTIFACT_ALLOWLIST = [
   /^deployment\.md$/, // openspec-apply-change（验收部署文档，只在变更根目录下）
   /^decisions\/(autopilot|D-\d{4})\.json$/, // openspec-autopilot（托管记录与托管决策）
   /^change-state\.json$/, // openspec-autopilot（仅在变更根目录记录推进意愿）
+  /^\.opsx\/state\.json$/, // opsx 统一 CLI 受管状态文件
 ]
 
 /** 系统生成的文件，不计入产物检查。 */
@@ -1791,8 +1796,24 @@ function readTechnicalReview(changeRoot) {
   const lines = summary.split('\n')
   const verdictLine = lines.filter(line => GATE_VERDICT_LINE.test(line)).pop()
   const signLine = lastApprovalLine(lines)
-  return { exists: true, gateVerdict: verdictLine === undefined ? null : verdictOf(verdictLine),
-    approval: signLine === undefined ? 'missing' : approvalOf(signLine) }
+  const gateVerdict = verdictLine === undefined ? null : verdictOf(verdictLine)
+  let approval = signLine === undefined ? 'missing' : approvalOf(signLine)
+
+  // 受管变更（存在 .opsx/state.json 或 .openspec.yaml 含 opsx_managed: true）统一委托 review-write.mjs verify-approval 核对。
+  const meta = readText(changeRoot, '.openspec.yaml')
+  const managed = Boolean(
+    existsSync(path.join(changeRoot, '.opsx', 'state.json')) ||
+    (meta && /^opsx_managed:[ \t]*true[ \t]*$/m.test(meta))
+  )
+  if (managed && approval === 'signed') {
+    const check = spawnSync(process.execPath, [REVIEW_WRITE_SCRIPT, 'verify-approval', changeRoot], {
+      encoding: 'utf8',
+    })
+    if (check.status !== 0) {
+      approval = 'blank'
+    }
+  }
+  return { exists: true, gateVerdict, approval }
 }
 
 /** 人工确认区位于正文之后。末尾的签字行可覆盖前面的空白占位。 */

@@ -93,3 +93,15 @@ Archive SHALL reject an enabled change when dual-axis review has an open Blocker
 - **WHEN** every other check passes and Slice 07 has the status `pending-environment`
 - **THEN** `implementation-gate.mjs archive` exits with code 0
 - **AND** the archive summary lists Slice 07 with its owner and plan
+
+### Requirement: Slice evidence MAY be generated atomically by opsx slice-done
+
+`opsx slice-done` SHALL verify that the `git-tree` implementation fingerprint before and after running `<testCmd>` is identical, and then under `.review-write.lock` atomically write `evidence/slice-<id>.md` (conforming to all required headers: `Slice`, `Seam`, `Recorded-At`, `Implementation-Fingerprint`, verbatim verification command, exit code and test result summary), `.opsx/state.json`, and `- [x]` checkboxes in `tasks.md` in strict order, so `implementation-gate.mjs evidence` accepts the resulting record without manual editing.
+
+#### Scenario: Evidence written by opsx slice-done passes evidence gate
+- **WHEN** `opsx slice-done` completes on a slice with passing tests and no subsequent code edits occur
+- **THEN** `implementation-gate.mjs evidence <changeRoot>` reports the slice as fresh and exits with code 0
+
+#### Scenario: Code change during test run blocks evidence generation
+- **WHEN** implementation files change while `<testCmd>` is running under `opsx slice-done`
+- **THEN** `opsx slice-done` detects `preFingerprint !== postFingerprint`, exits with code 1, and leaves `evidence/slice-<id>.md` and `tasks.md` untouched

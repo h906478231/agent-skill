@@ -2169,3 +2169,12 @@ test('用户提问契约：分档确认、预拟草稿与 8 类弹窗的规则�
   const gate = await read(`${REVIEW_RULES}/apply-gate-check.md`)
   assert.match(gate.split('\n').find(line => line.includes('`NEED_CONFIRM`（退出码 1）')), /user-prompt-contract\.md`「分档核对句表」/, 'apply-gate-check.md 的 NEED_CONFIRM 没有引用分档核对句表')
 })
+
+test('统一 opsx CLI 入口：package.json、trusted-scripts.mjs 与 migrate-assets.mjs 指向同一路径', async () => {
+  const pkg = JSON.parse(await read('package.json'))
+  assert.equal(pkg.bin?.opsx, './skills/openspec-technical-review/scripts/opsx.mjs')
+  const trusted = await read('skills/openspec-autopilot/scripts/lib/trusted-scripts.mjs')
+  assert.match(trusted, /opsxBin:\s*'openspec-technical-review\/scripts\/opsx\.mjs'/)
+  const migrate = await read('scripts/migrate-assets.mjs')
+  assert.match(migrate, /path\.join\(root,\s*'skills',\s*'openspec-technical-review',\s*'scripts',\s*'opsx\.mjs'\)/)
+})

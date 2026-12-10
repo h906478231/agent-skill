@@ -144,3 +144,4 @@ After completing all artifacts, summarize:
 - If a change with that name already exists, ask if user wants to continue it or create a new one
 - Verify each artifact file exists after writing before proceeding to next
 - **STE 检查按 `../openspec-ste/shared/gate-check.md` 的「Propose」列处理后才输出完成总结**（本仓自加）—— 找不到 `openspec-ste` 时写明已跳过及原因
+- **统一 CLI 入口（本仓自加）**：本机已同步 `~/.tigger/bin/opsx` 时，可用 `opsx init <name> [--task <id>]` 初始化带 `.opsx/state.json` 的骨架，并用 `opsx check-plan <name>` 串联规划检查。

@@ -94,3 +94,23 @@ The file SHALL also export single lines that mention the signature marker but ar
 #### Scenario: Rule text removed from one place
 - **WHEN** `gate-policy.md` no longer contains `最后一行`
 - **THEN** `npm run test:consistency` fails and names the file
+
+### Requirement: Gate and hook SHALL verify state.json approval with legacy fallback
+
+When `<changeRoot>/.opsx/state.json` exists, `check-review-approval.sh`, `implementation-gate.mjs` and `review-write.mjs` SHALL delegate managed approval checks to a single shared Node verification entry that requires: (1) a valid `approval` object in `.opsx/state.json` whose `planningHashes` and `taskContentHash` match the current planning files (allowing `tasks.md` baseline/estimate lines and top-level `- [x]`/`- [ ]` progress via `review-write.mjs`'s `taskContent()` rule, and allowing registered post-approval non-design planning tiers via `review-write.mjs plan-check`), and (2) `Gate-Verdict` not `BLOCKED`, no pending withdrawals, and a non-placeholder `Technical Review Approved:` line in `review-summary.md`. When `.openspec.yaml` declares `opsx_managed: true` and `<changeRoot>/.opsx/state.json` is missing, they SHALL fail closed with exit code 1 rather than falling back. Only when `.openspec.yaml` does not declare `opsx_managed: true` and `<changeRoot>/.opsx/state.json` does not exist SHALL they fall back to reading `Gate-Verdict` and `Technical Review Approved:` from `review-summary.md` so legacy changes continue to work.
+
+#### Scenario: Legacy change without state.json uses Markdown fallback
+- **WHEN** `<changeRoot>/.opsx/state.json` does not exist and `review-summary.md` has `Gate-Verdict: READY_FOR_HUMAN_APPROVAL` and `Technical Review Approved: tigger 2026-11-08`
+- **THEN** both the hook and `implementation-gate.mjs` treat the change as approved
+
+#### Scenario: Task progress edits after approval remain valid
+- **WHEN** `<changeRoot>/.opsx/state.json` has a valid `approval` record with `taskContentHash`, and apply writes the baseline task count line and checks off `- [x] T1.1` in `tasks.md`
+- **THEN** both `check-review-approval.sh` (via the shared Node verification entry) and `implementation-gate.mjs` treat the change as approved
+
+#### Scenario: Managed change with forged Markdown line but empty state.json approval is denied
+- **WHEN** `<changeRoot>/.opsx/state.json` exists with `approval: null` and `review-summary.md` contains `Technical Review Approved: Codex 记录`
+- **THEN** both the hook and `implementation-gate.mjs` deny admission
+
+#### Scenario: Managed change missing state.json fails closed instead of falling back
+- **WHEN** `.openspec.yaml` contains `opsx_managed: true`, `<changeRoot>/.opsx/state.json` is missing, and `review-summary.md` contains a non-placeholder `Technical Review Approved:` line
+- **THEN** the hook, `implementation-gate.mjs`, `review-write.mjs` and `ci-check` deny admission with exit code 1

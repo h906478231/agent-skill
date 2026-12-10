@@ -7,6 +7,7 @@ import { inside, realPath } from './project.mjs'
 const SKILLS = fileURLToPath(new URL('../../../', import.meta.url))
 const FILES = {
   gateBin: 'openspec-technical-review/scripts/implementation-gate.mjs',
+  opsxBin: 'openspec-technical-review/scripts/opsx.mjs',
   progressBin: 'openspec-change-progress/scripts/progress.mjs',
 }
 

@@ -763,10 +763,10 @@ function writtenCondition(root, row, checked = false) {
     return match?.[2] === task && (!checked || match[1] === 'x')
   }))
 }
-function checkReviewed(root, body) {
+function checkReviewed(root, body, { skipSigned = false } = {}) {
   requireThat(!pendingRows(body).length, '有待完成的撤销：' + pendingRows(body).map(row => row.cells[0]).join('、'))
   requireThat(verdict(body) === READY || (verdict(body) === null && /READY_FOR_HUMAN_APPROVAL/.test(section(body, h => h === '门禁裁决').body)), '技术评审裁决不允许进入下一阶段')
-  requireThat(signed(body), '缺少有效人工签字')
+  if (!skipSigned) requireThat(signed(body), '缺少有效人工签字')
 }
 function checkConditionAdmission(root, body) {
   const list = conditionSection(body)
@@ -892,7 +892,7 @@ function legacyReviewDate(summary, round) {
   return unique.size === 1 && calendarDate(date) ? date : null
 }
 
-function planCheck(path) {
+function planCheck(path, { preSign = false } = {}) {
   const { path: root } = active(path)
   const summaryBytes = contents(root, SUMMARY)
   const result = { command: 'plan-check', applicable: summaryBytes !== null, verdict: 'PASS', issues: [], changedFiles: [], rowsToConfirm: [] }
@@ -903,7 +903,10 @@ function planCheck(path) {
     const fences = {}
     for (const _ of unfencedIndices(summary.split('\n'), fences));
     requireThat(!fences.open, '评审汇总有未结束的代码块，无法确认正式记录范围')
-    checkReviewed(root, summary)
+    checkReviewed(root, summary, { skipSigned: preSign })
+    if (preSign && (/^定稿轮：R\d+\s*$/m.test(summary) || conditionSection(summary).start !== -1)) {
+      checkConditionAdmission(root, summary)
+    }
     const input = planSections(section(summary, h => h.endsWith('评审输入版本')).body).top
     const record = readPlanVersion(input, '评审输入版本')
     const base = planNumber(input, '登记基线序号', '评审输入版本')
@@ -946,9 +949,105 @@ function planCheck(path) {
   return result
 }
 
+/** `.opsx/state.json` 允许的最大体积（64 KiB），与 opsx.mjs 保持一致。 */
+const STATE_MAX_BYTES = 64 * 1024
+
+/** 判断变更是否由 opsx init 标记为受管变更。 */
+function isOpsxManaged(root) {
+  const meta = text(root, '.openspec.yaml')
+  return Boolean(meta && /^opsx_managed:[ \t]*true[ \t]*$/m.test(meta))
+}
+
+/** 校验并读取受管状态文件 `.opsx/state.json`（禁止符号链接、非普通文件与超过 64 KiB）。 */
+function readManagedState(root) {
+  const opsxDir = join(root, '.opsx')
+  let dirStat
+  try { dirStat = lstatSync(opsxDir) } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+  requireThat(dirStat.isDirectory() && !dirStat.isSymbolicLink(), '.opsx 目录不能是符号链接或非目录')
+  const statePath = join(opsxDir, 'state.json')
+  let fileStat
+  try { fileStat = lstatSync(statePath) } catch (error) {
+    if (error.code === 'ENOENT') return null
+    throw error
+  }
+  requireThat(fileStat.isFile() && !fileStat.isSymbolicLink(), '.opsx/state.json 必须是非符号链接普通文件')
+  requireThat(fileStat.size <= STATE_MAX_BYTES, `.opsx/state.json 超过 64 KiB 上限（${fileStat.size} bytes）`)
+  const parsed = JSON.parse(readFileSync(statePath, 'utf8'))
+  requireThat(parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.schemaVersion === 1, '.opsx/state.json 格式或 schemaVersion 无效')
+  return parsed
+}
+
+/**
+ * 核对受管变更（存在 `.opsx/state.json` 或 `.openspec.yaml` 含 `opsx_managed: true`）的批准状态。
+ * 供 `verify-approval` 子命令、`checkAdmission`、`archiveChange`、hook 与 `implementation-gate.mjs` 共用。
+ */
+function verifyApproval(path) {
+  const { path: root } = active(path)
+  const managedFlag = isOpsxManaged(root)
+  const state = readManagedState(root)
+  const summary = text(root, SUMMARY)
+  if (managedFlag && state === null) {
+    process.exitCode = 1
+    return { command: 'verify-approval', ok: false, managed: true, reason: '受管变更（opsx_managed: true）缺少 .opsx/state.json，禁止降级放行' }
+  }
+  if (state === null) {
+    // 存量老变更降级双读：无 review-summary.md 放行，有时沿用既有裁决与签字行规则。
+    if (summary === null) return { command: 'verify-approval', ok: true, managed: false, gateEnabled: false }
+    try {
+      checkReviewed(root, summary)
+      return { command: 'verify-approval', ok: true, managed: false, gateEnabled: true }
+    } catch (error) {
+      process.exitCode = 1
+      return { command: 'verify-approval', ok: false, managed: false, gateEnabled: true, reason: error.message }
+    }
+  }
+  if (summary === null) {
+    return { command: 'verify-approval', ok: true, managed: true, gateEnabled: false }
+  }
+  try {
+    checkReviewed(root, summary)
+    const approval = state.approval
+    requireThat(
+      approval && typeof approval === 'object' && !Array.isArray(approval) &&
+      typeof approval.approver === 'string' && approval.approver.trim() &&
+      typeof approval.approvedAt === 'string' && approval.approvedAt.trim() &&
+      approval.method === 'tty' &&
+      approval.planningHashes && typeof approval.planningHashes === 'object',
+      '.opsx/state.json 缺少有效的终端签署记录（approval），禁止仅凭 Markdown 签字行放行'
+    )
+    const current = snapshot(root)
+    const approvedFiles = new Map(Object.entries(approval.planningHashes).filter(([, sha]) => typeof sha === 'string'))
+    const currentFiles = new Map(Object.entries(current.planning).filter(([, sha]) => typeof sha === 'string'))
+    const record = { files: approvedFiles, tasks: typeof approval.taskContentHash === 'string' ? approval.taskContentHash : null }
+    const now = { files: currentFiles, tasks: current.taskContent }
+    const diffs = planDifferences(record, now)
+    if (diffs.length > 0) {
+      // 存在非任务进度差异时，仅在 plan-check 确认全部差异已登记为非方案变更且匹配已核对版本时放行。
+      const priorExit = process.exitCode
+      const pc = planCheck(root)
+      process.exitCode = priorExit
+      requireThat(
+        pc.verdict !== BLOCKED && pc.issues.length === 0,
+        `规划文件与 .opsx/state.json 签署哈希不一致（${diffs.join('、')}）且未通过签字后规划档位核对：${pc.issues.join('；')}`
+      )
+    }
+    return { command: 'verify-approval', ok: true, managed: true, gateEnabled: true, approver: approval.approver }
+  } catch (error) {
+    process.exitCode = 1
+    return { command: 'verify-approval', ok: false, managed: true, gateEnabled: true, reason: error.message }
+  }
+}
+
 function checkAdmission(root) {
   const body = text(root, SUMMARY)
   checkReviewed(root, body)
+  if (isOpsxManaged(root) || readManagedState(root) !== null) {
+    const check = verifyApproval(root)
+    requireThat(check.ok, check.reason || '受管批准校验未通过')
+  }
   if (/^定稿轮：R\d+\s*$/m.test(body)) checkConditionAdmission(root, body)
   return { admitted: true }
 }
@@ -1057,7 +1156,13 @@ function writeSyncRecord(root, sync) {
 }
 function archiveChange(root, request, moved) {
   const summary = text(root, SUMMARY)
-  if (summary !== null) checkReviewed(root, summary)
+  if (summary !== null) {
+    checkReviewed(root, summary)
+    if (isOpsxManaged(root) || readManagedState(root) !== null) {
+      const check = verifyApproval(root)
+      requireThat(check.ok, check.reason || '受管批准校验未通过')
+    }
+  }
   requireThat(![...idRows(summary, '已确认风险详细清单').byId.values()].some(row => row.cells[1] === 'Blocker' && (!row.cells[9] || row.cells[9] === 'open')), '技术评审仍有开放 Blocker')
   // 旧汇总没有范围表时保留原核对口径；当前汇总只核对本轮纳入的报告。
   const { included } = reviewDimensions(summary)
@@ -1151,13 +1256,18 @@ function syncMain(path, verb, request) {
 }
 
 function main() {
-  const [verb, raw] = process.argv.slice(2)
-  requireThat(raw && ['snapshot', 'plan-check', 'publish', 'withdraw', 'recover', 'admit', 'verify', 'archive', 'sync', 'resume-sync'].includes(verb), '用法：node review-write.mjs <snapshot|plan-check|publish|withdraw|recover|admit|verify|archive|sync|resume-sync> <changeRoot>（写入请求由 stdin 传入 JSON）')
+  const [verb, raw, extra] = process.argv.slice(2)
+  requireThat(raw && ['snapshot', 'plan-check', 'verify-approval', 'publish', 'withdraw', 'recover', 'admit', 'verify', 'archive', 'sync', 'resume-sync'].includes(verb), '用法：node review-write.mjs <snapshot|plan-check|verify-approval|publish|withdraw|recover|admit|verify|archive|sync|resume-sync> <changeRoot>（写入请求由 stdin 传入 JSON）')
   const path = resolve(raw)
   if (verb === 'snapshot') return snapshot(path)
   if (verb === 'plan-check') {
-    requireThat(process.argv.length === 4, '用法：node review-write.mjs plan-check <changeRoot>')
-    return planCheck(path)
+    const preSign = extra === '--pre-sign'
+    requireThat(process.argv.length === 4 || (process.argv.length === 5 && preSign), '用法：node review-write.mjs plan-check <changeRoot> [--pre-sign]')
+    return planCheck(path, { preSign })
+  }
+  if (verb === 'verify-approval') {
+    requireThat(process.argv.length === 4, '用法：node review-write.mjs verify-approval <changeRoot>')
+    return verifyApproval(path)
   }
   const request = JSON.parse(readFileSync(0, 'utf8'))
   if (verb === 'sync' || verb === 'resume-sync') return syncMain(path, verb, request)

@@ -983,3 +983,41 @@ for (const base of ['../../../', '<SKILL_DIR>/../../']) {
     assert.match(valid.result.stdout, /全部 1 条引用可达/)
   })
 }
+
+test('opsx CLI 入口：同步创建 ~/.tigger/bin/opsx、--check 检测损坏与偏离、--rollback 恢复且不碰 ~/.codex 与 ~/.config/opencode', t => {
+  const f = fixture(t)
+  const opsxSrc = join(f.repo, 'skills/openspec-technical-review/scripts/opsx.mjs')
+  f.write(join(f.repo, 'skills/openspec-technical-review/SKILL.md'), '---\nname: openspec-technical-review\nversion: 1.0.0\n---\n')
+  f.write(opsxSrc, '#!/usr/bin/env node\nconsole.log("ok")\n')
+  fs.chmodSync(opsxSrc, 0o755)
+  // 预设 ~/.codex 与 ~/.config/opencode 内容，验证迁移不触碰
+  const codexCfg = join(f.home, '.codex/config.toml')
+  const opencodeMarker = join(f.home, '.config/opencode/keep.txt')
+  f.write(codexCfg, 'keep = true\n')
+  f.write(opencodeMarker, 'keep\n')
+
+  const syncRes = f.run([])
+  success(syncRes)
+  const runId = syncRes.stdout.match(/运行编号:\s*([^\s]+)/)?.[1]
+  assert.ok(runId, syncRes.stdout)
+
+  const binLink = join(f.home, '.tigger/bin/opsx')
+  const target = join(f.home, '.tigger/skills/openspec-technical-review/scripts/opsx.mjs')
+  assert.equal(fs.lstatSync(binLink).isSymbolicLink(), true)
+  assert.equal(fs.readlinkSync(binLink), target)
+  success(f.run(['--check']))
+
+  // 偏离目标后 --check 必须失败
+  fs.rmSync(binLink)
+  fs.symlinkSync(join(f.home, '.tigger/skills/openspec-technical-review/SKILL.md'), binLink)
+  const drifted = f.run(['--check'])
+  assert.notEqual(drifted.status, 0, 'opsx 链接偏离时 --check 应失败')
+
+  // 恢复正确链接后 --rollback 应移除本次新建的 ~/.tigger/bin/opsx，并保持 ~/.codex 与 ~/.config/opencode 原状
+  fs.rmSync(binLink)
+  fs.symlinkSync(target, binLink)
+  success(f.run(['--rollback', runId]))
+  assert.equal(fs.existsSync(binLink), false, '--rollback 应恢复新建的 ~/.tigger/bin/opsx')
+  assert.equal(fs.readFileSync(codexCfg, 'utf8'), 'keep = true\n')
+  assert.equal(fs.readFileSync(opencodeMarker, 'utf8'), 'keep\n')
+})

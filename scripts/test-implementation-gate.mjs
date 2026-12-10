@@ -2812,3 +2812,20 @@ test('facts：评审后只有注释修改时 archive.review.stale 为 false', t 
   assert.equal(facts.archive.review.stale, false)
   assert.ok(!facts.archive.warnings.some(item => item.includes('评审后实现有变化')), JSON.stringify(facts.archive.warnings))
 })
+
+test('facts：受管变更偷改 Markdown 签字行或缺失 state.json 时报 blank，老变更无 state.json 保持 signed', t => {
+  const f = fixture(t)
+  writeFileSync(join(f.changeRoot, 'review-summary.md'), 'Gate-Verdict: READY_FOR_HUMAN_APPROVAL\nTechnical Review Approved: tigger 2026-12-10\n', 'utf8')
+  // 老变更无 state.json 且无 opsx_managed -> 降级放行（signed）
+  assert.equal(factsOf(f).technicalReview.approval, 'signed')
+
+  // 存在 .opsx/state.json 且 approval: null -> 报 blank
+  mkdirSync(join(f.changeRoot, '.opsx'), { recursive: true })
+  writeFileSync(join(f.changeRoot, '.opsx/state.json'), JSON.stringify({ schemaVersion: 1, approval: null }), 'utf8')
+  assert.equal(factsOf(f).technicalReview.approval, 'blank')
+
+  // 标记 opsx_managed: true 且删除 .opsx/state.json -> 失败关闭（blank）
+  rmSync(join(f.changeRoot, '.opsx'), { recursive: true, force: true })
+  writeFileSync(join(f.changeRoot, '.openspec.yaml'), 'schema: spec-driven\ncreated: 2026-12-10\nopsx_managed: true\n', 'utf8')
+  assert.equal(factsOf(f).technicalReview.approval, 'blank')
+})
