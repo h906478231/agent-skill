@@ -66,3 +66,5 @@ tags: [workflow, review, gate, experimental, cross-validation]
 **汇总阶段责任**：
 - 检测跨维度冲突（如：性能建议与安全建议矛盾）
 - 标记冲突项必须在 design.md 中闭环，不能让矛盾的建议同时进入 tasks.md
+
+**统一 CLI 终端签署**：裁决为 `READY_FOR_HUMAN_APPROVAL` 且变更由 `opsx` 管理（含 `.opsx/state.json`）时，由负责人在真实交互终端运行 `opsx approve <name>` 输入 4 位确认码完成防代签批准，agent 不得在非交互子进程代签。

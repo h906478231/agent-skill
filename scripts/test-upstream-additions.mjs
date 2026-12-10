@@ -31,6 +31,8 @@ const CHECK_CHANGE_MODEL_RULE = '`design.md` 同时缺少 `change-model` 代码�
 const READ_SPECS_MODE_RULE = 'shared/specs-mode.md'
 const LOCAL_SPECS_BASELINE_RULE = '在 `local` 模式下，从当前实现仓代码核实现行行为。`openspec/specs/` 不作为现行基线。'
 const LOCAL_SPECS_ARCHIVE_RULE = 'sync: { choice: "not-needed", reason: "specs_mode: local" }'
+/** 统一 opsx CLI 调用说明锚点（add-unified-opsx-cli Slice 04）。 */
+const OPSX_CLI_NOTE = '**统一 CLI 入口（本仓自加）**'
 
 const ANCHORS = {
   'skills/openspec-explore/SKILL.md': [
@@ -74,6 +76,7 @@ const ANCHORS = {
     '**门禁提示（本仓自加',
     '**写入分级行（本仓自加',
     'follow the slicing rules in `shared/task-slicing.md`',
+    OPSX_CLI_NOTE,
   ],
   'claude/commands/opsx/propose.md': [
     READ_SPECS_MODE_RULE, LOCAL_SPECS_BASELINE_RULE,
@@ -90,6 +93,7 @@ const ANCHORS = {
     '**变更模型检查（本仓自加',
     '**门禁提示（本仓自加',
     '**写入分级行（本仓自加',
+    OPSX_CLI_NOTE,
   ],
   'claude/commands/opsx/ff.md': [
     READ_SPECS_MODE_RULE, LOCAL_SPECS_BASELINE_RULE,
@@ -119,6 +123,7 @@ const ANCHORS = {
     '**实现后修改登记（本仓自加',
     '**实现全部完成后进入质量评审与验证，不得直接归档**',
     '在新会话中先运行 `/opsx:progress`',
+    OPSX_CLI_NOTE,
   ],
   'claude/commands/opsx/apply.md': [
     CHECK_CHANGE_MODEL_RULE,
@@ -134,6 +139,7 @@ const ANCHORS = {
     '**实现后修改登记（本仓自加',
     '**实现全部完成后进入质量评审与验证，不得直接归档**',
     '在新会话中先运行 `/opsx:progress`',
+    OPSX_CLI_NOTE,
   ],
   'skills/openspec-update-change/SKILL.md': [
     WRITE_CHANGE_MODEL_RULE,
@@ -164,6 +170,7 @@ const ANCHORS = {
     '**归档后：完成清单（本仓自加',
     '**归档后：云舟任务（本仓自加',
     '**归档后：复制回主检出与移交事项检查（本仓自加',
+    OPSX_CLI_NOTE,
   ],
   'claude/commands/opsx/archive.md': [
     READ_SPECS_MODE_RULE, LOCAL_SPECS_ARCHIVE_RULE,
@@ -176,6 +183,7 @@ const ANCHORS = {
     '**归档后：完成清单（本仓自加',
     '**归档后：云舟任务（本仓自加',
     '**归档后：复制回主检出与移交事项检查（本仓自加',
+    OPSX_CLI_NOTE,
   ],
   'skills/openspec-verify-change/SKILL.md': [
     CHECK_CHANGE_MODEL_RULE,

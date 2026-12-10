@@ -63,12 +63,13 @@
 
 ### Requirement: 限定范围地切换入口和配置
 
-系统 MUST 先复制并验证目标，再切换入口。系统 MUST 保留仓库开发源。系统 MUST 只切换 `~/.claude` 与 `~/.agents` 下的入口，将其中的旧安装实体转入备份，并将原活动入口改为链接。同步与首次迁移 MUST 不读取或改写 `~/.codex/config.toml`。系统 MUST 不删除 `~/.codex` 下的 skill 链接，MUST 不在 `~/.cc-switch` 中创建链接。
+系统 MUST 先复制并验证目标，再切换入口。系统 MUST 保留仓库开发源。系统 MUST 只切换 `~/.claude`、`~/.agents` 与 `~/.tigger/bin/opsx` 下的入口，将其中的旧安装实体转入备份，并将原活动入口改为链接；`scripts/migrate-assets.mjs` 的 `managedEntry`、`--check` 与 `--rollback` MUST 显式覆盖 `~/.tigger/bin/opsx`（检测悬空或目标偏离并在回滚时恢复）。同步与首次迁移 MUST 不读取或改写 `~/.codex/config.toml`。系统 MUST 不删除 `~/.codex` 下的 skill 链接，MUST 不在 `~/.cc-switch` 中创建链接。`trusted-scripts.mjs` MUST 同时登记 `opsxBin` 指向可信 `skills/` 安装根下的 `openspec-technical-review/scripts/opsx.mjs`。
 
-#### Scenario: 切换技能与命令入口
+#### Scenario: 切换技能、命令与 opsx CLI 入口
 - **WHEN** 已复制内容与计划一致且冲突全部解决
 - **THEN** 系统将 `~/.agents/skills` 改为整个目录的链接
 - **AND** 系统切换清单中 `~/.claude` 下的技能、命令、workflow 和 agent 入口
+- **AND** 系统创建或更新 `~/.tigger/bin/opsx` 指向 `~/.tigger/skills/openspec-technical-review/scripts/opsx.mjs`，且 `--check` 核验该链接、`--rollback` 可恢复其原状态
 - **AND** 旧安装实体在备份中可恢复，原活动入口统一使用链接，仓库开发源保留
 - **AND** 迁移不卸载 cc-switch
 

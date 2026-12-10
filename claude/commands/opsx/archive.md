@@ -201,3 +201,4 @@ Target archive directory already exists.
 - Show clear summary of what happened
 - If sync is requested, use the Skill tool to invoke `openspec-sync-specs` (agent-driven)
 - In `tracked` mode, if delta specs exist, always run the sync assessment and show the combined summary before prompting
+- **统一 CLI 入口（本仓自加）**：`specs_mode: local` 或无增量规格时可用 `opsx finish <name>` 一键核对门禁并归档；`specs_mode: tracked` 且含增量规格时 `opsx finish` 会安全退出，改由本命令完成主规格合并与归档。

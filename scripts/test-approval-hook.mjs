@@ -261,3 +261,37 @@ test('研发流程文档的「行为验证」片段对当前 hook 输出 1', () 
   assert.equal(r.status, 0, r.stderr)
   assert.equal(r.stdout.trim(), '1')
 })
+
+test('受管变更：偷改 Markdown 签字行但 state.approval 为空时拦截，opsx_managed 缺 state.json 时失败关闭，老变更无 state.json 降级通过', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'approval-hook-managed-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const runApply = (change) => {
+    const r = spawnSync('bash', [HOOK.pathname], {
+      cwd: dir,
+      env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+      input: JSON.stringify({ tool_input: { command: `openspec apply ${change}` } }),
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim().includes('"permissionDecision": "deny"')
+  }
+
+  // 1. 存量老变更：无 .opsx/state.json 且无 opsx_managed: true -> Markdown 降级通过
+  const legacyDir = join(dir, 'openspec/changes/legacy-demo')
+  mkdirSync(legacyDir, { recursive: true })
+  writeFileSync(join(legacyDir, '.openspec.yaml'), 'schema: spec-driven\ncreated: 2026-10-01\n', 'utf8')
+  writeFileSync(join(legacyDir, 'review-summary.md'), `Gate-Verdict: READY_FOR_HUMAN_APPROVAL\n${SIGNED}\n`, 'utf8')
+  assert.equal(runApply('legacy-demo'), false, '老变更无 state.json 应降级放行')
+
+  // 2. 受管变更：存在 state.json 但 approval 为 null，仅偷改 Markdown -> 拦截
+  const forgedDir = join(dir, 'openspec/changes/forged-demo')
+  mkdirSync(join(forgedDir, '.opsx'), { recursive: true })
+  writeFileSync(join(forgedDir, '.openspec.yaml'), 'schema: spec-driven\nopsx_managed: true\n', 'utf8')
+  writeFileSync(join(forgedDir, '.opsx/state.json'), JSON.stringify({ schemaVersion: 1, approval: null }), 'utf8')
+  writeFileSync(join(forgedDir, 'review-summary.md'), `Gate-Verdict: READY_FOR_HUMAN_APPROVAL\n${SIGNED}\n`, 'utf8')
+  assert.equal(runApply('forged-demo'), true, '偷改 Markdown 签字行应被拦截')
+
+  // 3. 受管变更：.openspec.yaml 含 opsx_managed: true 但缺失 .opsx/state.json -> 失败关闭
+  rmSync(join(forgedDir, '.opsx'), { recursive: true, force: true })
+  assert.equal(runApply('forged-demo'), true, 'opsx_managed: true 缺 state.json 应失败关闭')
+})
