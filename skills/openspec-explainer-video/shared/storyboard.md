@@ -3,7 +3,6 @@
 > 分镜是讲解视频的结构化脚本 `<changeRoot>/video/storyboard.md`：按段落列出旁白与镜头动作，镜头动作只引用变更模型中的元素 ID。人工签署后才能渲染。
 > 编写方：`/opsx:video`（AI 编写分镜数据，不编写 Manim 代码）。检查方：`node <VIDEO> check-storyboard`。渲染方：`node <VIDEO> render`。
 > 脚本 `<VIDEO>` = `../scripts/video.mjs`（相对本文件）。变更模型格式见 `../../openspec-change-overview/shared/change-model.md`。
-
 ## 文件结构
 
 `video/storyboard.md` 包含三部分，顺序固定：
@@ -11,7 +10,6 @@
 1. 标题行：`# 讲解视频分镜：<主题>`；
 2. 签署行：`Storyboard Approved: ____`（AI 只写占位，不得填写）；
 3. 一个 info string 为 `storyboard` 的代码块。代码块之外可以写备注，备注不参与检查与哈希。
-
 ## 代码块字段
 
 顶层只允许 `focus`、`tts`、`segments` 三个键。
@@ -25,7 +23,6 @@
 | `segments[].actions` | 是 | 镜头动作列表，可以为空列表（只播旁白，画面不变） |
 
 一段的动画时长取本段旁白音频的时长：动作按顺序播放，动作播完而旁白未结束时停在最后画面，旁白结束后才进入下一段。
-
 ## 镜头动作表
 
 每个动作是只有一个键的映射，键为动作名。
@@ -44,7 +41,6 @@
 - 当前图：按播放顺序，最近一个 `show`、`trace` 或 `morph` 的 `target`。`highlight` 与 `focus` 只能引用当前图中的元素，所以它们之前必须先有 `show`、`trace` 或 `morph`。
 - `trace.path` 至少 2 个节点，相邻两个节点之间必须有一条迁移或连线（方向一致）。
 - `morph` 的 `from` 与 `to` 必须不同。当前图不是 `target` 或视图不是 `from` 时，先切到 `from` 视图再过渡。
-
 ## 检查规则（`check-storyboard`，全部阻断）
 
 | 规则 | 阻断条件 | 修正 |
@@ -60,7 +56,6 @@
 - `SB-1` 或 `SB-6` 不通过时，`SB-2` 不执行（模型或分镜结构不可信）；其他规则照常执行。
 - `SB-4` 调用 `openspec-ste` 的 `ste-lint.mjs text`；找不到 `openspec-ste` 时检查以退出码 2 结束，不跳过 `SB-4`。STE 告警（句长等）作为告警转发，不阻断。
 - 找不到 `openspec-change-overview` 的 `change-model.mjs` 时，检查以退出码 2 结束：没有变更模型就无法核对元素 ID。
-
 ## 签署与失效
 
 - `check-storyboard` 输出 `hash`：代码块内容（不含围栏行，换行统一为 `\n`）的 SHA-256 前 8 位。
@@ -76,7 +71,6 @@
 | 哈希一致 | 继续检查与渲染 |
 
 - 代码块之外的备注不参与哈希：修改备注不使签署失效；修改代码块的任何字符（含空格）都使签署失效。
-
 ## 命令
 
 ```bash
@@ -88,7 +82,6 @@ node <VIDEO> render <changeRoot> [--repo <dir>] [--allow-online-tts] [--quality 
 - `--repo` 缺省为 `changeRoot` 的上三级（`<repo>/openspec/changes/<name>`），用于读取 CONTEXT.md；`doctor` 缺省为当前目录。
 - `check-storyboard` 输出 `{ verdict, blocking, warnings, exemptions, hash, estimatedSeconds, signature }`，检查项字段与 `ste-lint.mjs check` 相同（`file`、`line`、`rule`、`text`、`detail`），另含 `segment`（段落序号，从 1 开始），可选 `path`、`replacement`、`steRule`。`signature` 取值 `unsigned` / `signed` / `stale` / `invalid`，只作提示，签署由 `render` 判定。
 - 退出码：`0` 通过；`1` 存在阻断项；`2` 参数或环境错误（变更目录或分镜文件不存在、找不到变更模型脚本等）。
-
 ## 完整示例
 
 变更模型见 `change-model.md`「完整示例」（状态机 `order-status`、流程 `cancel-order`）。

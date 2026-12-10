@@ -4,11 +4,9 @@ description: OpenSpec 进度视图：只读当前项目的 openspec/，为每个
 ---
 
 # OpenSpec 进度视图（Progress View）
-
 ## 解决什么问题
 
 切换会话后，用户与 agent 都要重新查明每个活跃变更走到哪个阶段、卡在哪里、下一步运行哪个命令。这些信号分散在变更目录的 10 类文件中，`openspec view` 只统计勾选数。本 skill 用一条命令输出这三项，`--json` 供 agent 读取后接续工作，不依赖手写的变更状态记录。
-
 ## 铁律
 
 - **只读**。不写变更目录，不运行写入 git 引用、索引与工作区的命令。门禁脚本计算实现指纹时向 git 对象库写入不可达对象，与门禁脚本的其他子命令相同，由 `git gc` 回收。
@@ -16,7 +14,6 @@ description: OpenSpec 进度视图：只读当前项目的 openspec/，为每个
 - **判定规则不在本 skill 中**。分级行、`Gate-Verdict` 行、签字行、切片证据、双轴评审与 verify 报告的指纹和结论字段，以及变更状态文件 `change-state.json` 的读取规则只在门禁脚本 `implementation-gate.mjs` 中实现，本 skill 只读 `facts` 子命令的 JSON。唯一例外是「做什么」列：直接读 `proposal.md` 的一句话摘要，只用于显示，不参与推导。
 - **verify 结论由门禁脚本读取，本 skill 不解析报告**。报告的 `Verify-Verdict` 为 `FAIL` 或 `Critical-Count` 大于 0 时，门禁 `archive` 有 `verify 报告：` 开头的阻断项，规则为 R10；报告有结论字段并且到了 R11 时，下一步为 `/opsx:archive <name>`。没有结论字段的旧报告，下一步仍写「先确认 `verification.md` 没有 CRITICAL」，由用户或 agent 打开报告确认。
 - **不放行任何门禁**。apply 前的签字校验仍按 `../openspec-technical-review/shared/apply-gate-check.md` 执行，归档前的阻断仍由 `/opsx:archive` 判断。
-
 ## 脚本
 
 `<PROGRESS>` = `<SKILL_DIR>/scripts/progress.mjs`（`<SKILL_DIR>` 为本 SKILL.md 所在目录）；读不到时用 Glob 搜 `**/openspec-change-progress/scripts/progress.mjs`。运行需 Node.js ≥ 16 与 openspec CLI，不需要 `npm install`。
@@ -36,13 +33,11 @@ node <PROGRESS> [--json] [--gate <path>]   # 在项目目录中运行
 | `2` | 参数错误、openspec CLI 无法运行、找不到项目的 `openspec/`、找不到门禁脚本、门禁来源无法核验、托管配置无法读取或解析（含 `trustedSkillRoots` 不是绝对路径数组），或门禁脚本不支持 `facts`。原样告诉用户原因 |
 
 每个活跃变更约 1 秒（`openspec status` 与门禁 `facts` 各一次），按需运行一次，不轮询。
-
 ## 何时运行
 
 - 会话开始时，用户问「现在有哪些变更、做到哪了」。
 - 接续一个变更前：先运行本视图确认阶段与卡点，再运行它给出的下一步命令。
 - 不在 propose、apply、quality、verify、archive 的流程中自动运行，不属于任何卡点。
-
 ## 如何阅读输出
 
 默认输出 Markdown 表格，列为变更、做什么、分级、变更状态、阶段、任务、待决定、卡点、下一步。卡点只写第一条，多于一条时附「（共 N 条）」。表格下方列出各变更的告警，再在「变更状态：」下列出暂缓变更的原因与时间、状态无法核验的变更与原因（原因按普通文本显示，转义换行、控制字符与表格分隔符）；两个以上未暂缓的变更已开始实现时输出一行「提示：」；最后一行写已归档变更数与最近一个。原样显示给用户，不改写。
@@ -68,7 +63,6 @@ node <PROGRESS> [--json] [--gate <path>]   # 在项目目录中运行
 - `archived` 只有 `name` 与 `date`（目录名不是 `YYYY-MM-DD-<名称>` 时 `date` 为 `null`）。已归档变更不运行门禁：归档后的提交会让切片证据过期，在已归档变更上运行门禁只会得到假阻断项。
 - `next` 是建议，不是指令。签字、变更终点、risk accepted 等只能由用户决定的动作，下一步只写「人工……」，agent 不代做。
 - 已归档变更交付了什么，看完成清单（skill `openspec-change-recap`，`/opsx:recap`），本视图不汇总。
-
 ## 不负责
 
 - HTML 页面、常驻服务、自动刷新、团队共享、推送云舟。

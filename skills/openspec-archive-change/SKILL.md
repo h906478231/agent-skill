@@ -111,16 +111,7 @@ Archive a completed change in the experimental workflow.
 
 **Output On Success**
 
-```
-## Archive Complete
-
-**Change:** <change-name>
-**Schema:** <schema-name>
-**Archived to:** the archive path derived from `planningHome.changesDir`/YYYY-MM-DD-<name>/
-**Specs:** ✓ Synced to main specs (or "No delta specs", "不需同步（specs_mode: local）", or "Sync skipped")
-
-All artifacts complete. All tasks complete.
-```
+报告变更名、schema、归档路径、主规格同步结果和未闭环事项。
 
 **归档前置校验（本仓自加，非上游原文）**
 

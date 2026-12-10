@@ -3,7 +3,6 @@
 > 状态路由由 coordinator 与 workflow 内置判定：本表与下图是能力地图，不是必跑顺序。L2/L3 检查决策充分性，不强制重复 grill；有待查事实才 explore，无阻断未知直接 propose/update。恢复时复核实际产物和批准版本，不从头覆盖。
 >
 > **按需环节**（表中标「按需」者：Grill 访谈、讨论回流、事实预调研、变更总览、完成清单、讲解视频）只在触发条件命中时运行，不进入每次变更的默认路径。变更总览在字段或规则条件较多的变更（L2/L3）推荐生成；未生成时 Verify 直接核对 `review-summary.md` 的条件清单，不阻断。完成清单由 archive 归档后生成；`/opsx:recap` 只在补生成、重新生成或查看跨变更总表时运行，不阻断归档。
-
 ## 各阶段职责与产物
 
 | 阶段 | 入口                               | 做什么 | 产物 | 是否改代码 |
@@ -27,7 +26,6 @@
 | 完成清单（按需） | `/opsx:recap` | 为已归档变更补生成或重新生成完成清单，按新增、修改、删除、修复、没做与遗留列出事项，以实际结果为准；由一个子 agent 生成，主会话只接收结论；不带参数时由脚本按主题打印跨变更总表，不写文件（规则见 `../../openspec-change-recap/SKILL.md`） | `changes/archive/<name>/recap.md`（派生视图）；跨变更总表只打印 | 否 |
 | 托管（按需，签字之后） | `/opsx:autopilot <变更名>`（`--cancel` 撤回） | 签字后（或分级不需要编码前评审时）把变更交给本机调度脚本，按进度规则依次运行 apply、quality、verify、archive；提问、告警与出口动作（提交与合并、推送）经飞书决策卡片由用户决定，签字仍在会话中手写（规则见 `../../openspec-autopilot/SKILL.md`） | `decisions/autopilot.json` + `decisions/D-<编号>.json`（托管记录与托管决策，随变更归档） | 是（由各阶段 skill 修改） |
 | 讲解视频（按需，不进默认流程） | `/opsx:video`                    | 为含变更模型的变更选一个主题编写分镜，人工签署后渲染配音与中文字幕；不属于任何卡点或归档检查（规则见 `../../openspec-explainer-video/SKILL.md`） | `video/storyboard.md` + `video/explainer.srt`；`video/media/` 不进 git | 否 |
-
 ## 各阶段的输入与新会话
 
 各阶段从文件读取输入时，可以在新会话中开始，不必在上一阶段的会话中继续。新会话不带上一阶段读过的文件与工具输出，上下文更小。下表的「能」只表示换会话不丢信息，在同一会话中连续执行也可以。「推荐」表示 apply 完成后在新会话中开始：apply 的会话带着实现过程读过的代码与工具输出，quality 与 verify 只需要文件中的结果，新会话上下文更小，也不带实现过程中形成的判断。新会话中先运行 `/opsx:progress`，确认变更名与当前阶段。推荐不是强制，在同一会话中继续也可以。
@@ -47,7 +45,6 @@
 | autopilot | 进度视图（`progress.mjs --json`）、`decisions/`、`review-summary.md`（启用技术评审时，由进度规则读取） | `decisions/`；各阶段的产出由对应阶段的 skill 写入 | 能。写明变更名；签字须已在会话中完成 |
 | overview | 全部产物（由子 agent 读取，主会话只接收结论） | `overview.md`、`overview.html`（有变更模型时） | 能 |
 | recap | 归档目录中的全部产物（由子 agent 读取，主会话只接收结论）；不带参数时只读取各完成清单的头部 | `recap.md`（带变更名时） | 能。写明变更名 |
-
 ## 同一检出只实现一个变更
 
 同一个检出（仓库目录）中，同一时间只有一个变更处于 apply 到 archive 之间：先把一个变更做到归档，再开始另一个变更的 apply。
@@ -57,7 +54,6 @@
 - **检测**：`/opsx:progress` 发现两个以上变更已开始实现时输出提示，不阻断任何命令。已开始实现指阶段为 quality、verify、archive，或阶段为 apply 并且已有勾选任务。阶段为 apply、没有勾选任务的变更不计入（L0 与 MVP 变更 propose 后直接进入 apply 阶段），所以已开始改代码、还没勾选任务的变更检测不到。apply 不做这项检查。
 - **暂缓的历史变更**：用 `/opsx:autopilot <变更名> --pause <原因>` 暂缓的变更仍列在 `implementing` 中（保留历史事实），`/opsx:progress` 的提示不再统计它，托管入口也不因它拒绝其他变更。暂缓只改变基于阶段推导的占用判断，不隔离代码；它的托管批次、运行锁与未完成核对仍阻止其他变更进入托管。签字与门禁要求不变。
 - **要并行实现时**：用 `git worktree add` 给第二个变更单独的检出，从 propose 到 archive 都在工作树中运行。`openspec/` 被 git 忽略时，archive 按 `../../openspec-archive-change/shared/worktree-copy-back.md` 把归档目录与未被 git 跟踪的主规格复制回主检出，复制前后核对。2026-11-30 至 12-01 有 4 个变更按这个做法完成。不用 openspec 的 store 模式。
-
 ## 全景流程图
 
 ```
@@ -138,18 +134,15 @@ OpenSpec Archive → 归档前置阻断（`implementation-gate.mjs archive`）�
   /opsx:video   → video/storyboard.md（人工签署）→ 渲染讲解视频（需要变更模型）
   /opsx:progress → 终端表格或 --json（活跃变更的阶段、卡点与下一步命令；只读，不写产物）
 ```
-
 ## 产物检查卡点
 
 - **两项检查、同一套处理口径**：STE 检查（`../../openspec-ste/scripts/ste-lint.mjs check`）与变更模型检查（`../../openspec-change-overview/scripts/change-model.mjs check`）在 propose / update / apply / verify 四个卡点依次运行，退出码处理只以 `../../openspec-ste/shared/gate-check.md` 为准，本文不复制。
 - **找不到脚本**：各卡点输出「已跳过 + 原因」后按卡点规则继续，不得静默跳过。
 - **对话回复**：STE 规则对回复的约束见 `../../openspec-ste/shared/reply-rules.md`；只有 Claude Code 能用 Stop hook 阻断，需手动注册（`../../openspec-ste/SKILL.md`「对话回复检查」）。
-
 ## 实现阶段证据与双轴评审的边界
 
 - **不追溯**：切片证据与双轴评审只对按新规则创建的变更生效（`tasks.md` 切片声明了 `Evidence:`，或已生成双轴评审产物；双轴评审还包括 `overview.md` 分级行为 MVP、L2、L3 的变更，分级行晚于双轴评审引入）；历史变更与历史 archive 不补造证据、不补跑双轴，校验脚本返回「不适用」及理由。
 - **不外发**：Apply / Quality / Verify / Archive 的证据与评审动作都只在本地读写变更目录，**不自动执行 git push、创建 PR、部署、发布或云舟等外部任务回写**；这些动作需用户另行授权。托管时另行授权的方式是出口动作的决策卡片（`../../openspec-autopilot/SKILL.md`）。
-
 ## 核心原则
 
 - **需求未明确，不分析性能；方案未确定，不开始编码。**

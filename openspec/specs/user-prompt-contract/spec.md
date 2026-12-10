@@ -7,7 +7,7 @@
 
 ### Requirement: 签署字段停驻时 SHALL 输出手写操作卡
 
-当流程停在 4 处签署字段等待用户填写时，agent SHALL 在对话回复中输出手写操作卡。4 处签署字段为：`review-summary.md` 的 `Technical Review Approved`、`tasks.md` 的 `## 变更终点`、`evidence/slice-<id>.md` 待环境补测的 `确认人`、`video/storyboard.md` 的 `Storyboard Approved`。
+当未启用 `.opsx/state.json` 的旧变更停在 4 处签署字段，或任意变更（含受管变更）停在 `tasks.md` 的**变更终点**、`video/storyboard.md` 的 `Storyboard Approved` 及 `evidence/slice-<id>.md` **待环境补测**确认人时，agent SHALL 输出 4 行**手写操作卡**。当已启用 `.opsx/state.json` 的受管变更停在技术评审人工批准时，agent SHALL 输出单行终端操作提示（`请在终端运行：opsx approve <变更名>`），不再要求用户手工打开 `review-summary.md` 填写签字行。
 
 - 手写操作卡格式与候选值取法 SHALL 以 `skills/openspec-technical-review/shared/user-prompt-contract.md` 为唯一事实源。
 - 手写操作卡 SHALL 只在对话回复中输出，不写入任何变更产物文件。
@@ -18,8 +18,20 @@
   4. 下一步命令：`保存文件后运行：<下一条命令>`。
 - 技术评审签字行的手写操作卡 SHALL 不输出以 `Technical Review Approved:` 独立成行的示例，把替换说明写在同一句行内文字中。
 
-#### Scenario: 技术评审停在人工签字
-- **WHEN** 技术评审裁决为 `READY_FOR_HUMAN_APPROVAL` 并停在人工确认门禁
+#### Scenario: 受管变更停在技术评审人工批准
+- **WHEN** 变更存在 `.opsx/state.json` 且技术评审裁决为 `READY_FOR_HUMAN_APPROVAL`
+- **THEN** 对话输出单行终端命令提示 `opsx approve <变更名>`，不输出修改 `review-summary.md` 的**手写操作卡**
+
+#### Scenario: 受管变更停在变更终点仍输出手写操作卡
+- **WHEN** 变更存在 `.opsx/state.json` 且在质量评审、验证或归档阶段停在**变更终点**声明
+- **THEN** 对话继续按 4 行格式输出修改 `tasks.md` 的**手写操作卡**，不提示运行不存在的 `opsx set-head`
+
+#### Scenario: 旧变更或分镜签署仍输出手写操作卡
+- **WHEN** 变更不存在 `.opsx/state.json` 停在技术评审签字，或任意变更停在 `video/storyboard.md` 未签署状态
+- **THEN** 对话仍按 4 行格式输出**手写操作卡**
+
+#### Scenario: 旧变更的技术评审停在人工签字
+- **WHEN** 旧变更的技术评审裁决为 `READY_FOR_HUMAN_APPROVAL` 并停在人工确认门禁
 - **THEN** 对话输出手写操作卡，首行为 `【需你亲自修改文件，聊天回复无效】`
 - **AND** 写出 `review-summary.md` 路径、预读的用户名与保存后运行 `/opsx:apply <变更名>`，且不含独立成行的 `Technical Review Approved:` 示例
 

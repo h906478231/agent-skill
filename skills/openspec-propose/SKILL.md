@@ -113,28 +113,11 @@ When ready to implement, run /opsx:apply（本仓自加：先按下文 Output �
 
 **Output**
 
-After completing all artifacts, summarize:
-- Change name and location
-- List of artifacts created with brief descriptions
-- What's ready: "All artifacts created! Ready for implementation."
-- Prompt: "Run `/opsx:apply` or ask me to implement to start working on the tasks."
-- **门禁提示（本仓自加，非上游原文）**：在 Prompt 之前先给出下一步，按 `../openspec-technical-review/shared/gate-levels.md` 的行为增量判据判定等级（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-technical-review/shared/gate-levels.md`）：「L1–L3，或 MVP 且命中升级信号 → 先 `/opsx:review`，人工签字后再 `/opsx:apply`；L0，或 MVP 且未命中信号 → 可直接 `/opsx:apply`，分级行已写入 `overview.md`。」缺 `review-summary.md` 时 apply 按设计放行，这条提示是 apply 之前唯一的门禁提醒，不得省略。
-- **写入分级行（本仓自加，非上游原文）**：判定为 L0，或 MVP 且未命中升级信号时，输出总结前在 `<changeRoot>/overview.md` 开头写分级行，不只给出提示。这类变更不运行 `/opsx:review`，没有其他环节写这一行。写法见 `gate-levels.md`「分级决策责任」，判定人写 `/opsx:propose（agent）`，依据写豁免理由或未命中信号的理由。
-  - 没有 `overview.md` 时，创建只含文件头与分级行的最小文件，格式见 `../openspec-change-overview/SKILL.md`（相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/SKILL.md`）。
-  - 已有分级行，并且写的不是「未判定」时，保留原行。写「未判定」或没有分级行时，写入本次判定。
-  - 总结中原样写出这一行，并告诉用户：不同意判定时改这一行，或运行 `/opsx:review` 重新判定。
-  - L1–L3，或 MVP 且命中信号时不写：`/opsx:review` 汇总时写入分级行。
-  - 归档门禁按这一行判定双轴评审是否必需：MVP 必需，L0 只推荐（`../openspec-technical-review/shared/implementation-gate-check.md`）。
+报告变更、各产物及下一步。**门禁提示（本仓自加）**按 `../openspec-technical-review/shared/gate-levels.md` 判断等级和升级信号。L1–L3 或命中信号的 MVP 先评审和签字。**写入分级行（本仓自加）**。L0 或豁免的 MVP 把分级与原因写入 `overview.md` 并继续 apply，已有有效分级保持原样。
 
 **Artifact Creation Guidelines**
 
-- Follow the `instruction` field from `openspec instructions` for each artifact type
-- The schema defines what each artifact should contain - follow it
-- Read dependency artifacts for context before creating new ones
-- Use `template` as the structure for your output file - fill in its sections
-- **IMPORTANT**: `context` and `rules` are constraints for YOU, not content for the file
-  - Do NOT copy `<context>`, `<rules>`, `<project_context>` blocks into the artifact
-  - These guide what you write, but should never appear in the output
+按 schema 指令和依赖产物写作。核对需求、设计与测试的对应关系。任务按 `shared/task-slicing.md` 切片。
 
 **Guardrails**
 - Create ALL artifacts needed for implementation (as defined by schema's `apply.requires`)

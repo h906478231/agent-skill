@@ -134,22 +134,30 @@ test('完整方案合并基础维度与信号维度，跳过的理由与沿用�
   assert.match(light.summaryPrompt, /标注「未纳入」：architecture, concurrency, performance/)
 })
 
-test('按重走文档的调用示例执行，保留本轮已确认的评审范围', async () => {
-  const skill = await readFile(new URL('../skills/openspec-technical-review/SKILL.md', import.meta.url), 'utf8')
-  const documented = title => {
-    const line = skill.split('\n').find(line => line.startsWith(`- **${title}**：Workflow `))
-    const example = line?.match(/`([^`]+)`/)?.[1]
-    assert.ok(example, `缺少${title}的 Workflow 示例`)
-    return JSON.parse(example)
-  }
-  const full = await run(documented('全量重走'))
-  const incremental = await run(documented('增量重走'))
+test('全量及增量重走保留本轮已确认的评审范围', async () => {
+  const scope = { change: 'demo', level: 'L2', addRoles: ['concurrency'], skipRoles: { database: '无数据库变更' } }
+  const full = await run(scope)
+  const incremental = await run({ ...scope, roles: ['security'] })
   assert.deepEqual(full.reviewed, ['architecture', 'concurrency', 'performance', 'security'])
   assert.deepEqual(full.result.reuse, [])
   assert.deepEqual(incremental.reviewed, ['security'])
   assert.deepEqual(incremental.result.reuse, ['architecture', 'concurrency', 'performance'])
   assert.deepEqual(full.result.skipped.map(({ key }) => key), ['database'])
   assert.deepEqual(incremental.result.skipped, full.result.skipped)
+})
+
+test('受管汇总交由 CLI 渲染并携带分发前快照，旧入口保留', async () => {
+  const fixed = JSON.stringify({ directory: { path: 'fixed' }, taskContent: 'd'.repeat(64) })
+  const { summaryPrompt, reviewPrompts, prompts } = await run({ change: 'demo', level: 'L1' }, {
+    capture: { managed: true, writeSnapshot: fixed },
+  })
+  assert.match(prompts['capture-input'], /publication-context[^\n]*baselineSequence/)
+  assert.match(reviewPrompts[0], /Markdown 由发布命令生成/)
+  assert.match(summaryPrompt, /opsx\.mjs review-publish demo/)
+  assert.match(summaryPrompt, /baselineSequence 为 4/)
+  assert.ok(summaryPrompt.includes(fixed))
+  assert.match(summaryPrompt, /opsx approve demo/)
+  assert.doesNotMatch(summaryPrompt, /review-write\.mjs publish|Technical Review Approved:/)
 })
 
 test('不允许跳过信号映射维度、给出空理由或跳过全部维度', async () => {

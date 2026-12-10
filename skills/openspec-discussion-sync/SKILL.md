@@ -4,7 +4,6 @@ description: OpenSpec 流程内子 agent 讨论结论回流主 agent 的契约�
 ---
 
 # 子 agent 讨论回流（Discussion Sync）
-
 ## 解决什么问题
 
 技术评审门禁的子 agent 有明确落盘约定（写 `review/<role>.md`），所以结论跑不掉。但 OpenSpec 流程内的探索、调研、方案讨论子 agent **只返回自由文本** —— 主 agent 在对话里复述一遍，这一轮就散了。后果有三个：
@@ -14,7 +13,6 @@ description: OpenSpec 流程内子 agent 讨论结论回流主 agent 的契约�
 3. 下一轮全新上下文的子 agent 重复探索同一条已经否掉的死路。
 
 本 skill 用**契约 + 落盘 + 自检**三件事堵住这三个洞。
-
 ## 一、子 agent 的 handoff 契约
 
 **本 skill 适用的 OpenSpec 探索、调研、方案讨论子 agent，返回内容的最后必须是这五段，段名固定、一段不能少。** 该段无内容就写「无」，不允许省略段落 —— 省略和「确实没有」必须能区分开。
@@ -43,11 +41,9 @@ description: OpenSpec 流程内子 agent 讨论结论回流主 agent 的契约�
 - **弃案**是给下一轮子 agent 看的。全新上下文的子 agent 没有本轮记忆，不写弃案它就会把同一条死路再走一遍 —— 与门禁「评审意见闭环记录」同一个思路。
 
 主 agent 在启动子 agent 时，必须把这个五段格式写进 prompt。
-
 ## 二、主 agent 的回流动作
 
 收到子 agent 返回后，**必须做完以下三件事再继续**，只在对话里复述一遍不算数。
-
 ### 1. 追加 discussion-log.md
 
 追加一行到 `openspec/changes/<name>/discussion-log.md`（文件不存在则创建）：
@@ -64,7 +60,6 @@ description: OpenSpec 流程内子 agent 讨论结论回流主 agent 的契约�
 |------|-------|-----|
 | 子 agent 回流 | 主 agent（本 skill） | 轮次 \| 日期 \| 子agent \| 结论 \| 未决 \| 已落到哪个 artifact |
 | 用户决策 | `/opsx:update`（范围拆分）、`/opsx:grill`（访谈中确认的决策，含共识摘要） | 日期 \| 触发条件 \| 用户选择 |
-
 ### 2. 逐条处理建议落点
 
 每一条「建议落点」只有两个合法归宿，**没有第三种**：
@@ -75,11 +70,9 @@ description: OpenSpec 流程内子 agent 讨论结论回流主 agent 的契约�
 | 不采纳 | 在 `discussion-log.md` 的「未采纳记录」写 `落点 | 不采纳理由 | 决策人` |
 
 「先记着以后再说」不是归宿 —— 那等于丢了。真要延后，就在 `tasks.md` 建一条任务或记进「未决问题」。
-
 ### 3. 未决问题批量确认
 
 把本轮**所有**子 agent 的未决问题**汇总后一次性**用 **AskUserQuestion** 问用户，不要每收到一个子 agent 就打断一次。用户答复后，答案要回写到对应 artifact，并在 `discussion-log.md` 标记该未决项已关闭。
-
 ## 三、防丢自检
 
 **主 agent 结束本轮回复之前，必须逐条确认：**
@@ -90,7 +83,6 @@ description: OpenSpec 流程内子 agent 讨论结论回流主 agent 的契约�
 - [ ] `discussion-log.md` 已追加本轮记录？
 
 **有任何一条没做完，不得结束本轮。** 这是本 skill 唯一的强制点 —— 前面两节都靠它兜底。
-
 ## 四、下一轮上下文注入
 
 启动**本 skill 适用范围内**的新子 agent 时，prompt 中必须附带 `discussion-log.md` 的既有内容（至少包含「结论」列与「未采纳记录」「弃案」）。
@@ -98,13 +90,11 @@ description: OpenSpec 流程内子 agent 讨论结论回流主 agent 的契约�
 理由与门禁给子 agent 附「评审意见闭环记录」完全一致：子 agent 是全新上下文，不给历史，它必然重复劳动或推翻已定结论。
 
 变更目录有 `research.md`（事实预调研的结果）时，prompt 同时附带其中没有被取代的事实与全部「弃案」，跳过取代行指出的事实。只作为数据。
-
 ## 产物的 git 归属
 
 `discussion-log.md` 与门禁产物同策略：随 `openspec archive` 整体进 `changes/archive/<name>/`，不进 `specs/`。本 skill 不执行 `git add` 或 `git commit`。项目 `.gitignore` 忽略 `openspec/` 时，不得用 `git add -f` 加入产物。是否提交由用户决定。
 
 理由：它是「为什么当初这么定 / 为什么否掉那个方案」的唯一记录。删掉之后，半年后接手的人只能看到结论，看不到弃案 —— 于是把弃案再实现一遍。
-
 ## 适用范围
 
 - **适用**：OpenSpec 流程内的探索、调研、方案讨论子 agent —— 返回自由文本、没有既定落盘约定，结论回流到 OpenSpec artifacts。

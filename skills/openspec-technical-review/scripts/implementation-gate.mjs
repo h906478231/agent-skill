@@ -50,7 +50,9 @@ import { createHash, randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { clean, escapeRegExp, findLineField, GIT_TREE_FINGERPRINT, readVerifyFields } from './verify-report-fields.mjs'
+import { clean, escapeRegExp, findLineField, GIT_TREE_FINGERPRINT, locateSection, parseTables, readVerifyFields, section, SLICE_HEADING, withoutSection } from './verify-report-fields.mjs'
+import { CODE_TIERS, readOpsxState, reportCommitted } from './lib/opsx-state.mjs'
+import { hasClosureLocation, readActionCategory } from './lib/render-markdown.mjs'
 
 /** 同目录下技术评审写入与受管批准单一核对入口。 */
 const REVIEW_WRITE_SCRIPT = fileURLToPath(new URL('./review-write.mjs', import.meta.url))
@@ -151,7 +153,6 @@ const FINDING_ID = /^[A-Z]+-\d+$/
  * 测试名形式的闭环依据：`类名.方法名` 或 `类名#方法名`（如 `OrderTest.createsOrder`）。
  * 排除源文件与文档扩展名：`OrderService.java`、`README.md` 是文件名，没有指到具体行。
  */
-const TEST_NAME = /\b[A-Z][\w$]*[.#](?!(?:java|kt|kts|groovy|scala|js|mjs|cjs|jsx|ts|tsx|vue|py|go|rb|php|cs|swift|rs|c|cc|cpp|h|hpp|sql|sh|md|txt|json|ya?ml|xml|html|css|properties|gradle)\b)[a-z_$][\w$]*\b/
 
 /** 参数或环境错误：以退出码 2 结束，与「校验不通过」区分。 */
 class GateError extends Error {}
@@ -699,9 +700,13 @@ function classifyChanges(repo, from, to) {
 function readChangeLedger(changeRoot) {
   const rows = []
   const issues = []
-  for (const row of parseTables(section(readTasks(changeRoot), CHANGE_LEDGER_TITLE))) {
+  const state = readOpsxState(changeRoot)
+  const entries = state ? (state.codeUpdates ?? []).map(row => ({
+    编号: String(row.sequence), 文件: row.files, 档位: CODE_TIERS[row.tier], 登记指纹: row.fingerprint,
+  })) : parseTables(section(readTasks(changeRoot), CHANGE_LEDGER_TITLE))
+  for (const row of entries) {
     const id = clean(row['编号'] || '')
-    const files = splitFiles(row['文件'] || '')
+    const files = Array.isArray(row['文件']) ? row['文件'] : splitFiles(row['文件'] || '')
     if (!id && !files.length) continue
     const tier = clean(row['档位'] || '')
     const fingerprint = clean(row['登记指纹'] || '')
@@ -782,9 +787,15 @@ function classifyCommand(repo, changeRoot, from, to) {
   const result = classifyChanges(repo, from, to)
   if (!result) throw new GateError(`tree 对象不存在（可能已被 git gc 回收），无法比较 ${from} → ${to}`)
   const ledger = matchLedger(repo, changeRoot, result.other, to)
+  const rows = readChangeLedger(changeRoot).rows
+  const unrecordedComments = result.commentOnly.filter(file => !rows.some(row => {
+    if (!row.files.includes(file)) return false
+    const changed = changedFiles(repo, row.fingerprint, to)
+    return changed && !changed.includes(file)
+  }))
   // unregistered 保持文件名列表，与 other 同形；只有「未登记」以外的原因写入 issues，没有登记行的文件不重复报出。
   const reasons = ledger.unregistered.filter(item => item.reason !== NOT_REGISTERED).map(item => `${item.file} 不算登记：${item.reason}`)
-  return { from, to, ...result, registered: ledger.registered, unregistered: ledger.unregistered.map(item => item.file),
+  return { from, to, ...result, unrecordedComments, testOnly: result.other.filter(isTestPath), registered: ledger.registered, unregistered: ledger.unregistered.map(item => item.file),
     issues: [...ledger.issues, ...reasons] }
 }
 
@@ -858,53 +869,6 @@ function readField(text, key, missing = '') {
   return match ? clean(match[1]) : missing
 }
 
-/**
- * 定位 `## 标题` 区块（标题按包含匹配），到下一个一、二级标题为止。
- * @returns {{ start: number, end: number, lines: string[] }|null} start 为标题行，end 为区块后的首行（不含）。
- */
-function locateSection(text, title) {
-  const lines = text.split(/\r?\n/)
-  const start = lines.findIndex(line => /^##\s/.test(line) && line.includes(title))
-  if (start < 0) return null
-  const end = lines.findIndex((line, i) => i > start && /^#{1,2}\s/.test(line))
-  return { start, end: end < 0 ? lines.length : end, lines }
-}
-
-/** 取 `## 标题` 区块正文；不存在返回空串。 */
-function section(text, title) {
-  const found = locateSection(text, title)
-  return found ? found.lines.slice(found.start + 1, found.end).join('\n') : ''
-}
-
-/** 删除 `## 标题` 区块（含标题行），返回其余正文。 */
-function withoutSection(text, title) {
-  const found = locateSection(text, title)
-  return found ? [...found.lines.slice(0, found.start), ...found.lines.slice(found.end)].join('\n') : text
-}
-
-const isTableRow = line => /^\s*\|.*\|\s*$/.test(line)
-
-/** 拆分表格行；`\|` 视为单元格内的竖线而非分隔符。 */
-const tableCells = line => line.trim().replace(/^\||\|$/g, '').replace(/\\\|/g, '\u0000')
-  .split('|').map(cell => clean(cell.replace(/\u0000/g, '|')))
-
-/** 解析文本中的全部 Markdown 表格，返回以表头为键的行对象数组。 */
-function parseTables(text) {
-  const rows = []
-  const lines = text.split(/\r?\n/)
-  for (let i = 0; i + 1 < lines.length; i += 1) {
-    if (!isTableRow(lines[i]) || !/^\s*\|?\s*:?-{2,}/.test(lines[i + 1])) continue
-    const header = tableCells(lines[i])
-    let j = i + 2
-    for (; j < lines.length && isTableRow(lines[j]); j += 1) {
-      const values = tableCells(lines[j])
-      rows.push(Object.fromEntries(header.map((key, k) => [key, values[k] || ''])))
-    }
-    i = j - 1
-  }
-  return rows
-}
-
 /** 读取「## 评审基线」区块中的身份字段（含可缺省字段，缺省为空串）。 */
 function readBaseline(text, missing = '') {
   const block = section(text, '评审基线')
@@ -913,7 +877,8 @@ function readBaseline(text, missing = '') {
 
 /** 双轴报告的 Findings 行。台账与上轮闭环验证也包含相同的 ID，须先排除。 */
 function readFindingRows(text) {
-  return parseTables(withoutSection(withoutSection(text, LEDGER_TITLE), CLOSURE_TITLE))
+  const body = [LEDGER_TITLE, CLOSURE_TITLE, '处理记录', '规格覆盖矩阵', '设计偏离清单'].reduce(withoutSection, text)
+  return parseTables(body)
     .filter(row => FINDING_ID.test(row.ID || ''))
 }
 
@@ -946,7 +911,7 @@ function checkRulesV2(file, text, findings) {
     const closure = clean(row['闭环依据'] || '')
     if (status === 'closed') {
       // closed 必须指到落地位置；risk-accepted / false-positive 写留痕位置即可（gate-policy.md 第 4 节）。
-      if (!LOCATION.test(closure) && !TEST_NAME.test(closure)) {
+      if (!hasClosureLocation(closure)) {
         issues.push(`${file} 台账 ${row.ID} 状态为 closed，但闭环依据不是 文件:行号 或测试名（如 OrderTest.createsOrder）`)
       }
     } else if (CLOSED_STATUSES.includes(status)) {
@@ -1089,6 +1054,7 @@ function checkReview(changeRoot, { required = false, currentFingerprint = null, 
   const issues = []
   const warnings = []
   const baselines = []
+  const publication = readOpsxState(changeRoot)?.qualityReview
 
   const axes = AXES.map(axis => {
     const text = readText(changeRoot, axis.file)
@@ -1096,6 +1062,7 @@ function checkReview(changeRoot, { required = false, currentFingerprint = null, 
       issues.push(`缺少原始报告 ${axis.file}`)
       return { axis: axis.name, file: axis.file, exists: false, verdict: '', findings: 0, openBlockers: [] }
     }
+    if (!reportCommitted(text, publication?.reports?.[axis.file])) issues.push(`${axis.file} 发布未提交，请重放质量评审发布`)
     const axisBaseline = readBaseline(text)
     baselines.push([axis.file, axisBaseline])
     const rulesVersion = axisBaseline['Rules Version']
@@ -1103,6 +1070,10 @@ function checkReview(changeRoot, { required = false, currentFingerprint = null, 
     for (const row of findings) {
       if (!row.ID.startsWith(`${axis.prefix}-`)) issues.push(`${axis.file} 的 finding ${row.ID} 前缀与评审轴不符，应为 ${axis.prefix}-`)
       if (!LOCATION.test(row['位置'] || '')) issues.push(`${axis.file} 的 finding ${row.ID} 位置无法定位，须写成 文件:行号`)
+      const advice = clean(row['建议修复'] || '')
+      if (axis.prefix === 'SPEC' && /^(?:\[分类|\[根因)/.test(advice) && !readActionCategory(advice)) {
+        issues.push(`${axis.file} 的 finding ${row.ID} 动作类别无法识别`)
+      }
     }
     if (rulesVersion === RULES_VERSION) issues.push(...checkRulesV2(axis.file, text, findings))
     const openBlockers = findings.filter(isOpenBlocker).map(row => row.ID)
@@ -1122,6 +1093,7 @@ function checkReview(changeRoot, { required = false, currentFingerprint = null, 
   if (summary === null) {
     issues.push(`缺少汇总报告 ${SUMMARY_FILE}`)
   } else {
+    if (!reportCommitted(summary, publication?.reports?.[SUMMARY_FILE])) issues.push(`${SUMMARY_FILE} 发布未提交，请重放质量评审发布`)
     baselines.push([SUMMARY_FILE, readBaseline(summary)])
     for (const axis of AXES) {
       if (!summary.includes(axis.file)) issues.push(`汇总报告未引用原始报告 ${axis.file}`)
@@ -1205,7 +1177,7 @@ function readSlices(tasks) {
   const slices = []
   let current = null
   for (const line of tasks.split(/\r?\n/)) {
-    const heading = line.match(/^##\s+Slice\s+([\w.-]+)\s*[:：]\s*(.*)$/i)
+    const heading = SLICE_HEADING.exec(line)
     if (heading) {
       current = { id: heading[1], title: heading[2].trim(), seam: '', evidenceRef: '', environment: '', done: 0, total: 0 }
       slices.push(current)
@@ -1415,6 +1387,7 @@ function checkSlice(repo, changeRoot, slice, currentFingerprint) {
 
   const { fields, missing, failures } = inspectEvidence(repo, text, slice.id)
   view.fingerprint = fields.Fingerprint
+  view.recordedAt = fields['Recorded At']
   const problems = []
   const notices = []
   if (missing.length) {
@@ -1613,8 +1586,10 @@ function checkArchive(repo, changeRoot, currentFingerprint, head = null) {
     notes.push(evidence.reason)
   }
   // 与 facts.verification 调用同一个读取函数（design D3），没有 verification.md 时不加阻断项，也不写说明（design D4）。
-  const verify = readVerifyVerdict(readText(changeRoot, 'verification.md'))
+  const verifyBody = readText(changeRoot, 'verification.md')
+  const verify = readVerifyVerdict(verifyBody)
   blockers.push(...verify.blockers)
+  if (!reportCommitted(verifyBody, readOpsxState(changeRoot)?.verification)) blockers.push('verify 报告发布未提交，请重放验证发布')
   if (verify.legacy) notes.push(LEGACY_VERIFY_NOTE)
   const warnings = [...review.warnings, ...evidence.warnings]
   if (!head) return { ok: blockers.length === 0, blockers, notes, warnings, review, evidence }
@@ -1886,8 +1861,9 @@ function readVerifyVerdict(report) {
  */
 function readVerification(changeRoot, expectedFingerprint) {
   const report = readText(changeRoot, 'verification.md')
-  const { fingerprint } = readVerifyFields(report, VERIFY_VERDICT_KEY, CRITICAL_COUNT_KEY)
-  const { verdict, criticalCount, legacy } = readVerifyVerdict(report)
+  const committed = reportCommitted(report, readOpsxState(changeRoot)?.verification)
+  const { fingerprint } = readVerifyFields(committed ? report : null, VERIFY_VERDICT_KEY, CRITICAL_COUNT_KEY)
+  const { verdict, criticalCount, legacy } = readVerifyVerdict(committed ? report : null)
   // 读不到日期时为 null，按新变更处理：不能确认是旧变更时不免去 verify 报告。
   const created = CREATED_LINE.exec(readText(changeRoot, '.openspec.yaml') || '')?.[1]
   return { exists: report !== null, fingerprint, current: fingerprint === null ? null : fingerprint === expectedFingerprint,
@@ -2356,6 +2332,7 @@ const COMMAND_OPTIONS = {
   fingerprint: ['rev', 'repo'],
   baseline: ['base', 'since', 'repo'],
   classify: ['from', 'to', 'repo'],
+  'check-carried': ['to', 'repo'],
   review: ['repo'],
   evidence: ['repo'],
   archive: ['repo'],
@@ -2446,6 +2423,18 @@ function run(argv) {
     const ok = report.unregistered.length === 0
     return { code: ok ? EXIT.PASS : EXIT.BLOCKED,
       output: `${JSON.stringify({ command, change: path.basename(changeRoot), ok, ...report }, null, 2)}\n` }
+  }
+  if (command === 'check-carried') {
+    const file = CARRIABLE_AXIS.file
+    const body = readText(changeRoot, file)
+    const publication = readOpsxState(changeRoot)?.qualityReview
+    if (!body || !reportCommitted(body, publication?.reports?.[file])) return {
+      code: EXIT.BLOCKED, output: `${JSON.stringify({ issues: [`缺少已发布的沿用报告 ${file}`] })}\n`,
+    }
+    const baseline = readBaseline(body)
+    const { issues } = checkCarried(repo, changeRoot, baseline.Fingerprint, options.to)
+    issues.push(...checkRulesV2(file, body, readFindingRows(body)))
+    return { code: issues.length ? EXIT.BLOCKED : EXIT.PASS, output: `${JSON.stringify({ issues })}\n` }
   }
 
   const currentFingerprint = computeFingerprint(repo, changeRoot)
