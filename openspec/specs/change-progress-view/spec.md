@@ -23,10 +23,10 @@ The view SHALL check the rules in this order and SHALL use the first rule that m
 | Rule | Condition | Stage | Next |
 |---|---|---|---|
 | R1 | a planning artifact in `applyRequires` is not `done` | `propose` | `/opsx:propose <name>` |
-| R2 | no `review-summary.md`, and `tier` is `L1`, `L2` or `L3`, or `tier` is `null` and `tasks.done` is 0 | `review` | `/opsx:review <name>` |
+| R2 | `preReview.decision` 为 `invalid` 或字段缺失，或 `required` 但无汇总，或非阻断汇总仍须重审，或旧规则要求评审且无汇总 | `review` | 按下文处理原因 |
 | R3 | `gateVerdict` is `BLOCKED` | `review` | `/opsx:update <name>`, then `/opsx:review <name>` |
 | R4 | `review-summary.md` exists and `gateVerdict` is `null` | `review` | check the gate verdict in `review-summary.md` by hand |
-| R5 | `review-summary.md` exists and `approval` is not `signed` | `approval` | review `review/*.md` and sign `review-summary.md` |
+| R5 | `review-summary.md` exists and `approval` is not `signed` | `approval` | 核对报告，受管提示负责人执行 `opsx approve <name>`，非受管提示手写签字 |
 | R6 | `tasks.done` is less than `tasks.total` | `apply` | `/opsx:apply <name>` |
 | R7 | `archive.evidence.issues` is not empty | `apply` | run the slice again and update the evidence |
 | R8 | `archive.review.applicable` is `true`, and `archive.review.verdict` is not `PASSED` or `archive.review.stale` is not `false` | `quality` | `/opsx:quality <name>` |
@@ -34,7 +34,9 @@ The view SHALL check the rules in this order and SHALL use the first rule that m
 | R10 | `archive.ok` is `false` | `verify` | fix the blocker, then `/opsx:verify <name>` |
 | R11 | all other cases | `archive` | `/opsx:archive <name>` when `verification.legacy` is `false`; in all other cases, confirm that `verification.md` has no CRITICAL, then `/opsx:archive <name>` |
 
-The entry SHALL contain the rule ID in `rule`. For R10 the entry SHALL contain `archive.blockers` in `blockers`, including the blockers of the verify verdict. When `tier` is `null` and `tasks.done` is greater than 0, the entry SHALL contain a note that the change has no tier line and is handled as a historical change. `archive.warnings` SHALL be copied to `warnings` and SHALL NOT change the rule. The entry SHALL contain `reviewStale`: `archive.review.stale` when the review applies and that value is `true` or `false`, `false` when the review does not apply, and `null` when the review applies and the gate does not report a boolean `stale`. When `reviewStale` is `null` and R8 matches, the blockers SHALL contain a blocker that asks the user to sync the copy of `openspec-technical-review`.
+`exempt` 只在无汇总且免审依据成立时跳过 R2。`required` 已有汇总时，先检查发布完整性。合法业务阻断含待执行项时走 R3，提示解决业务问题后补跑专项。`needsReview=true` 且非阻断时回 R2。其余按 R3–R5 核对裁决与签字。受管状态缺失或发布中断时 R2 提示恢复，不要求手写签字。缺应有角色报告但汇总声称通过时按 `invalid` 处理。`legacy` 且无汇总时，旧分级 L1–L3 或未分级且未勾选任务时命中 R2。旧 L0、已开工的旧 MVP 与已勾选的无分级历史变更沿用旧路由。尚未开工的旧 MVP 无汇总时先重判，不因名称放行。R2 默认提示 `/opsx:review <name>`；规划不全或免审依据过期时提示 `/opsx:update <name>`，缺字段的旧脚本提示配套同步。R2 不推荐托管。R12 仍按 `legacy-change-archive` 在 R9 前检查。
+
+The entry SHALL contain the rule ID in `rule`. For R10 the entry SHALL contain `archive.blockers` in `blockers`, including the blockers of the verify verdict. When `preReview.decision` is `legacy`, `tier` is `null` and `tasks.done` is greater than 0, the entry SHALL contain a note that the change has no tier line and is handled as a historical change. `archive.warnings` SHALL be copied to `warnings` and SHALL NOT change the rule. The entry SHALL contain `reviewStale`: `archive.review.stale` when the review applies and that value is `true` or `false`, `false` when the review does not apply, and `null` when the review applies and the gate does not report a boolean `stale`. When `reviewStale` is `null` and R8 matches, the blockers SHALL contain a blocker that asks the user to sync the copy of `openspec-technical-review`.
 
 上表 SHALL 先计算原有的阶段、规则和阶段建议。通过文件契约检查的 `paused` 状态 SHALL 不改变阶段、规则、任务、卡点或门禁事实，但最终输出的 `next` SHALL 改为 `node <AUTOPILOT>/autopilot.mjs resume <name>`，其中 `<AUTOPILOT>` 表示已安装托管脚本的目录。若状态为 `unknown`，`next` SHALL 指向修复状态文件，不得推荐 apply 或托管。字段缺失也 SHALL 作为未知状态处理。状态只覆盖下一步的显示，不改变 R1–R11 的匹配顺序。
 
@@ -109,6 +111,38 @@ The entry SHALL contain the rule ID in `rule`. For R10 the entry SHALL contain `
 - **WHEN** 暂缓变更的事实命中 R8
 - **THEN** stage 为 quality，reviewStale 与卡点按原事实输出
 - **AND** next 仍提示先恢复
+
+#### Scenario: 已免审的 L1 允许开工
+- **WHEN** 分级 L1，`preReview.decision` 为 `exempt`，无汇总，规划完成，任务为 0/2
+- **THEN** 跳过 R2，命中 R6，仍遵守暂缓及同检出限制
+
+#### Scenario: 仅业务复核尚未签字
+- **WHEN** 必评且只含业务复核，汇总通过但签字为空
+- **THEN** 命中 R5，不进入 R6
+
+#### Scenario: 免审证据过期
+- **WHEN** L1 的免审依据过期，`preReview.decision` 为 `invalid`
+- **THEN** 命中 R2，列出原因，不提示开工或托管
+
+#### Scenario: 未开工的旧 MVP
+- **WHEN** 旧 MVP 没有汇总且任务为 0/3
+- **THEN** 命中 R2，提示重新判定，不自动按免审处理
+
+#### Scenario: 部分发布的业务阻断
+- **WHEN** 合法的 `BLOCKED` 汇总列出待执行专项，尚无该专项报告
+- **THEN** 命中 R3，提示先解决业务阻断再补跑，不进入 R2 或 R5
+
+#### Scenario: 已登记措辞仍待重新批准
+- **WHEN** 受管变更签字后只改措辞，已登记且判定已核对，无须重审，尚未重新批准
+- **THEN** 命中 R5，提示负责人执行 `opsx approve <name>`，不推荐手改汇总或直接实施
+
+#### Scenario: 正在等待方案重审
+- **WHEN** 已核对新版判定，受管登记为 `design-change`，旧汇总可签字但尚未完成重审
+- **THEN** 命中 R2，提示先重审，不提示直接批准
+
+#### Scenario: 可签字汇总丢失业务报告
+- **WHEN** 受管汇总声称通过，独立业务报告缺失或发布凭据不符
+- **THEN** 命中 R2，列明恢复原因，不能签字或开工
 
 ### Requirement: The progress view SHALL list archived changes without running the gate
 
@@ -196,6 +230,7 @@ When `openspec status` or `facts` fails or does not finish in 60 seconds for one
 - **WHEN** DDD 的状态文件损坏，另一个变更状态符合文件契约
 - **THEN** DDD 仍显示原阶段与状态错误，另一个变更照常显示
 - **AND** 进度视图退出 0，不写文件
+
 ### Requirement: 进度视图 SHALL 显示每个变更做什么
 
 `progress.mjs` SHALL 为每个活跃变更读取 `<changeRoot>/proposal.md`，按以下顺序取摘要，写入条目的 `summary` 字段：

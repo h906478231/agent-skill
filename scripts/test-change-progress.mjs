@@ -467,10 +467,11 @@ test('门禁脚本的用法文本中没有 facts 时退出码 2，不输出任�
  * contract 为 false 时不输出变更状态契约，与 add-change-pause 之前的门禁脚本输出相同。
  * @returns {string} 假门禁的路径。
  */
-function fakeGate(p, { ok, blockers, review = { applicable: false, verdict: null, issues: [] }, contract = true }) {
+function fakeGate(p, { ok, blockers, review = { applicable: false, verdict: null, issues: [] }, contract = true, missingDecision = false }) {
   const fingerprint = `git-tree:${'0'.repeat(40)}`
   const facts = {
     tier: 'L0',
+    ...(!missingDecision && { preReview: { decision: 'legacy', needsReview: false, managed: false } }),
     technicalReview: { exists: false, gateVerdict: null, approval: 'missing' },
     verification: { exists: true, fingerprint, current: true, expectedFingerprint: fingerprint },
     openQuestions: { pending: 0, total: 0 },
@@ -491,6 +492,17 @@ function fakeGate(p, { ok, blockers, review = { applicable: false, verdict: null
   ].join('\n'))
   return file
 }
+
+test('R2：未开工旧 MVP 要重判，旧脚本缺判定时提示同步', t => {
+  const p = project()
+  t.after(p.cleanup)
+  change(p, 'fake', { tier: 'MVP' })
+  assert.equal(viewOf(p).active[0].rule, 'R2')
+  const old = fakeGate(p, { ok: true, blockers: [], missingDecision: true })
+  const [item] = viewOf(p, ['--gate', old]).active
+  assert.equal(item.rule, 'R2')
+  assert.match(item.next, /同步/)
+})
 
 test('R10：门禁 archive 有其他阻断项、前面的规则都不命中时阶段为 verify，卡点原样输出 archive.blockers', t => {
   // R10 兜底门禁以后新增的阻断项：用假门禁输出固定的 facts，让 R1–R9 都不命中、只有 archive.ok 为 false，

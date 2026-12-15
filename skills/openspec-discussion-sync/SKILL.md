@@ -99,5 +99,5 @@ description: OpenSpec 流程内子 agent 讨论结论回流主 agent 的契约�
 
 - **适用**：OpenSpec 流程内的探索、调研、方案讨论子 agent —— 返回自由文本、没有既定落盘约定，结论回流到 OpenSpec artifacts。
 - **不适用**：独立 DDD 建模遵循自身 agent 的回流规则、用户模式与 `ddd-artifact-contract`，不依赖本 skill，不要求 OpenSpec change 或 `discussion-log.md`。
-- **不重复适用**：技术评审门禁的五个角色子 agent 已有 `review/<role>.md` 落盘约定与闭环记录机制，走那套即可，不必再写一份 `discussion-log.md`。
+- **不重复适用**：技术评审门禁的独立业务角色和技术专项 已有 `review/<role>.md` 落盘约定与闭环记录机制，走那套即可，不必再写一份 `discussion-log.md`。
 - **不重复适用**：事实预调研（`openspec-fact-research`，`/opsx:research`）的结果写入变更根目录的 `research.md`，不再写一份 `discussion-log.md`。

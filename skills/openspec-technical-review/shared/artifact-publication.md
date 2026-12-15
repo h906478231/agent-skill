@@ -5,9 +5,9 @@
 
 分发前固定 `review-write.mjs snapshot <changeRoot>` 的完整输出和 `review-write.mjs publication-context <changeRoot>` 的 `baselineSequence`。两者随原始规划文本一起分发。原样传给 `opsx review-publish <change>`，快照过期时按新输入重新评审。
 
-发布 JSON 提供 `expected`、`baselineSequence`、`round`（如 `R1`）、`roles`、`findings` 和可选 `rerun`、`tier`、`conditions`、`closures`。`roles` 为全部纳入维度，`rerun` 为重跑维度，省略时重跑全部纳入维度。维度为 `architecture`、`concurrency`、`performance`、`database`、`security`。
+发布 JSON 提供 `expected`、`baselineSequence`、`round`（如 `R1`）、`roles`、`findings` 和可选 `rerun`、`tier`、`conditions`、`closures`。`roles` 为全部纳入维度，`rerun` 为重跑维度，省略时重跑全部纳入维度。新版传固定 `previous`、L 等级 `tier` 与全部应审 `roles`（五专项中选中的键，需业务时加 `business`）。实跑 `rerun`、有本轮业务阻断依据的 `pendingRoles`、有原报告与逐项 `reuseBasis` 的沿用项互斥且覆盖应审集合。待执行不链接旧报告，补齐前维持阻断；中断须核对原凭据、版本、摘要再重放原请求。
 
-每条 finding 提供 `id, role, severity, feature, location, modules, summary, trigger, impact, recommendation`。技术评审的 `trigger` 以 `[T1]`–`[T4]` 开头，`impact` 以 `[目标 N]`、`[不命中]` 或 `[原有]` 开头。条件提供 `id, role, finding, wording, location, status`。首次上报须为待处理，其他状态退出 1 且保留原产物。落点变化或此前待处理时，提交重新核对的 `landingText`，写入端逐字核对当前落点。
+实跑业务须传非空 `businessCoverage`，每行提供 `rule, scenario, basis, conclusion`，计算项同时提供 `expectedResult, designResult`。主会话核对重要规则无遗漏。业务问题用 `BIZ-`。每条 finding 提供 `id, role, severity, feature, location, modules, summary, trigger, impact, recommendation`。技术评审的 `trigger` 以 `[T1]`–`[T4]` 开头，`impact` 以 `[目标 N]`、`[不命中]` 或 `[原有]` 开头。条件提供 `id, role, finding, wording, location, status`。首次上报须为待处理，其他状态退出 1 且保留原产物。落点变化或此前待处理时，提交重新核对的 `landingText`，写入端逐字核对当前落点。
 
 闭环项提供 `id, role, status, basis, actor, date, source, reason`。接受风险或移到后续变更另写 `pickup`，移到后续变更另写 `destination`。原发现及首次轮次由 CLI 从固定报告取得。
 

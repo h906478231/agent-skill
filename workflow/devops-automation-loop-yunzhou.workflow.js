@@ -29,10 +29,13 @@ const VALID_STATUSES = ['completed', 'needs_decision', 'needs_investigation', 'b
 const MAX_ROUTING_ROUNDS = 6
 const ACTIONS = ['explore', 'grill', 'propose', 'update', 'gate', 'apply', 'quality', 'verify', 'done']
 const NEXT = { explore: 'route', propose: 'route', update: 'route', gate: 'route', apply: 'quality', quality: 'verify', verify: 'done' }
-const REVIEW_ROLES = {
-  L0: [], L1: ['database', 'security'],
-  L2: ['architecture', 'database', 'security', 'performance'],
-  L3: ['architecture', 'concurrency', 'performance', 'database', 'security'],
+const levels = ['L0', 'L1', 'L2', 'L3']
+function validDecision(value, level) {
+  if (!value || value.tier !== level || !Array.isArray(value.roles) || typeof value.business !== 'boolean' ||
+      typeof value.needsReview !== 'boolean' || !/^[a-f0-9]{64}$/.test(value.previous)) return false
+  const hasRoles = value.business || value.roles.length > 0
+  return value.decision === 'exempt' ? !hasRoles && !value.needsReview && ['L0', 'L1'].includes(level)
+    : value.decision === 'required' && level !== 'L0' && hasRoles
 }
 
 /**
@@ -119,16 +122,14 @@ for (let round = 0; round < MAX_ROUTING_ROUNDS; round += 1) {
     '即使 skipAnalysis=true 也必须检查风险、产物、批准与当前代码。不要按工时决定风险等级。',
     '读取任务、CONTEXT.md、相关 ADR、已有 change 和 discussion-log.md，检查未决项、必要产物与有效批准，返回 action、gateLevel、changeRoot、fingerprint（当前决策与产物状态的稳定指纹）、approvalValid（布尔）、artifactsReady（布尔）。',
     `action 只允许 ${ACTIONS.join(', ')}。目标或范围未定先 grill；决策依赖关键事实时先 explore，附已定决策、调查问题、已有证据和预期结论；无阻断未知直接生成/更新产物或恢复阶段。L2/L3 检查共识充分性，不重复完整访谈；范围外或明确延期事项不阻塞本次。`,
-    'L0：无业务行为变化的文案/注释/格式整理，配置/依赖变化须确认不改变安全和运行行为。L1：无升级信号的单表 CRUD、非核心字段、小范围扩展。L2：新业务流程、跨模块、缓存、批量操作。',
-    '命中任一风险至少 L3：MQ/异步、并发、重试/幂等、分布式一致性、状态机；新表/字段类型/唯一索引；万条及以上批量；外网接口/上传；权限、租户、敏感数据。新风险重新分级，不确定时不默认 L0。',
+    '按项目的 facts.preReview 返回 preReview，gateLevel 取 tier。未分级时先规划或更新，旧记录不能猜测免审。角色由业务复核和实际技术影响决定。',
     '文件存在不等于完成，按 status/instructions 的 schema 依赖和 contextFiles 检查验收、specs、tasks 与验证方式，不只检查 proposal/design 是否存在。',
     'propose 仅用于无变更或补齐产物；update 用于既有规划变化。恢复不覆盖有效设计/评审/签字。',
-    'gate：同时检查非 BLOCKED、无未闭环 Blocker、条件已映射 tasks、真实人工批准与当前输入一致。review-summary 应有 proposal/design/specs 的指纹或可复核版本依据；纯格式变化有依据可沿用批准，规则/接口/数据模型/一致性/风险变化重评，无法确认则暂停。共识、技术批准、Git 授权独立，禁止代签。',
-    'L0 仅在确认无升级风险且豁免记录有效时 approvalValid=true，不创建人工签字占位要求。',
+    'gate：调用 verify-approval，必评须当前版本真实人工批准、无待执行项和未闭环阻断。免审仅表示可准入，approvalValid=false。禁止代签。',
     'done 仅表示当前工作已具备独立验证依据，不能凭历史 completed 跳过本次验证。',
   ].join('\n'))
   if (routing.status !== STATUS.DONE) return { ...routing, changeId, history }
-  if (!ACTIONS.includes(routing.action) || !Object.hasOwn(REVIEW_ROLES, routing.gateLevel)
+  if (!ACTIONS.includes(routing.action) || !['explore', 'grill', 'propose', 'update'].includes(routing.action) && !levels.includes(routing.gateLevel)
     || typeof routing.fingerprint !== 'string' || !routing.fingerprint.trim()) {
     return { status: STATUS.BLOCKED, reason: '路由字段不完整', changeId, history }
   }
@@ -160,9 +161,12 @@ for (let round = 0; round < MAX_ROUTING_ROUNDS; round += 1) {
   if (routing.artifactsReady !== true || typeof routing.changeRoot !== 'string' || !routing.changeRoot.startsWith('/')) {
     return { status: STATUS.BLOCKED, reason: '必要产物或实际 changeRoot 未确认', changeId, history }
   }
-  if (action === 'gate' || routing.approvalValid !== true) {
+  const decision = routing.preReview
+  if (!validDecision(decision, routing.gateLevel)) return { status: STATUS.BLOCKED, reason: '缺有效判定，先同步或重判', changeId, history }
+  const exempt = decision.decision === 'exempt'
+  if (!exempt && (action === 'gate' || decision.needsReview || routing.approvalValid !== true)) {
     const gate = await run('Gate',
-      `在 ${fetched.codeRepo} 对 ${routing.changeRoot} 检查/执行 openspec-technical-review，等级 ${routing.gateLevel}，角色 ${REVIEW_ROLES[routing.gateLevel].join(', ')}。已有有效评审不得重写。记录评审输入版本依据。BLOCKED 或等待人工批准时返回 blocked/needs_decision；不代签、不接受模型名称签字。L0 只记录真实豁免理由。`)
+      `在 ${fetched.codeRepo} 对 ${routing.changeRoot} 重新核对 facts.preReview：${JSON.stringify(decision)}。按 openspec-technical-review 先完成需要的业务复核，再并行已选专项；不得覆盖有效评审。缺报告或阻断返回 blocked，等待真实批准返回 needs_decision；不代签。`)
     if (gate.status !== STATUS.DONE) return { ...gate, changeId, history }
     continue
   }
@@ -170,17 +174,20 @@ for (let round = 0; round < MAX_ROUTING_ROUNDS; round += 1) {
   const checked = await run('GateCheck', [
     `在 ${fetched.codeRepo} 独立读取 ${routing.changeRoot} 的实际门禁文件，不复述路由的 approvalValid。`,
     '返回 verdict、blockerCount（整数）、conditionsMapped（布尔）、inputsCurrent（布尔）。',
-    'L0 返回 exemptionValid（布尔）且 verdict=EXEMPT；其他等级返回 humanApproved（布尔），verdict 必须是 READY_FOR_HUMAN_APPROVAL。',
+    '重新读取 facts.preReview 为 preReview，verify-approval 成功才返回 admissionValid=true。免审须 exemptionValid=true、verdict=EXEMPT，不生成批准；必评须 humanApproved=true 和 READY_FOR_HUMAN_APPROVAL，含只评业务。',
     '核对评审输入版本及人工签字，模型署名不算人工批准。无法确认新旧输入等价时 inputsCurrent=false。禁止修改签字或覆盖已有报告。',
   ].join('\n'))
-  const approvalValid = routing.gateLevel === 'L0'
+  const approvalValid = exempt
     ? checked.verdict === 'EXEMPT' && checked.exemptionValid === true
     : checked.verdict === 'READY_FOR_HUMAN_APPROVAL' && checked.humanApproved === true
-  if (checked.status !== STATUS.DONE || !approvalValid || checked.blockerCount !== 0
+  if (!validDecision(checked.preReview, routing.gateLevel) || checked.preReview.previous !== decision.previous ||
+    checked.preReview.decision !== decision.decision || checked.preReview.needsReview || checked.admissionValid !== true ||
+    checked.status !== STATUS.DONE || !approvalValid || checked.blockerCount !== 0
     || checked.conditionsMapped !== true || checked.inputsCurrent !== true) {
     return { status: STATUS.BLOCKED, reason: '独立门禁校验未通过或批准已失效', changeId, history }
   }
   // 恢复到验证也重查完整 diff 的质量，避免只凭路由声明跳过实现层审查。
+  if (action === 'gate') continue
   plannedAction = ['done', 'verify'].includes(action) ? 'quality' : action
   break
 }
@@ -198,8 +205,8 @@ while (plannedAction !== 'done') {
     `在 ${fetched.codeRepo} 对 ${routing.changeRoot} 执行 ${skill}。读取实际产物和完整变更范围（含暂存/未暂存/新增文件）。apply 只在批准方案内实施，遵循 Seam-first TDD；尊重 tasks 的 Blocked by，不提前执行阻塞切片，不并行修改同一批文件；关键偏离返回 needs_decision/needs_investigation，由主控查证或决策后 update 并判断重评。quality 有未闭环阻断项返回 blocked。verify 必须返回 criticalCount=0、testsPassed=true 和 testsEvidence 数组才能完成；不适用测试记录原因及实际替代验证，未运行不能算通过。不提交。`)
   if (result.status !== STATUS.DONE) return { ...result, changeId, history }
   if (plannedAction === 'apply') {
-    const checked = await run('Route', `在 ${fetched.codeRepo} 用 CLI 和实际文件独立核对 ${routing.changeRoot} 的 tasks 全完成、批准未失效；返回 tasksComplete=true、approvalValid=true，否则 blocked。`)
-    if (checked.status !== STATUS.DONE || checked.tasksComplete !== true || checked.approvalValid !== true) {
+    const checked = await run('Route', `在 ${fetched.codeRepo} 用 CLI 和实际文件独立核对 ${routing.changeRoot} 的 tasks 全完成、verify-approval 仍允许准入；返回 tasksComplete=true、admissionValid=true，否则 blocked。`)
+    if (checked.status !== STATUS.DONE || checked.tasksComplete !== true || checked.admissionValid !== true) {
       return { status: STATUS.BLOCKED, reason: '实施完成或批准证据不足', changeId, history }
     }
   }

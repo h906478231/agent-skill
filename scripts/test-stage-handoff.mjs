@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import {
+  BRANCHES,
   parseStageTable,
   parseCommandTable,
   checkHandoff,
@@ -97,6 +98,21 @@ test('表格缺少产出列：报出 phases.md 与缺少的列名', () => {
 })
 
 // —— 每个输入文件都有上游产出 ——
+
+test('四条交接路径覆盖 L1 免审、同版规格与按需业务报告和受管状态', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const rows = rowsOf(await readFile(new URL('../skills/openspec-technical-review/shared/phases.md', import.meta.url), 'utf8'))
+  assert.equal(BRANCHES.length, 4)
+  assert.deepEqual(BRANCHES.find(b => b.name === 'L1 有依据免审且方案为 MVP')?.stages, ['propose', 'apply', 'quality', 'verify', 'archive'])
+  const stage = key => rows.find(row => row.stages.includes(key))
+  assert.ok(stage('review').inputs.some(f => f.path === 'specs/' && !f.condition))
+  for (const [producer, file] of [['review', 'review/business.md'], ['propose', '.opsx/state.json']]) {
+    assert.ok(stage(producer).outputs.some(f => f.path === file && f.condition), file)
+    assert.ok(stage('apply').inputs.some(f => f.path === file && f.condition), file)
+    const broken = rows.map(r => ({ ...r, outputs: r.outputs.filter(f => f.path !== file) }))
+    assert.ok(checkHandoff(broken).some(issue => issue.file === file), file)
+  }
+})
 
 test('本仓库的阶段表夹具：4 条分支的交接全部通过', () => {
   assert.deepEqual(checkHandoff(rowsOf(STAGE_TABLE)), [])

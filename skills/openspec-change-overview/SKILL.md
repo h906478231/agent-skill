@@ -19,18 +19,18 @@ description: 为一个 OpenSpec 变更生成单页总览 overview.md，把分散
   > 事实源：proposal.md / design.md / specs/*/spec.md / tasks.md / review-summary.md。
   > 内容有误请改事实源后重新运行 `/opsx:overview <change>`。
   > 最近生成：<日期> ｜ 依据轮次：<如 R2>
-  > 分级：<L0 豁免 / L1 / L2 / L3，或方案类型 MVP> ｜ 判定人：<人或 agent> ｜ 日期：<YYYY-MM-DD> ｜ 依据：<命中信号或豁免理由>
+  > 分级：<原样保留原分级行的全部字段，含版本与依据>
   ```
 
-- **分级行是长期记录，重跑必须保留**。该行由分级判定产生（规则见 `../openspec-technical-review/shared/gate-levels.md`），不是从事实源推导的内容：重跑时从原 `overview.md` 原样搬过来；原文件没有该行且变更未做分级判定时，写 `> 分级：未判定 ｜ 判定人：— ｜ 日期：— ｜ 依据：—`，不要凭空补一个等级。分级行沿用 `gate-levels.md` 规定的写法（等级或方案类型 + 命中信号 + 判定人 + 日期），已按其中一种写法写过的原样保留，不要求改写。
-- **只为记录分级结论（L0 豁免 / MVP 判定）而存在的 `overview.md` 只需文件头与分级行**，不必跑下面五块生成，由 `/opsx:propose`、`/opsx:ff` 或 `/opsx:review` 写入（`../openspec-technical-review/shared/gate-levels.md`「分级决策责任」）；这类文件在变更后续走完本命令时，按上一条保留分级行。
+- **分级行原样保留**。新版 `overview.md` 由 `opsx check-plan` 提交分级行。重建前后逐字核对，不更新日期、摘要或判定，不手改受管状态；判定缺失或过期先交回规划。旧行保持原样。
+- 仅为保存判定时只需文件头和分级行，不要求生成完整总览。
 - **不臆造**。事实源没写的内容标 `未定义`，不要用常识补全 —— 标出来正是为了暴露缺口。
 - **回归结论只写本次引入的失败**。引用切片证据或完整套件结果时，写成「完整回归：PASS_WITH_BASELINE（本次引入的失败：0）」或「完整回归：FAIL（本次引入：<测试名>，修复任务 <编号>）」。**禁止列出基线失败的测试名或数量**（规则见 `../openspec-apply-change/shared/slice-evidence.md`「结果取值」）。
 ## 前置（主会话）
 
 1. 解析变更名（参数 / 上下文推断 / `openspec list --json` 让用户选）。
 2. `openspec status --change "<name>" --json` 取 `changeRoot`。
-3. 只为记录分级结论而写的 `overview.md`（见「铁律」）由主会话直接写，不启动子 agent。
+3. 只记录分级时主会话按 `../openspec-technical-review/shared/gate-levels.md` 提交，不启动子 agent。
 ## 执行方式：一个子 agent 生成
 
 把变更根、角色规则和旧分级行交给同一个子 agent。读取所有已有事实源，只写 `overview.md` 与需要的 `overview.html`；缺 design 时提示未定稿。子 agent 只返回结果、条件数和未落地项、无来源任务、未决问题与变更模型阻断项。主会话复核分级行和显示统计，存在变更模型时复核 HTML 和 check 命令。环境不支持子 agent 时主会话执行并说明。

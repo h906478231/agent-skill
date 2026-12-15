@@ -19,6 +19,15 @@ const source = await readFile(new URL('../skills/openspec-technical-review/techn
 const body = source.replace('export const meta', 'const meta')
 const Workflow = Object.getPrototypeOf(async function () {}).constructor
 
+const specialties = ['architecture', 'concurrency', 'performance', 'database', 'security']
+function selection(roles = ['database', 'security'], business = false, tier = 'L1') {
+  return { decision: 'required', tier, business, roles, solution: '完整方案', signals: [], previous: 'e'.repeat(64),
+    excluded: Object.fromEntries(specialties.filter(key => !roles.includes(key)).map(key => [key, '无对应技术变化'])) }
+}
+const preReview = selection()
+const approvedBusiness = { role: 'business', verdict: '通过', blockers: [], findings: [],
+  businessCoverage: [{ rule: '退券', scenario: '退款/退券', basis: '确认记录', conclusion: '相符' }] }
+
 /** 运行一次 workflow，返回结果、重跑的维度标签与汇总 prompt。 */
 async function run(args, { reviewResult, capture, coverage, objectConstructor = Object } = {}) {
   const labels = []
@@ -29,14 +38,20 @@ async function run(args, { reviewResult, capture, coverage, objectConstructor = 
   const agent = async (prompt, { label }) => {
     labels.push(label)
     prompts[label] = prompt
-    if (label === 'capture-input') return { ...baseline, ...capture }
+    if (label === 'capture-input') {
+      const originalHashes = { ...baseline.originalHashes, 'specs/demo/spec.md': 'f'.repeat(64) }
+      return { ...baseline, originalHashes, planningTexts: { 'tasks.md': '固定任务', 'specs/demo/spec.md': '固定退券规格' },
+        previous: args.preReview?.previous, factsValid: true, coverageRequired: args.preReview.business ? ['退款/退券'] : [], reusable: args.roles ? args.preReview.roles : [],
+        writeSnapshot: JSON.stringify({ previous: args.preReview?.previous, planning: originalHashes, taskContent: baseline.tasksHash,
+          reports: Object.fromEntries((capture?.reviewedRoles ?? args.preReview.roles).map(key => [`review/${key}.md`, '1'.repeat(64)])) }), ...capture }
+    }
     if (label === 'check-coverage') return coverage ?? { status: 'covered', roles: args.roles ?? [], locations: ['design.md:10-11'] }
     if (label.startsWith('review:')) reviewPrompts.push(prompt)
     if (label === 'summarize') {
       summaryPrompt = prompt
       return 'ok'
     }
-    return reviewResult?.(label) ?? { role: label, verdict: '通过', blockers: [], findings: [] }
+    return reviewResult ? reviewResult(label) : { role: label.slice(7), verdict: '通过', blockers: [], findings: [] }
   }
   const parallel = fns => Promise.all(fns.map(fn => fn()))
   const workflow = new Workflow('args', 'agent', 'parallel', 'phase', 'log', 'Object', body)
@@ -49,31 +64,98 @@ test('缺 change 直接报错，不回落到演示变更', async () => {
   await assert.rejects(run({ level: 'L2' }), /缺少必填参数 change/)
 })
 
-test('完整方案缺 level 或传 L0 时报错', async () => {
-  await assert.rejects(run({ change: 'demo' }), /必须传 level/)
-  await assert.rejects(run({ change: 'demo', level: 'L4' }), /必须传 level/)
-  await assert.rejects(run({ change: 'demo', level: 'L0' }), /L0 豁免/)
+test('旧参数、空集合、未知或重复角色、未选理由和信号冲突在分发前拒绝', async () => {
+  for (const options of [{ level: 'L1' }, { tier: 'mvp', roles: ['security'] }, { preReview, addRoles: [] },
+    { preReview, skipRoles: {} }, { preReview, roles: ['business'] }, { preReview, roles: ['security', 'security'] },
+    { preReview: selection([]) }, { preReview: selection(['unknown']) }, { preReview: selection(['security', 'security']) },
+    { preReview: { ...preReview, business: undefined } }, { preReview: { ...preReview, excluded: {} } },
+    { preReview: { ...preReview, excluded: { ...preReview.excluded, performance: ' ' } } },
+    { preReview: { ...selection(['database'], false, 'L2'), signals: ['security'] } }]) {
+    await assert.rejects(run({ change: 'demo', ...options }), /判定|重跑/)
+  }
 })
 
-test('按等级推导纳入维度，未纳入维度不当作沿用上轮', async () => {
-  const { result, reviewed, summaryPrompt } = await run({ change: 'demo', level: 'L1' })
-  assert.deepEqual(reviewed, ['database', 'security'])
-  assert.equal(result.mode, 'full')
-  assert.deepEqual(result.reuse, [])
-  assert.deepEqual(result.notApplicable, ['architecture', 'concurrency', 'performance'])
-  assert.match(summaryPrompt, /标注「未纳入」：architecture, concurrency, performance/)
-  assert.doesNotMatch(summaryPrompt, /沿用上一轮结论/)
-  assert.match(summaryPrompt, /Gate-Level: L1/)
+test('实际风险选择专项：L3 不固定数量，完整与 MVP 一致，支持早期 Node', async () => {
+  for (const solution of ['MVP', '完整方案']) {
+    const only = { ...selection(['concurrency'], false, 'L3'), solution, signals: ['concurrency'] }
+    const result = await run({ change: 'demo', preReview: only }, { objectConstructor: { ...Object, keys: Object.keys, values: Object.values, entries: Object.entries, prototype: Object.prototype, fromEntries: Object.fromEntries } })
+    assert.deepEqual(result.reviewed, ['concurrency'])
+    assert.match(result.reviewPrompts[0], /固定退券规格/)
+    assert.match(result.reviewPrompts[0], /最小修复.*代价/)
+  }
+  const all = await run({ change: 'demo', preReview: selection(specialties, false, 'L3') })
+  assert.deepEqual(all.reviewed, specialties)
 })
 
-test('L3 五维全跑', async () => {
-  const { reviewed, result } = await run({ change: 'demo', level: 'L3' })
-  assert.deepEqual(reviewed, ['architecture', 'concurrency', 'performance', 'database', 'security'])
-  assert.deepEqual(result.notApplicable, [])
+test('业务角色先行，阻断不派专项且不把业务结论传给后续角色', async () => {
+  const args = { change: 'demo', preReview: selection(['security'], true, 'L2') }
+  const blocked = await run(args, { reviewResult: () => ({ ...approvedBusiness, verdict: '打回', blockers: ['BIZ-01'] }) })
+  assert.deepEqual(blocked.reviewed, ['business'])
+  assert.deepEqual(blocked.result.pendingRoles, ['security'])
+  assert.deepEqual(blocked.result.rerun, ['business'])
+  assert.match(blocked.summaryPrompt, /pendingRoles.*security/)
+  const ok = await run(args, { reviewResult: label => label === 'review:business' ? { ...approvedBusiness, report: '私有业务判断' } : { role: 'security', verdict: '通过', findings: [], blockers: [] } })
+  assert.deepEqual(ok.reviewed, ['business', 'security'])
+  assert.ok(ok.reviewPrompts.every(prompt => prompt.includes('固定退券规格')))
+  assert.doesNotMatch(ok.reviewPrompts[1], /私有业务判断/)
+  for (const result of [null, { ...approvedBusiness, businessCoverage: [] }, { ...approvedBusiness, businessCoverage: [{ rule: '退款', scenario: '只退积分' }] }]) {
+    await assert.rejects(run(args, { reviewResult: () => result }), /业务|角色/)
+  }
+  await assert.rejects(run(args, { capture: { factsValid: false } }), /事实/)
+  await assert.rejects(run(args, { capture: { previous: '0'.repeat(64) } }), /判定/)
 })
 
-test('增量重走只沿用纳入维度，并给出缺上轮产物时的确定处理', async () => {
-  const { result, reviewed, summaryPrompt } = await run({ change: 'demo', level: 'L1', roles: ['security'] })
+test('第三轮冻结只允许补齐同版待执行项，不能重跑已完成的业务角色', async () => {
+  const args = { change: 'demo', preReview: selection(['concurrency'], true, 'L2'), frozen: true }
+  const capture = { priorPending: ['concurrency'], reusable: ['business'], businessResolved: true, priorReview: true }
+  const result = await run(args, { capture })
+  assert.deepEqual(result.reviewed, ['concurrency'])
+  assert.deepEqual(result.result.reuse, ['business'])
+  await assert.rejects(run(args, { capture: { ...capture, businessResolved: false } }), /冻结/)
+  await assert.rejects(run(args, { capture, coverage: { status: 'assumptions-changed' } }), /冻结/)
+})
+
+test('SPEC-04 同轮待执行及首次纳入的专项必须审全文，已审角色按登记范围复核', async () => {
+  const args = { change: 'demo', preReview: selection(['concurrency'], true, 'L2') }
+  const coverage = { status: 'covered', roles: ['concurrency'], locations: ['D2'] }
+  for (const frozen of [true, false]) {
+    const capture = { priorReview: true, businessResolved: true, priorPending: ['concurrency'], reusable: ['business'], reviewedRoles: ['business'] }
+    const result = await run({ ...args, frozen }, { capture, coverage,
+      reviewResult: key => key === 'review:business' ? approvedBusiness : { role: 'concurrency', verdict: '通过', findings: [] } })
+    assert.match(result.prompts['review:concurrency'], /增量规格全文/)
+    assert.doesNotMatch(result.prompts['review:concurrency'], /限定本轮新发现/)
+    if (!frozen) assert.match(result.prompts['review:business'], /限定本轮新发现/)
+  }
+  const first = await run({ change: 'demo', preReview, roles: ['security'] }, { capture: { reviewedRoles: ['database'] } })
+  assert.match(first.prompts['review:security'], /增量规格全文/)
+})
+
+test('SPEC-12 复审整批重试及分页服务建议只交给用户，不自动成为条件或任务', async () => {
+  for (const [key, suggestion, alternative, cost, frozen] of [
+    ['concurrency', '整批重试', '局部传播异常', '重复调用下游', true],
+    ['database', '新增查询服务', '复用现有分页查询', '增加远程调用', false],
+  ]) {
+    const args = { change: 'demo', preReview: selection([key], frozen, 'L2'), roles: [key], frozen }
+    const capture = { priorReview: true, managed: true, priorPending: frozen ? [key] : [],
+      reusable: frozen ? ['business'] : [], businessResolved: frozen }
+    const finding = { id: frozen ? 'CONC-01' : 'DB-01', severity: 'Major', businessImpact: '分页',
+      location: 'design.md:10', module: '分页', plainLanguage: '分页吞掉错误', trigger: '[T1] 第二页失败',
+      impact: '[目标 1] 结果缺页', fix: `失败依据：第二页失败仍返回成功；最小替代：${alternative}；建议：${suggestion}；代价：${cost}；范围未获确认` }
+    const output = await run(args, { capture, reviewResult: () => ({ role: key, verdict: '有条件通过',
+      blockers: [], findings: [finding], pendingTriggers: [], report: '', ledger: [{ id: finding.id, status: 'open' }] }) })
+    assert.deepEqual(output.reviewed, [key])
+    assert.equal(output.labels.at(-1), 'summarize')
+    assert.equal(output.labels.filter(label => label === 'capture-input').length, 1)
+    for (const part of [suggestion, alternative, cost, '第二页失败仍返回成功']) assert.ok(output.summaryPrompt.includes(part))
+    assert.match(output.summaryPrompt, /未经确认.*不得.*条件.*任务/)
+    assert.equal(output.result.reviews[0].conditions, undefined)
+    assert.equal(output.result.reviews[0].tasks, undefined)
+    if (frozen) assert.match(output.summaryPrompt, /冻结.*同轮.*不重开/)
+  }
+})
+
+test('增量重走只沿用纳入范围内的角色，缺报告不得推测', async () => {
+  const { result, reviewed, summaryPrompt } = await run({ change: 'demo', preReview, roles: ['security'] })
   assert.deepEqual(reviewed, ['security'])
   assert.equal(result.mode, 'incremental')
   assert.deepEqual(result.reuse, ['database'])
@@ -81,74 +163,9 @@ test('增量重走只沿用纳入维度，并给出缺上轮产物时的确定�
   assert.match(summaryPrompt, /不要推测、不要编造上轮结论/)
 })
 
-test('roles 超出等级纳入范围或含未知维度时报错', async () => {
-  await assert.rejects(run({ change: 'demo', level: 'L1', roles: ['concurrency'] }), /不在 L1 的纳入维度/)
-  await assert.rejects(run({ change: 'demo', level: 'L3', roles: ['securty'] }), /未知维度/)
-  await assert.rejects(run({ change: 'demo', level: 'L3', roles: 'security' }), /roles 必须是数组/)
-})
-
-test('MVP 只跑映射维度，其余不适用；不得同时传 level', async () => {
-  const { result, reviewed, summaryPrompt } = await run({ change: 'demo', tier: 'mvp', roles: ['security', 'concurrency'] })
-  assert.deepEqual(reviewed, ['concurrency', 'security'])
-  assert.equal(result.mode, 'mvp')
-  assert.equal(result.level, 'MVP')
-  assert.match(summaryPrompt, /Gate-Level: MVP/)
-  await assert.rejects(run({ change: 'demo', tier: 'mvp' }), /必须传 roles/)
-  await assert.rejects(run({ change: 'demo', tier: 'mvp', level: 'L2', roles: ['security'] }), /不使用 L 等级/)
-})
-
-test('早期 Node 16 没有 Object.hasOwn 时，原有 L1 和 MVP 调用仍分发正确维度', async () => {
-  const objectConstructor = new Proxy(Object, {
-    get: (target, key, receiver) => key === 'hasOwn' ? undefined : Reflect.get(target, key, receiver),
-  })
-  const cases = [
-    [{ change: 'demo', level: 'L1' }, ['database', 'security']],
-    [{ change: 'demo', tier: 'mvp', roles: ['security', 'concurrency'] }, ['concurrency', 'security']],
-  ]
-  for (const [args, expected] of cases) {
-    const { reviewed } = await run(args, { objectConstructor })
-    assert.deepEqual(reviewed, expected)
-  }
-})
-
-test('完整方案合并基础维度与信号维度，跳过的理由与沿用维度分别显示', async () => {
-  const args = { change: 'demo', level: 'L2', addRoles: ['concurrency', 'security'] }
-  const full = await run(args)
-  assert.deepEqual(full.reviewed, ['architecture', 'concurrency', 'performance', 'database', 'security'])
-  assert.deepEqual(full.result.skipped, [])
-  const reason = '无数据库表、索引与 SQL 修改'
-  const perfReason = '无批量与大数据量处理'
-  const skipRoles = { database: reason, performance: perfReason }
-  const { result, reviewed, summaryPrompt } = await run({ ...args, skipRoles })
-  assert.deepEqual(reviewed, ['architecture', 'concurrency', 'security'])
-  assert.deepEqual(result.skipped, [{ key: 'performance', reason: perfReason }, { key: 'database', reason }])
-  assert.ok(summaryPrompt.includes(`database：不适用（理由：${reason}）`))
-  assert.ok(summaryPrompt.includes(`performance：不适用（理由：${perfReason}）`))
-  assert.match(summaryPrompt, /信号映射维度.*concurrency, security/)
-  const rerun = await run({ ...args, skipRoles, roles: ['concurrency'] })
-  assert.deepEqual(rerun.reviewed, ['concurrency'])
-  assert.match(rerun.summaryPrompt, /标注「沿用上轮」：architecture, security/)
-  await assert.rejects(run({ ...args, skipRoles, roles: ['database'] }), /不在 L2 的纳入维度/)
-  const light = await run({ change: 'demo', level: 'L1', skipRoles: { database: reason } })
-  assert.deepEqual(light.reviewed, ['security'])
-  assert.match(light.summaryPrompt, /标注「未纳入」：architecture, concurrency, performance/)
-})
-
-test('全量及增量重走保留本轮已确认的评审范围', async () => {
-  const scope = { change: 'demo', level: 'L2', addRoles: ['concurrency'], skipRoles: { database: '无数据库变更' } }
-  const full = await run(scope)
-  const incremental = await run({ ...scope, roles: ['security'] })
-  assert.deepEqual(full.reviewed, ['architecture', 'concurrency', 'performance', 'security'])
-  assert.deepEqual(full.result.reuse, [])
-  assert.deepEqual(incremental.reviewed, ['security'])
-  assert.deepEqual(incremental.result.reuse, ['architecture', 'concurrency', 'performance'])
-  assert.deepEqual(full.result.skipped.map(({ key }) => key), ['database'])
-  assert.deepEqual(incremental.result.skipped, full.result.skipped)
-})
-
 test('受管汇总交由 CLI 渲染并携带分发前快照，旧入口保留', async () => {
-  const fixed = JSON.stringify({ directory: { path: 'fixed' }, taskContent: 'd'.repeat(64) })
-  const { summaryPrompt, reviewPrompts, prompts } = await run({ change: 'demo', level: 'L1' }, {
+  const fixed = JSON.stringify({ directory: { path: 'fixed' }, previous: preReview.previous, planning: { 'proposal.md': 'a'.repeat(64), 'design.md': 'b'.repeat(64), 'tasks.md': 'c'.repeat(64), 'specs/demo/spec.md': 'f'.repeat(64) }, taskContent: 'd'.repeat(64) })
+  const { summaryPrompt, reviewPrompts, prompts } = await run({ change: 'demo', preReview }, {
     capture: { managed: true, writeSnapshot: fixed },
   })
   assert.match(prompts['capture-input'], /publication-context[^\n]*baselineSequence/)
@@ -160,25 +177,8 @@ test('受管汇总交由 CLI 渲染并携带分发前快照，旧入口保留', 
   assert.doesNotMatch(summaryPrompt, /review-write\.mjs publish|Technical Review Approved:/)
 })
 
-test('不允许跳过信号映射维度、给出空理由或跳过全部维度', async () => {
-  for (const key of ['concurrency', 'database', 'security']) {
-    await assert.rejects(run({ change: 'demo', level: 'L2', addRoles: [key], skipRoles: { [key]: '无审查对象' } }), /不能跳过.*信号映射维度/)
-  }
-  await assert.rejects(run({ change: 'demo', level: 'L1', skipRoles: { database: '   ' } }), /非空理由/)
-  await assert.rejects(run({ change: 'demo', level: 'L1', skipRoles: { database: '无表', security: '无权限判定' } }), /至少保留 1 个维度/)
-  await assert.rejects(run({ change: 'demo', level: 'L2', addRoles: ['unknown'] }), /addRoles 含未知维度/)
-  await assert.rejects(run({ change: 'demo', level: 'L2', skipRoles: { unknown: '无审查对象' } }), /skipRoles 含未知维度/)
-})
-
-test('MVP 仍只接收映射 roles，不接收完整方案的叠加或跳过参数', async () => {
-  const args = { change: 'demo', tier: 'mvp', roles: ['security'] }
-  await assert.rejects(run({ ...args, addRoles: [] }), /MVP.*仅由 roles/)
-  await assert.rejects(run({ ...args, skipRoles: {} }), /MVP.*仅由 roles/)
-  assert.deepEqual((await run(args)).result.skipped, [])
-})
-
 test('评审汇总写定稿轮、登记表与两种任务 SHA-256', async () => {
-  const { summaryPrompt } = await run({ change: 'demo', level: 'L1' })
+  const { summaryPrompt } = await run({ change: 'demo', preReview })
   for (const term of ['定稿与签字后修改', '定稿轮：R<n>', '登记表', '原始 SHA-256', '任务内容 SHA-256']) {
     assert.ok(summaryPrompt.includes(term), `汇总提示词缺少：${term}`)
   }
@@ -187,7 +187,7 @@ test('评审汇总写定稿轮、登记表与两种任务 SHA-256', async () => 
 })
 
 test('目标关系：角色提示词要求前缀，汇总提示词核对前缀且不计入裁决', async () => {
-  const { reviewPrompts, summaryPrompt } = await run({ change: 'demo', level: 'L1' })
+  const { reviewPrompts, summaryPrompt } = await run({ change: 'demo', preReview })
   assert.ok(reviewPrompts.length > 0)
   for (const prompt of reviewPrompts) assert.match(prompt, /目标关系前缀[^\n]*\[目标 N\][^\n]*\[原有\][^\n]*\[不命中\][^\n]*硬规则 5/)
   assert.match(summaryPrompt, /未闭环 Blocker[^\n]*不含[^\n]*\[不命中\][^\n]*\[原有\]/)
@@ -195,7 +195,7 @@ test('目标关系：角色提示词要求前缀，汇总提示词核对前缀�
 })
 
 test('评审汇总仅从第 3 轮起写五列收敛检查', async () => {
-  const { summaryPrompt } = await run({ change: 'demo', level: 'L1' })
+  const { summaryPrompt } = await run({ change: 'demo', preReview })
   assert.match(summaryPrompt, /收敛检查[^\n]*第 3 轮起/)
   assert.match(summaryPrompt, /轮次 \| 纳入维度数 \| 新增 Blocker \| 新增 Major \| 开放 Blocker/)
   assert.match(summaryPrompt, /第 1、2 轮不写/)
@@ -206,7 +206,7 @@ test('评审汇总仅从第 3 轮起写五列收敛检查', async () => {
 })
 
 test('运行假设：角色在固定设计正文中读取场景判断边界', async () => {
-  const { reviewPrompts } = await run({ change: 'demo', level: 'L1' })
+  const { reviewPrompts } = await run({ change: 'demo', preReview })
   for (const prompt of reviewPrompts) {
     assert.match(prompt, /第二步[^\n]*读取[^\n]*运行假设[^\n]*触发场景/)
   }
@@ -214,7 +214,7 @@ test('运行假设：角色在固定设计正文中读取场景判断边界', as
 
 test('触发方式：限范围复审的缺码 Blocker 随候选交给汇总先复核', async () => {
   const pending = { id: 'SEC-05', severity: 'Blocker', trigger: '正常使用时甲租户可读取乙租户的数据', location: 'D2', impact: '跨租户泄露' }
-  const { summaryPrompt, reviewPrompts } = await run({ change: 'demo', level: 'L1', roles: ['security'] }, {
+  const { summaryPrompt, reviewPrompts } = await run({ change: 'demo', preReview, roles: ['security'] }, {
     reviewResult: () => ({ role: 'security', verdict: '打回', blockers: [], findings: [], pendingTriggers: [pending] }),
   })
   assert.match(reviewPrompts[0], /触发方式代码[^\n]*缺码或错码[^\n]*pendingTriggers/)
@@ -225,7 +225,7 @@ test('触发方式：限范围复审的缺码 Blocker 随候选交给汇总先�
 })
 
 test('评审分发与汇总使用同一输入及登记基线', async () => {
-  const { labels, reviewPrompts, summaryPrompt } = await run({ change: 'demo', level: 'L1' })
+  const { labels, reviewPrompts, summaryPrompt } = await run({ change: 'demo', preReview })
   assert.equal(labels[0], 'capture-input')
   for (const prompt of reviewPrompts) {
     assert.match(prompt, /固定方案正文/)
@@ -240,8 +240,8 @@ test('评审分发与汇总使用同一输入及登记基线', async () => {
 
 
 test('重走范围：位置版本与固定输入不符时丢弃旧位置，核对失败后审全文', async () => {
-  const args = { change: 'demo', level: 'L1', roles: ['security'], changedLocations: {
-    locations: ['design.md:91-92'], originalHashes: { 'proposal.md': 'a'.repeat(64), 'design.md': 'f'.repeat(64), 'tasks.md': 'c'.repeat(64) },
+  const args = { change: 'demo', preReview, roles: ['security'], changedLocations: {
+    locations: ['design.md:91-92'], originalHashes: { 'proposal.md': 'a'.repeat(64), 'design.md': 'f'.repeat(64), 'tasks.md': 'c'.repeat(64), 'specs/demo/spec.md': 'f'.repeat(64) },
   } }
   const { labels, reviewed, reviewPrompts } = await run(args, { coverage: { status: 'unknown', roles: [], locations: [] } })
   assert.deepEqual(labels.slice(0, 2), ['capture-input', 'check-coverage'])
@@ -255,8 +255,8 @@ test('重走范围：位置版本与固定输入不符时丢弃旧位置，核�
 })
 
 test('重走范围：版本匹配仍须核对逐处登记，运行假设变化时审全文', async () => {
-  const args = { change: 'demo', level: 'L1', roles: ['security'], changedLocations: {
-    locations: ['design.md:91-92'], originalHashes: { 'proposal.md': 'a'.repeat(64), 'design.md': 'b'.repeat(64), 'tasks.md': 'c'.repeat(64) },
+  const args = { change: 'demo', preReview, roles: ['security'], changedLocations: {
+    locations: ['design.md:91-92'], originalHashes: { 'proposal.md': 'a'.repeat(64), 'design.md': 'b'.repeat(64), 'tasks.md': 'c'.repeat(64), 'specs/demo/spec.md': 'f'.repeat(64) },
   } }
   const covered = await run(args, { coverage: { status: 'covered', roles: ['security'], locations: ['design.md:91-92'] } })
   assert.deepEqual(covered.reviewed, ['security'])
@@ -267,8 +267,8 @@ test('重走范围：版本匹配仍须核对逐处登记，运行假设变化�
 })
 
 test('重走范围：运行假设修改按方向判据比较旧值与新值，只在放宽等情况返回 assumptions-changed', async () => {
-  const { prompts } = await run({ change: 'demo', level: 'L1', roles: ['security'], changedLocations: {
-    locations: ['design.md:91-92'], originalHashes: { 'proposal.md': 'a'.repeat(64), 'design.md': 'b'.repeat(64), 'tasks.md': 'c'.repeat(64) },
+  const { prompts } = await run({ change: 'demo', preReview, roles: ['security'], changedLocations: {
+    locations: ['design.md:91-92'], originalHashes: { 'proposal.md': 'a'.repeat(64), 'design.md': 'b'.repeat(64), 'tasks.md': 'c'.repeat(64), 'specs/demo/spec.md': 'f'.repeat(64) },
   } })
   const check = prompts['check-coverage']
   assert.ok(check, '没有运行范围核对')
@@ -1125,7 +1125,7 @@ test('受保护发布：最后复核后，另一进程不能撤销直到发布�
 
 
 test('定稿：汇总先阻断并转交待处理条件，运行假设变化不进入签字分支', async () => {
-  const { summaryPrompt } = await run({ change: 'demo', level: 'L1' })
+  const { summaryPrompt } = await run({ change: 'demo', preReview })
   assert.match(summaryPrompt, /新条件[^\n]*待处理[^\n]*来源 finding ID/)
   assert.match(summaryPrompt, /修复是否新增机制/)
   assert.match(summaryPrompt, /收窄[^\n]*接受风险[^\n]*先处理条件再定稿/)
@@ -1598,7 +1598,7 @@ test('verify 与归档只认可当前处理记录并拒绝失效报告', t => {
 
 test('运行假设：必选等级不合规时不分发，L1 不要求该区块', async () => {
   const options = { capture: { assumptionsValid: false } }
-  await assert.rejects(run({ change: 'demo', level: 'L2' }, options), /运行假设[^\n]*停止分发/)
-  await assert.rejects(run({ change: 'demo', tier: 'mvp', roles: ['security'] }, options), /运行假设[^\n]*停止分发/)
-  assert.deepEqual((await run({ change: 'demo', level: 'L1' }, options)).reviewed, ['database', 'security'])
+  await assert.rejects(run({ change: 'demo', preReview: selection(['security'], false, 'L2') }, options), /运行假设[^\n]*停止分发/)
+  await assert.rejects(run({ change: 'demo', preReview: { ...selection(['security'], false, 'L2'), solution: 'MVP' } }, options), /运行假设[^\n]*停止分发/)
+  assert.deepEqual((await run({ change: 'demo', preReview }, options)).reviewed, ['database', 'security'])
 })

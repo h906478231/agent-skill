@@ -97,10 +97,16 @@ The file SHALL also export single lines that mention the signature marker but ar
 
 ### Requirement: Gate and hook SHALL verify state.json approval with legacy fallback
 
-When `<changeRoot>/.opsx/state.json` exists, `check-review-approval.sh`, `implementation-gate.mjs` and `review-write.mjs` SHALL delegate managed approval checks to a single shared Node verification entry that requires: (1) a valid `approval` object in `.opsx/state.json` whose `planningHashes` and `taskContentHash` match the current planning files (allowing `tasks.md` baseline/estimate lines and top-level `- [x]`/`- [ ]` progress via `review-write.mjs`'s `taskContent()` rule, and allowing registered post-approval non-design planning tiers via `review-write.mjs plan-check`), and (2) `Gate-Verdict` not `BLOCKED`, no pending withdrawals, and a non-placeholder `Technical Review Approved:` line in `review-summary.md`. When `.openspec.yaml` declares `opsx_managed: true` and `<changeRoot>/.opsx/state.json` is missing, they SHALL fail closed with exit code 1 rather than falling back. Only when `.openspec.yaml` does not declare `opsx_managed: true` and `<changeRoot>/.opsx/state.json` does not exist SHALL they fall back to reading `Gate-Verdict` and `Technical Review Approved:` from `review-summary.md` so legacy changes continue to work.
+`check-review-approval.sh`、`implementation-gate.mjs` 与 `review-write.mjs` SHALL 共用 Node 入口 `verify-approval`。先核对是否受管，再核对编码前判定。存在 `.opsx/state.json` 即受管；`.openspec.yaml` 声明 `opsx_managed: true` 但缺状态时返回 1，不回退。损坏状态不得按非受管处理。
+
+新版无汇总时 SHALL 只允许已核对的明确免审，且不得存在冲突的评审发布或批准记录。受管免审须核对状态、分级行及当前规划，保持 `approval: null`。准入通过不表示签字。必评缺汇总、判定过期、发布中断或缺应有报告时拒绝。已有汇总不得改用免审。历史无汇总只保留原有 L0、已开工旧 MVP 和已有任务勾选的未分级旧记录例外。
+
+受管必评变更 SHALL 核对 `approval` 中的 `planningHashes` 和 `taskContentHash` 与当前规划一致、可签字裁决、无待撤销项及非占位的末尾签字行。新版还须核对本次判定和报告、无待执行角色、条件已处理、无需重审。`plan-check` 允许的非方案登记不代表保留旧批准。签字后改规划须由负责人重新执行 `opsx approve`，只有 `taskContent()` 排除的进度变化不影响批准。旧受管变更不得降为只查签字行。
+
+仅当无受管标记且无状态时，已有汇总的变更才 SHALL 按原 Markdown 裁决、签字、登记与准入规则核对。新判定仍须与当前规划一致，不自动创建受管状态。
 
 #### Scenario: Legacy change without state.json uses Markdown fallback
-- **WHEN** `<changeRoot>/.opsx/state.json` does not exist and `review-summary.md` has `Gate-Verdict: READY_FOR_HUMAN_APPROVAL` and `Technical Review Approved: tigger 2026-11-08`
+- **WHEN** there is no managed marker, `<changeRoot>/.opsx/state.json` does not exist and `review-summary.md` has `Gate-Verdict: READY_FOR_HUMAN_APPROVAL` and `Technical Review Approved: tigger 2026-11-08`
 - **THEN** both the hook and `implementation-gate.mjs` treat the change as approved
 
 #### Scenario: Task progress edits after approval remain valid
@@ -114,3 +120,19 @@ When `<changeRoot>/.opsx/state.json` exists, `check-review-approval.sh`, `implem
 #### Scenario: Managed change missing state.json fails closed instead of falling back
 - **WHEN** `.openspec.yaml` contains `opsx_managed: true`, `<changeRoot>/.opsx/state.json` is missing, and `review-summary.md` contains a non-placeholder `Technical Review Approved:` line
 - **THEN** the hook, `implementation-gate.mjs`, `review-write.mjs` and `ci-check` deny admission with exit code 1
+
+#### Scenario: 明确免审不产生批准
+- **WHEN** 新版受管 L1 免审，判定和当前规划一致，无汇总、无评审记录且 `approval` 为空
+- **THEN** 准入和 hook 通过，不写签字或批准，签字事实仍为缺失
+
+#### Scenario: 受管必评没有汇总
+- **WHEN** 受管新判定仅需业务复核，汇总尚不存在
+- **THEN** `verify-approval`、hook、实施和归档均拒绝，不把缺汇总认作未启用门禁
+
+#### Scenario: 分级行不能替代发布或批准
+- **WHEN** 已有汇总却把分级行改成免审，或汇总可签字但业务报告缺失、发布未提交或仍有待执行专项
+- **THEN** 共享入口拒绝准入，保留原有报告和批准记录
+
+#### Scenario: 已登记非方案修改仍须重新批准
+- **WHEN** 受管变更签字后改了任务正文，确认属于条件落点且登记通过，无须重审
+- **THEN** 旧批准和原签字行不能放行，负责人批准当前规划后才允许开工

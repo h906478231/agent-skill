@@ -617,6 +617,21 @@ test('L0 变更没有技术评审也能交接', t => {
   assert.equal(f.record().status, 'active')
 })
 
+test('托管只消费进度：免审和仅业务已批准可进入，依据失效或待执行时拒绝', t => {
+  for (const [tier, rule, stage, reason] of [
+    ['L1', 'R6', 'apply', ''], ['L2', 'R6', 'apply', ''], ['L2', 'R5', 'approval', '业务复核尚未批准'],
+    ['L1', 'R2', 'review', '免审依据已失效，补查中断'], ['L2', 'R3', 'review', '业务阻断，仍有待执行专项'],
+  ]) {
+    const f = scenario(t, { progress: view({ active: [entry({ tier, rule, stage, blockers: reason ? [reason] : [] })] }) })
+    const result = f.run(['start', 'demo'])
+    assert.equal(result.code, reason ? 1 : 0, result.all)
+    if (reason) {
+      assert.ok(result.all.includes(reason), result.all)
+      assert.equal(existsSync(join(f.changeDir, 'decisions')), false)
+    } else assert.equal(f.record().tier, tier)
+  }
+})
+
 test('R5 未签字的变更被拒绝，不写文件', t => {
   const f = scenario(t, { progress: view({ active: [entry({ rule: 'R5', stage: 'approval', blockers: ['签字行空白'] })] }) })
   const result = f.run(['start', 'demo'])

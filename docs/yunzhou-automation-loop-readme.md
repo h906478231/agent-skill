@@ -206,32 +206,12 @@ interface WorkflowArgs {
 ---
 
 ## 门禁分级
+Route 读取项目的 `facts.preReview`，等级取 `tier`。缺少判定、旧入口无有效依据、发布中断或版本过期时停止，先核实项目记录。Gate 只对必评变更按需先复核业务，再派所选专项。角色由实际影响决定，不按等级固定。
 
-门禁级别由 Route 阶段根据**实际风险**判定，不是按工时或固定复杂度映射。源码中的评审角色定义（`workflow.js:32-36`）：
+GateCheck 独立核对同版判定并调用 `verify-approval`。要求 `admissionValid=true`、`blockerCount=0`、`conditionsMapped=true`、`inputsCurrent=true`。
+- 有依据的 L0/L1 免审：`verdict=EXEMPT`、`exemptionValid=true`，不签字，不把 `approvalValid` 写成真。
+- 必评（含仅业务）：`verdict=READY_FOR_HUMAN_APPROVAL`、`humanApproved=true`。缺报告、有待执行项或未批准不得实施。受管由负责人在终端批准，非受管按签字提示处理。
 
-```javascript
-const REVIEW_ROLES = {
-  L0: [],
-  L1: ['database', 'security'],
-  L2: ['architecture', 'database', 'security', 'performance'],
-  L3: ['architecture', 'concurrency', 'performance', 'database', 'security'],
-}
-```
-
-| 级别 | 适用场景（Route 判定规则要点） | 评审角色 | 是否需要人工签字 |
-|------|------------------------------|---------|-----------------|
-| L0 | 无业务行为变化的文案/注释/格式整理；配置或依赖变化须确认不改变安全和运行行为 | 无 | 不需要；须返回 `verdict=EXEMPT` 与有效的 `exemptionValid`（`workflow.js:176-178`） |
-| L1 | 无升级信号的单表 CRUD、非核心字段、小范围扩展 | database + security | 需要 |
-| L2 | 新业务流程、跨模块、缓存、批量操作 | architecture + database + security + performance | 需要 |
-| L3 | 命中任一升级信号：MQ/异步、并发、重试/幂等、分布式一致性、状态机；新表/字段类型/唯一索引；万条及以上批量；外网接口/上传；权限、租户、敏感数据 | architecture + concurrency + performance + database + security | 需要 |
-
-人工批准规则：
-
-- L1-L3 的人工签字写在 `review-summary.md`；**模型署名不算人工批准**，GateCheck 会独立核对签字与评审输入版本（`workflow.js:170-182`）。
-- 即使 Route 已报告 `approvalValid=true`，也必须通过 GateCheck 独立复核，复核不通过即 `blocked`。
-- **L0 不需要人工签字**，但必须留下真实豁免理由。
-
-> 源码中**不存在** `GATE_LEVEL_MAP` 配置对象，也**不支持**通过配置把某个复杂度批量映射到固定门禁级别；级别由 Route 每轮重新判定，命中新风险时重新分级，不确定时不默认 L0。
 
 ---
 

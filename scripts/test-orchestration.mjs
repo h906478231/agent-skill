@@ -7,7 +7,9 @@ const source = await readFile(new URL('../workflow/devops-automation-loop-yunzho
 const body = source.replace('export const meta', 'const meta')
 const Workflow = Object.getPrototypeOf(async function () {}).constructor
 const done = extra => ({ status: 'completed', evidence: ['离线固定证据'], blockers: [], ...extra })
-const route = (action = 'apply', extra = {}) => done({ action, gateLevel: 'L1', changeRoot: '/repo/openspec/changes/yunzhou-1',
+const reviewed = { tier: 'L2', decision: 'required', previous: 'a'.repeat(64), business: true, roles: [], needsReview: false }
+const exempt = { ...reviewed, tier: 'L1', decision: 'exempt', business: false }
+const route = (action = 'apply', extra = {}) => done({ action, gateLevel: 'L2', preReview: reviewed, changeRoot: '/repo/openspec/changes/yunzhou-1',
   fingerprint: action, approvalValid: true, artifactsReady: true, ...extra })
 
 test('入口不再加载独立编排 skill，必要判定内置', async () => {
@@ -62,8 +64,8 @@ async function execute(routes, overrides = {}, options = {}) {
     calls.push(label)
     if (Object.hasOwn(overrides, label)) return overrides[label]
     if (label === 'Fetch') return done({ task: { id: 1 }, codeRepo: '/repo' })
-    if (label === 'Route') return routes.shift() || done({ tasksComplete: true, approvalValid: true })
-    if (label === 'GateCheck') return done({ verdict: 'READY_FOR_HUMAN_APPROVAL', humanApproved: true,
+    if (label === 'Route') return routes.shift() || done({ tasksComplete: true, admissionValid: true })
+    if (label === 'GateCheck') return done({ preReview: reviewed, admissionValid: true, verdict: 'READY_FOR_HUMAN_APPROVAL', humanApproved: true,
       blockerCount: 0, conditionsMapped: true, inputsCurrent: true })
     if (label === 'Verify') return done({ criticalCount: 0, testsPassed: true, testsEvidence: ['测试通过'] })
     if (label === 'Commit') return done({ commitSha: 'a'.repeat(40) })
@@ -137,14 +139,14 @@ test('skipAnalysis 仍运行路由和批准检查', async () => {
 })
 test('有签字但 BLOCKED 或批准输入过期时独立拦截', async () => {
   for (const extra of [{ verdict: 'BLOCKED' }, { inputsCurrent: false }, { humanApproved: false }, { blockerCount: 1 }]) {
-    const { result, calls } = await execute([route()], { GateCheck: done({ verdict: 'READY_FOR_HUMAN_APPROVAL',
+    const { result, calls } = await execute([route()], { GateCheck: done({ preReview: reviewed, admissionValid: true, verdict: 'READY_FOR_HUMAN_APPROVAL',
       humanApproved: true, blockerCount: 0, conditionsMapped: true, inputsCurrent: true, ...extra }) })
     assert.equal(result.status, 'blocked')
     assert.ok(!calls.includes('Apply'))
   }
 })
 test('L0 通过明确豁免，不要求伪造人工签字', async () => {
-  const { result } = await execute([route('apply', { gateLevel: 'L0' })], { GateCheck: done({ verdict: 'EXEMPT',
+  const { result } = await execute([route('apply', { gateLevel: 'L0', preReview: { ...exempt, tier: 'L0' }, approvalValid: false })], { GateCheck: done({ preReview: { ...exempt, tier: 'L0' }, admissionValid: true, verdict: 'EXEMPT',
     exemptionValid: true, blockerCount: 0, conditionsMapped: true, inputsCurrent: true }) })
   assert.equal(result.status, 'completed')
 })
@@ -154,5 +156,18 @@ test('未执行测试或缺少测试证据不能提交', async () => {
       testsPassed: true, testsEvidence: ['实际测试'], ...extra }) }, { autoCommit: true })
     assert.equal(result.status, 'blocked')
     assert.ok(!calls.includes('Commit'))
+  }
+})
+
+test('云舟：L1 免审不伪造签字，缺判定、缺报告或业务未签字不实施', async () => {
+  const check = done({ preReview: exempt, admissionValid: true, verdict: 'EXEMPT', exemptionValid: true,
+    blockerCount: 0, conditionsMapped: true, inputsCurrent: true })
+  const valid = await execute([route('apply', { gateLevel: 'L1', preReview: exempt, approvalValid: false })], { GateCheck: check })
+  assert.equal(valid.result.status, 'completed')
+  assert.ok(!valid.calls.includes('Gate'))
+  for (const value of [undefined, { ...reviewed, decision: 'invalid' }, { ...reviewed, needsReview: true }, reviewed]) {
+    const { calls, result } = await execute([route('apply', { preReview: value })], { GateCheck: check })
+    assert.ok(!calls.includes('Apply'))
+    assert.equal(result.status, 'blocked')
   }
 })

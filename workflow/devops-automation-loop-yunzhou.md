@@ -124,19 +124,20 @@ IF fetched 未完成 OR 返回任务 ID 不匹配 OR 仓库不是绝对路径:
     IF artifactsReady != true OR changeRoot 非绝对路径:
         RETURN blocked
 
-    IF action=gate OR approvalValid != true:
+    IF 缺少有效 facts.preReview: RETURN blocked
+    IF 必评 AND (action=gate OR needsReview OR approvalValid != true):
         gate = RUN(Gate, 检查/执行评审，必要时等待人工)
         IF gate 未完成:
             RETURN gate
         CONTINUE
 
-    checked = RUN(GateCheck, 独立读取实际门禁和输入版本)
-    IF L0:
-        批准有效 = verdict=EXEMPT AND exemptionValid=true
+    checked = RUN(GateCheck, 独立读取同一判定和版本，运行 verify-approval)
+    IF 已核对 L0/L1 明确免审:
+        准入有效 = verdict=EXEMPT AND exemptionValid=true
     ELSE:
-        批准有效 = verdict=READY_FOR_HUMAN_APPROVAL AND humanApproved=true
+        准入有效 = verdict=READY_FOR_HUMAN_APPROVAL AND humanApproved=true
 
-    IF checked 未完成 OR 批准无效 OR blockerCount != 0
+    IF checked 未完成 OR 准入无效 OR blockerCount != 0
        OR conditionsMapped != true OR inputsCurrent != true:
         RETURN blocked
 
@@ -161,7 +162,7 @@ WHILE plannedAction != done:
 
     IF plannedAction=apply:
         checked = RUN(Route, 独立核对任务完成且批准未失效)
-        IF checked 未完成 OR tasksComplete != true OR approvalValid != true:
+        IF checked 未完成 OR tasksComplete != true OR admissionValid != true:
             RETURN blocked
 
     IF plannedAction=verify:

@@ -2,23 +2,16 @@ export const meta = {
   name: 'technical-review-gate',
   description: 'OpenSpec 技术评审门禁：并行调度架构/并发/性能/数据库/安全五个专项评审 Agent，汇总为 review-summary，停在人工确认门禁（编码前，不写业务代码）',
   phases: [
-    { title: 'Review', detail: '五个专项评审 Agent 并行审查已确定的技术方案' },
+    { title: 'Review', detail: '先按需独立复核业务，再分发同版规格给所选专项' },
     { title: 'Summarize', detail: '汇总各维度风险与建议，产出门禁裁决与人工确认区' },
   ],
 }
 
-// args:
-//   { change: '<change-name>', level: 'L2' }           完整方案全量重走：按等级推导纳入维度，纳入维度全跑
-//   { change: '<name>', level: 'L2', roles: ['security'] }
-//                                                     增量重走：只重跑 roles（必须在纳入维度内），其余纳入维度沿用上轮 review/<role>.md
-//   { change: '<name>', tier: 'mvp', roles: ['security', 'concurrency'] }
-//                                                     MVP 且命中升级信号：roles 取 shared/gate-levels.md 映射表的结果，
-//                                                     只跑这些维度并使用 MVP 评审标准，其余维度记为「不适用」而非沿用上轮
-//   以上任一形态都可加 skillDir: '/abs/path/...'      显式指定本 skill 的安装目录，省去子 agent 自行探测
+// preReview 为固定判定，excluded 按未选专项键说明理由。roles 仅用于增量重走。
 // changedLocations 可选：{ locations: ['design.md:85-92'], originalHashes: { <相对路径>: <原始 SHA-256> } }。
 // change 必填：缺省时报错，不回落到任何默认变更（否则会把评审产物静默写进同名变更目录）。
 if (!args || !args.change) {
-  throw new Error("缺少必填参数 change：请传入 OpenSpec 变更名，例如 { change: 'add-ste-gate', level: 'L2' }")
+  throw new Error("缺少必填参数 change：请传入 OpenSpec 变更名，并附上已核对的 preReview")
 }
 const change = args.change
 const base = `openspec/changes/${change}`
@@ -38,7 +31,7 @@ const locateHint = skillDir
       `项目级优先于全局。下文所有 <SKILL_DIR> 均替换为该路径。`,
     ].join('')
 
-// 每个专项评审角色：读取 proposal.md + design.md，按角色清单审查，写入 review/<key>.md。
+// 每个专项评审角色：读取同版提案、设计、规格，返回结构化结果。
 // 角色提示词固化在 <SKILL_DIR>/roles/<key>.md，子 agent 需先读取该文件作为自身评审准则。
 // 随 skill 安装即可跨项目复用，不依赖被评审项目的目录结构。
 const ROLES = [
@@ -49,69 +42,27 @@ const ROLES = [
   { key: 'security', title: '安全评审', focus: '权限越权(IDOR)/数据泄露脱敏/参数校验/接口限流/CSV注入/加密合规' },
 ]
 
-// 完整方案的等级 → 纳入维度，与 shared/gate-levels.md 分级表一致（改动时两边同步，scripts/test-doc-consistency.mjs 会比对）。
-// L0 豁免门禁，不进入本脚本。
-const LEVEL_ROLES = {
-  L1: ['database', 'security'],
-  L2: ['architecture', 'database', 'security', 'performance'],
-  L3: ['architecture', 'concurrency', 'performance', 'database', 'security'],
+const decision = args.preReview
+const uniqueKeys = (list, allowed) => Array.isArray(list) && list.length === new Set(list).size && list.every(k => allowed.includes(k))
+const technical = ROLES.map(r => r.key)
+if (['tier', 'level', 'addRoles', 'skipRoles'].some(k => args[k] !== undefined) || decision?.decision !== 'required' ||
+    !['L1', 'L2', 'L3'].includes(decision.tier) || !['MVP', '完整方案'].includes(decision.solution) ||
+    !/^[a-f0-9]{64}$/.test(decision.previous) || typeof decision.business !== 'boolean' ||
+    !uniqueKeys(decision.roles, technical) || !uniqueKeys(decision.signals, decision.roles) ||
+    decision.tier === 'L1' && (decision.business || decision.signals.length) || !decision.business && !decision.roles.length) {
+  throw new Error('缺少有效评审判定，不能用旧参数选择范围，请重新判定')
 }
-
-// 纳入范围由脚本推导，不交给调用方手工翻译：翻译错一次，评审范围就静默错一次。
-//   MVP：纳入维度 = roles（映射表结果），其余「不适用」；
-//   完整方案：基础维度与 addRoles（全部信号映射维度）取并集，再扣除 skipRoles。
-//   roles 只能在最终纳入维度内收窄为增量重走。
-if (args.roles !== undefined && !Array.isArray(args.roles)) {
-  throw new Error(`roles 必须是数组，例如 ['security']，当前为 ${JSON.stringify(args.roles)}`)
+const level = decision.tier
+const skipped = ROLES.filter(r => !decision.roles.includes(r.key)).map(({ key }) => ({ key, reason: decision.excluded?.[key] }))
+if (skipped.some(r => typeof r.reason !== 'string' || !r.reason.trim()) || Object.keys(decision.excluded ?? {}).length !== skipped.length) {
+  throw new Error('判定缺少未选专项的客观理由，或与角色冲突')
 }
-const requested = (args.roles || []).filter(Boolean)
-const unknown = requested.filter(k => !ROLES.some(r => r.key === k))
-if (unknown.length > 0) {
-  throw new Error(`roles 含未知维度 ${JSON.stringify(unknown)}，可选值：${ROLES.map(r => r.key).join(', ')}`)
-}
-// MVP 分层：未纳入的维度不适用（不是沿用上轮），见 shared/gate-levels.md「方案类型维度」。
-const mvp = args.tier === 'mvp'
-const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
-const level = args.level || null
-if (mvp && level) {
-  throw new Error(`tier: 'mvp' 不使用 L 等级，纳入维度由 roles 给出；请去掉 level（当前 ${level}）`)
-}
-// MVP 的维度来自 gate-levels.md 映射表；没有有效 roles 说明调用方漏传映射结果，不能静默按 5 维度全跑。
-if (mvp && requested.length === 0) {
-  throw new Error(`tier: 'mvp' 必须传 roles（按 gate-levels.md「信号到维度的映射表」得出的维度），当前 roles 为 ${JSON.stringify(args.roles)}`)
-}
-if (!mvp && level === 'L0') {
-  throw new Error('L0 豁免技术评审门禁，不运行本脚本；豁免理由写在变更目录 overview.md 开头（见 shared/gate-levels.md）')
-}
-if (!mvp && !hasOwn(LEVEL_ROLES, level)) {
-  throw new Error(`完整方案必须传 level（L1 / L2 / L3，按 shared/gate-levels.md 判定），当前为 ${JSON.stringify(args.level)}`)
-}
-if (mvp && (args.addRoles !== undefined || args.skipRoles !== undefined)) {
-  throw new Error('MVP 仅由 roles 指定信号映射维度，不接受 addRoles 或 skipRoles')
-}
-const addRoles = args.addRoles === undefined ? [] : args.addRoles
-if (!Array.isArray(addRoles)) throw new Error('addRoles 必须是维度数组')
-const signalRoles = ROLES.filter(r => addRoles.includes(r.key))
-if (addRoles.some(key => !signalRoles.some(r => r.key === key))) throw new Error('addRoles 含未知维度')
-const skipRoles = args.skipRoles === undefined ? {} : args.skipRoles
-if (!skipRoles || typeof skipRoles !== 'object' || Array.isArray(skipRoles)) throw new Error('skipRoles 必须是维度到理由的对象')
-const included = mvp ? requested : [...(LEVEL_ROLES[level] || []), ...addRoles]
-for (const [key, reason] of Object.entries(skipRoles)) {
-  if (!ROLES.some(r => r.key === key)) throw new Error(`skipRoles 含未知维度：${key}`)
-  if (typeof reason !== 'string' || !reason.trim()) throw new Error(`skipRoles.${key} 必须给出非空理由`)
-  if (addRoles.includes(key)) throw new Error(`不能跳过信号映射维度：${key}`)
-  if (!included.includes(key)) throw new Error(`skipRoles.${key} 不在 ${level} 的纳入维度内`)
-}
-const skipped = ROLES.filter(r => hasOwn(skipRoles, r.key)).map(({ key }) => ({ key, reason: skipRoles[key].trim() }))
-const scope = ROLES.filter(r => included.includes(r.key) && !hasOwn(skipRoles, r.key))
-if (!scope.length) throw new Error('跳过后须至少保留 1 个维度')
-const outOfScope = requested.filter(k => !scope.some(r => r.key === k))
-if (outOfScope.length > 0) {
-  throw new Error(`roles ${JSON.stringify(outOfScope)} 不在 ${level} 的纳入维度 [${scope.map(r => r.key).join(', ')}] 内；请先核对等级和跳过项`)
-}
-// 增量重走：roles 非空时只重跑这些维度；MVP 的 roles 即纳入范围，总是全跑。
-const requestedRerun = !mvp && requested.length > 0 ? scope.filter(r => requested.includes(r.key)) : scope
-const excluded = ROLES.filter(r => !included.includes(r.key))
+const signalRoles = ROLES.filter(r => decision.signals.includes(r.key))
+const scope = ROLES.filter(r => decision.roles.includes(r.key))
+if (decision.business) scope.unshift({ key: 'business', title: '独立业务复核', focus: '从用户原文独立核对重要规则和反例、业务增删与场景覆盖' })
+const requested = args.roles ?? []
+if (!uniqueKeys(requested, scope.map(r => r.key))) throw new Error('重跑角色须为应审范围内的唯一键')
+const requestedRerun = requested.length ? scope.filter(r => requested.includes(r.key)) : scope
 
 const FINDING_SCHEMA = {
   type: 'object',
@@ -144,6 +95,9 @@ const REVIEW_SCHEMA = {
   required: ['role', 'verdict', 'blockers', 'findings', 'pendingTriggers', 'report', 'ledger'],
   properties: {
     role: { type: 'string' },
+    businessCoverage: { type: 'array', items: { type: 'object', required: ['rule', 'scenario', 'basis', 'conclusion'],
+      properties: { rule: { type: 'string' }, scenario: { type: 'string' }, basis: { type: 'string' }, conclusion: { type: 'string' },
+        expectedResult: { type: 'string' }, designResult: { type: 'string' } } } },
     verdict: { type: 'string', enum: ['通过', '有条件通过', '打回'] },
     blockers: { type: 'array', items: { type: 'string' } },
     report: { type: 'string' },
@@ -161,30 +115,29 @@ const REVIEW_SCHEMA = {
 phase('Review')
 
 const keys = rs => rs.map(r => r.key).join(', ')
-const mvpNote = mvp
-  ? `本次评审使用 MVP 标准。必须先阅读 ${SD}/shared/mvp-review-standard.md 理解 MVP 评审原则，只报告阻断性问题，不报告 MVP 已接受的权衡。`
-  : ''
-
 // 角色与汇总共用同一份评审输入；文件读取交给子 agent，workflow 本身不访问文件系统。
-const assumptionsRequired = mvp || level === 'L2' || level === 'L3'
+const assumptionsRequired = level === 'L2' || level === 'L3'
 const baseline = await agent(
   [
     locateHint,
     assumptionsRequired ? `用固定 design 正文按 ${SD}/../openspec-explore/shared/operating-assumptions.md 核对运行假设；缺失或不符时返回 assumptionsValid: false，不分发给评审角色。` : '本等级不要求检查运行假设；assumptionsValid 返回 true。',
     `按 ${SD}/shared/gate-policy.md 第 5 节，在分发前固定 ${base} 的规划内容与文件集合。`,
-    `行文输入须与脚本快照中的原始摘要、任务内容摘要一致。通过 node ${SD}/scripts/review-write.mjs publication-context ${base} 读取 baselineSequence 作为 registrationBase。仅存在 .opsx/state.json 时返回 managed: true。`,
+    `行文输入须与脚本快照中的原始摘要、任务内容摘要一致。通过 node ${SD}/scripts/review-write.mjs publication-context ${base} 读取 baselineSequence 作为 registrationBase。存在 .opsx/state.json 或受管标记即为受管，状态缺失时停止。`,
+    `调用 implementation-gate.mjs pre-review ${base}，核对判定与 ${JSON.stringify(decision)} 中的等级、方案、角色、信号和未选理由一致。返回实际 previous；检查事实摘录、版本与全部直接调用方，缺失或矛盾、重要规则未选业务、判定不符时 factsValid=false。独立列出所有重要规则对应的能力/场景名 coverageRequired；返回 priorPending 和已核对可沿用角色 reusable。冻结时核实业务阻断处理记录后才返回 businessResolved=true。`,
     `只读，返回 proposal、design 的全文、planningTexts（tasks.md 及所有 specs 文件的原文）、originalHashes（相对路径到哈希）、tasksHash、registrationBase、priorReview（是否已有任一纳入维度的报告或汇总）。分发前运行 node ${SD}/scripts/review-write.mjs snapshot ${base}，将完整 JSON 输出作为字符串放入 writeSnapshot，并核对与固定规划一致。无法读取或验证时不要编造值。`,
   ].join('\n'),
   { label: 'capture-input', phase: 'Review', schema: {
     type: 'object', additionalProperties: false,
-    required: ['proposal', 'design', 'planningTexts', 'originalHashes', 'tasksHash', 'registrationBase', 'priorReview', 'writeSnapshot', 'assumptionsValid'],
+    required: ['previous', 'factsValid', 'coverageRequired', 'proposal', 'design', 'planningTexts', 'originalHashes', 'tasksHash', 'registrationBase', 'priorReview', 'writeSnapshot', 'assumptionsValid'],
     properties: {
       proposal: { type: 'string', minLength: 1 },
       design: { type: 'string', minLength: 1 },
       planningTexts: { type: 'object', additionalProperties: { type: 'string' } },
       priorReview: { type: 'boolean' },
       assumptionsValid: { type: 'boolean' },
-      managed: { type: 'boolean' },
+      managed: { type: 'boolean' }, previous: { type: 'string' }, factsValid: { type: 'boolean' }, businessResolved: { type: 'boolean' },
+      coverageRequired: { type: 'array', items: { type: 'string' } },
+      priorPending: { type: 'array', items: { type: 'string' } }, reusable: { type: 'array', items: { type: 'string' } },
       writeSnapshot: { type: 'string', minLength: 1 },
       originalHashes: { type: 'object', additionalProperties: { type: 'string', pattern: '^[0-9a-f]{64}$' } },
       tasksHash: { type: 'string', pattern: '^[0-9a-f]{64}$' },
@@ -211,6 +164,15 @@ function matchesInput(candidate) {
   return Object.keys(candidate).length === paths.length && paths.every(file => candidate[file] === originalHashes[file])
 }
 
+const fixed = JSON.parse(writeSnapshot)
+if (baseline.factsValid !== true) throw new Error('事实或判定依据不成立，停止分发')
+if (baseline.previous !== decision.previous || fixed.previous !== decision.previous || !matchesInput(fixed.planning) || fixed.taskContent !== baseline.tasksHash) {
+  throw new Error('判定或规划快照不一致，停止分发')
+}
+const specs = Object.fromEntries(Object.entries(planningTexts).filter(([file]) => file.startsWith('specs/')))
+if (!Object.keys(specs).length || Object.keys(specs).some(k => !originalHashes[k] || !specs[k]?.trim()) ||
+    Object.keys(originalHashes).some(k => k.startsWith('specs/') && !specs[k])) throw new Error('固定规格不完整')
+if (decision.business !== Boolean(baseline.coverageRequired?.length)) throw new Error('业务判定与重要场景不符')
 const coordinates = value => {
   if (typeof value !== 'string') return false
   const match = /^([^:\n]+):[1-9]\d*(?:-[1-9]\d*)?$/.exec(value)
@@ -223,15 +185,15 @@ const candidateLocations = matchesInput(supplied?.originalHashes) && Array.isArr
 let rerun = requestedRerun
 let locations = []
 let scopeNote = '首轮或无需限定范围：审 proposal 与 design 全文。'
-if (priorReview || (!mvp && requested.length) || supplied !== undefined) {
+if (priorReview || requested.length || supplied !== undefined) {
   const check = await agent([
     locateHint,
     `只读。按 ${rangeRule} 核对重走范围。不要重新读取磁盘上的本轮规划正文。`,
     `逐维度比对其最后一次完成评审的输入，核对旧正文哈希、变化前后的完整文件集合与每处实质差异；含任务进度排除。`,
     `运行假设的旧值与当前值不同时，不论登记为措辞、范围收窄还是条件落点，都按 ${SD}/../openspec-explore/shared/operating-assumptions.md 的方向判据逐行比较旧值与新值。出现放宽、新增数量对象、含义变化、混合或无法判断，或比较结果与登记档位不一致时，返回 assumptions-changed；措辞登记的说明不以「用户选择：」开头时，返回 assumptions-changed；范围收窄或条件落点登记的说明不以「用户选择：」开头或未写触发阈值时，返回 assumptions-changed。全部符合时按登记的位置核对，不因运行假设返回 assumptions-changed。`,
-    `核对当前 specs/tasks 的行为依据，缺失返回 planning-incomplete。`,
+    `核对当前 specs/tasks 的行为依据；规格单独改变也要核对影响，业务含义变化先重判业务，新增或待执行角色不能沿用，缺失返回 planning-incomplete。`,
     `覆盖全部相关差异才返回 covered。存在漏登记、旧正文不可核对或无法确认范围，返回 unknown；只有能确定影响的维度才写 roles，影响不明或区块变化则全量。`,
-    `定稿后只从汇总摘取位置，严禁把结论传给评审角色。定稿前可在 locations 写 design.md 的决策节编号（如 D5）或固定输入的文件:行号。`,
+    `受管定稿后从 state.planningUpdates 读取登记，措辞与收窄的用户选择说明取对应行的 basis，文件级记录不能缩为单行。非受管定稿后只从汇总摘取位置，严禁把结论传给评审角色。定稿前可在 locations 写 design.md 的决策节编号（如 D5）或固定输入的文件:行号。`,
     `全部纳入维度：${keys(scope)}；申请重走：${keys(requestedRerun)}。`,
     `固定规划：${JSON.stringify({ 'proposal.md': proposal, 'design.md': design, ...planningTexts })}`,
     `固定版本：${JSON.stringify(inputVersion)}`,
@@ -243,6 +205,7 @@ if (priorReview || (!mvp && requested.length) || supplied !== undefined) {
       locations: { type: 'array', items: { type: 'string' } },
     },
   } })
+  if (args.frozen && check?.status !== 'covered') throw new Error('冻结后只能补齐同版待执行专项')
   if (check?.status === 'planning-incomplete') throw new Error('规划缺少行为依据，停止评审；先用 /opsx:update 补齐规划')
   const validRoles = Array.isArray(check?.roles) && check.roles.length > 0 && check.roles.every(key => scope.some(r => r.key === key))
   const noLocations = !Array.isArray(check?.locations) || !check.locations.length || !check.locations.every(value => coordinates(value) || /^D\d+$/.test(value))
@@ -258,22 +221,27 @@ if (priorReview || (!mvp && requested.length) || supplied !== undefined) {
       : '登记覆盖或旧输入无法核对；受影响维度审 proposal 与 design 全文，不沿用对应旧报告。'
   }
 }
+const pending = baseline.priorPending ?? []
+if (!uniqueKeys(pending, decision.roles)) throw new Error('待执行角色与判定不符')
+const reusable = baseline.reusable ?? []
+if (args.frozen) {
+  if (!priorReview || !pending.length || !baseline.businessResolved || !decision.business ||
+      scope.some(r => !pending.includes(r.key) && !reusable.includes(r.key))) throw new Error('冻结后缺少业务处理或沿用依据')
+  rerun = scope.filter(r => pending.includes(r.key))
+} else {
+  rerun = scope.filter(r => rerun.includes(r) || pending.includes(r.key) || !reusable.includes(r.key))
+}
 const reuse = scope.filter(r => !rerun.includes(r))
 const incremental = reuse.length > 0
-
-if (mvp) {
-  log(`MVP 分层评审：只跑 [${keys(rerun)}]；不适用 [${keys(excluded)}]。`)
-} else {
-  log(`${level}：纳入 [${keys(scope)}]；本轮重跑 [${keys(rerun)}]${incremental ? `；沿用上轮 [${keys(reuse)}]` : ''}${excluded.length ? `；未纳入 [${keys(excluded)}]` : ''}。`)
-}
-
-// 只对待重跑维度分发固定的方案内容。角色准则仍由各子 agent 读取。
-const reviews = await parallel(rerun.map(r => () =>
-  agent(
+const review = async r => {
+  const priorReport = fixed.reports?.[`review/${r.key}.md`]
+  const range = pending.includes(r.key) || !isHash(priorReport)
+    ? '本角色首次纳入或之前未执行，核对同版提案、设计与增量规格全文。' : scopeNote
+  const result = await agent(
     [
       `你是「${r.title} Agent」，在 OpenSpec 技术评审门禁（编码前）审查一个已确定但尚未实现的技术方案。`,
       `严格铁律：本阶段不写任何业务代码，只识别问题并给建议。`,
-      mvpNote,
+      '按同版场景核对技术约束。每轮建议须比较最小修复仍失败的证据、更小替代与代价，未经用户确认不得扩大范围或把建议直接转为条件。',
       ``,
       locateHint,
       ``,
@@ -281,10 +249,10 @@ const reviews = await parallel(rerun.map(r => () =>
       `  · ${SD}/roles/${r.key}.md —— 你的角色定位、审查清单、本维度闭环判据；`,
       `  · ${SD}/shared/finding-format.md —— finding 10 个字段、五条硬规则、维度结论取值；`,
       `  · ${SD}/shared/closed-loop-verification.md —— 上轮闭环验证规则。`,
-      `第二步：只使用下面传入的 proposal.md 与 design.md 正文；不重新读取磁盘上的方案。先读取「运行假设」区块（如有），用其威胁模型与规模上限判断触发场景。`,
-      JSON.stringify({ 'proposal.md': proposal, 'design.md': design }),
+      `第二步：只使用下面传入的 proposal.md、design.md 和增量规格正文；不重新读取磁盘上的方案。先读取「运行假设」区块（如有），用其威胁模型与规模上限判断触发场景。`,
+      JSON.stringify({ 'proposal.md': proposal, 'design.md': design, ...specs }),
       `第三步（上轮闭环验证）：按 ${rangeRule} 先处理上轮闭环。仅当 design.md 末尾存在「## 评审意见闭环记录」区块时执行，完全按 ${SD}/shared/closed-loop-verification.md 的规则处理其中「维度」属于你（${r.title}）的每一行，并结合角色文件里的「本维度闭环判据」判定。你是全新上下文，没有上轮记忆 —— 不做这一步就会重复报同一问题或漏掉验证。`,
-      `第四步：按 ${rangeRule}。${scopeNote} 不读取该范围以外的登记结论，不读取 review-summary.md 或其他维度的报告。`,
+      `第四步：按 ${rangeRule}。${range} 不读取该范围以外的登记结论，不读取 review-summary.md 或其他维度的报告。`,
       `围绕 ${r.focus} 逐项审查。每条 finding 含 id/severity(Blocker|Major|Minor)/location/plainLanguage/trigger/impact/fix，字段含义与硬规则以 ${SD}/shared/finding-format.md 为准。触发方式代码按硬规则 4；Blocker 与 Major 的 impact 以目标关系前缀 [目标 N]、[原有] 或 [不命中] 开头，判据见 finding-format.md 硬规则 5，写不出 N 时不得写 [目标 N]。缺码或错码的 Blocker、Major 连同 ID、触发场景、位置和后果先放入 pendingTriggers，不先写入「建议」或「假设外观察」，也不凭格式降级。新问题用新 ID，避免与闭环记录中的历史 ID 冲突。`,
       managed
         ? `第五步：返回结构化 Findings、ledger、pendingTriggers 和 closures。核对修复已落地的历史 finding 在 closures 提供原 ID 和可定位的 basis。未核实的条目保持开放。report 返回空文本，Markdown 由发布命令生成。`
@@ -293,37 +261,38 @@ const reviews = await parallel(rerun.map(r => () =>
     ].join('\n'),
     { label: `review:${r.key}`, phase: 'Review', schema: REVIEW_SCHEMA }
   )
-)).then(rs => rs.filter(Boolean))
-
+  if (result?.role !== r.key || !['通过', '有条件通过', '打回'].includes(result.verdict) || !Array.isArray(result.findings)) throw new Error(`角色不可用或无有效结果：${r.key}`)
+  return result
+}
+const business = rerun.find(r => r.key === 'business')
+const reviews = []
+let pendingRoles = []
+if (business) {
+  const first = await review(business)
+  if (!baseline.coverageRequired.every(name => first.businessCoverage?.some(row => row.scenario === name &&
+      [row.rule, row.basis, row.conclusion].every(v => typeof v === 'string' && v.trim())))) throw new Error('业务覆盖缺少场景、依据或结论，交回独立角色补齐')
+  reviews.push(first)
+  if (first.verdict === '打回' || first.blockers?.length || first.pendingTriggers?.length ||
+      first.findings.some(f => f.severity === 'Blocker' && !/^\[(原有|不命中)\]/.test(f.impact))) {
+    pendingRoles = rerun.filter(r => r.key !== 'business').map(r => r.key)
+    rerun = [business]
+  }
+}
+reviews.push(...await parallel(rerun.filter(r => r.key !== 'business').map(r => () => review(r))))
 phase('Summarize')
-
-// 汇总裁决对全部纳入维度求值：重跑维度用本轮结构化结论；沿用维度由汇总人读取上轮 review/<key>.md 参与裁决。
-// 脚本环境没有文件系统 API，无法预判沿用维度的上轮产物是否存在，因此把「不存在时怎么办」写成确定指令，
-// 防止汇总人为一个从未跑过的维度编造上轮结论。
-const reuseNote = mvp
-  ? `本轮为 MVP 分层评审（方案类型 MVP 且命中升级信号）。以下维度不适用，不参与裁决，在一览表中标注「不适用」，理由引用 ${SD}/shared/gate-levels.md「信号到维度的映射表」中命中的信号行：${keys(excluded)}。`
-  : [
-      `本轮变更等级 ${level}，纳入维度：${keys(scope)}。`,
-      `完整的信号映射维度：${keys(signalRoles) || '无'}。在汇总的分级结论与 overview.md 分级行的依据中写入这份清单与跳过项。`,
-      skipped.length
-        ? `以下维度具名跳过，不参与裁决，不读取其 review 文件；在一览表中照录：${skipped.map(({ key, reason }) => `${key}：不适用（理由：${reason}）`).join('；')}。`
-        : '',
-      excluded.length
-        ? `以下维度不在 ${level} 的纳入范围，不参与裁决，不要读取其 review 文件，在一览表中标注「未纳入」：${keys(excluded)}。`
-        : '',
-      incremental
-        ? `本轮为增量重走。以下纳入维度沿用上一轮结论，读取其 ${base}/review/<key>.md 参与裁决，并在一览表中标注「沿用上轮」：${keys(reuse)}。` +
-          `若某个沿用维度的 review/<key>.md 不存在：不要推测、不要编造上轮结论，在一览表中标注「缺上轮产物」，` +
-          `并按 ${SD}/shared/gate-policy.md 第 1 节把门禁裁决定为 BLOCKED，提示把该维度加入 roles 重跑。`
-        : `本轮为全量重走，纳入维度均为本轮最新结论。`,
-    ].filter(Boolean).join('\n')
+const reuseNote = [
+  `分级 ${level}；全部应审：${keys(scope)}；信号映射：${keys(signalRoles)}；未选依据：${JSON.stringify(skipped)}。`,
+  `previous 为 ${decision.previous}；pendingRoles 为 ${JSON.stringify(pendingRoles)}。待执行不链接旧报告，未补齐时保持 BLOCKED。冻结后只补齐同轮待执行项，不重开评审。`,
+  `转录业务角色 businessCoverage，逐条核对依据和计算结果。缺项停止发布。每轮核对最小修复、失败证据、替代和代价，未经确认的扩展建议只交主会话询问用户，不得转为条件或任务；保留原问题，冻结后不因建议重开评审。`,
+  incremental ? `标注「沿用上轮」：${keys(reuse)}。核对沿用依据，缺失时不要推测、不要编造上轮结论。` : '不沿用旧结果。',
+].join('\n')
 
 const summary = await agent(
   (managed ? [
     reuseNote,
     `按 ${SD}/shared/artifact-publication.md 与 gate-policy.md 核对角色结果、历史台账、条件落点、撤销和运行假设。`,
     `新条件保留来源 finding ID、原文和待处理状态。实质阻断或条件未闭环时按 Step 3 交主会话；运行假设放宽须全量重审。`,
-    `调用 node ${SD}/scripts/opsx.mjs review-publish ${change}，从 stdin 传 expected、baselineSequence、round、roles、rerun、findings、closures 和 conditions，tier 为 ${mvp ? 'MVP' : level}。roles 为纳入维度 [${keys(scope)}]，rerun 为重跑维度 [${keys(rerun)}]。expected 原样取分发前固定快照，baselineSequence 为 ${inputVersion.registrationBase}。改写了规划或快照丢失时停止发布。`,
+    `调用 node ${SD}/scripts/opsx.mjs review-publish ${change}，从 stdin 传 expected、baselineSequence、round、roles、rerun、findings、closures 和 conditions，tier 为 ${level}。roles 为纳入维度 [${keys(scope)}]，rerun 为重跑维度 [${keys(rerun)}]。expected 原样取分发前固定快照，baselineSequence 为 ${inputVersion.registrationBase}。改写了规划或快照丢失时停止发布。`,
     `按 artifact-publication.md 转录已复核的 closures 和人工处理决定。未经用户决定不得标记 risk-accepted、false-positive 或 deferred。`,
     `结构化结果：${JSON.stringify(reviews)}。字段转换：businessImpact → feature，module → modules，plainLanguage → summary，fix → recommendation，role 来自评审维度。`,
     `固定写入版本：${writeSnapshot ?? '无，停止发布'}`,
@@ -349,20 +318,20 @@ const summary = await agent(
     `11) 条件清单按 gate-policy.md 第 1 节；对应任务或行号也接受只改规划的 <文件>:<行号>。新条件写为待处理，保存来源 finding ID、维度及原文；无落点的已处理条件仍视同 Blocker。`,
     `12) 上轮闭环验证结果（仅当各维度 review 中存在「上轮闭环验证」小节时）：汇总哪些历史 finding 已闭环、哪些声称已闭环但实际未闭环，并给出各自的 status 取值。任何「声称已闭环但实际未闭环」的项一律按未闭环 Blocker 计入裁决。`,
     `13) 术语表：只列本次评审实际出现的专有名词 → 白话解释。这是让签字人真正读懂 Blocker 的前提。`,
-    `14) 分级结论：方案类型（MVP / 完整方案）+ 命中的升级信号 + 变更等级（完整方案为 L1/L2/L3，必须与本轮的 ${mvp ? 'MVP 分层' : level} 一致）或纳入维度（MVP，按映射表）+ 判定人 + 依据，规则见 ${SD}/shared/gate-levels.md。同时确保变更目录 overview.md 开头也写有这一行（还没有该文件时，创建只含文件头与分级行的最小 overview.md）——实现阶段的归档门禁从 overview.md 读等级判定双轴评审是否必需。`,
+    `14) 分级结论：按固定判定 ${level} 列方案、信号、专项和未选理由，不覆盖分级行。`,
     `15) 评审输入版本：按 gate-policy.md 第 5 节转录分发时固定的原始 SHA-256、任务内容 SHA-256 与登记基线序号，不用当前值替换。输入无法确认或当前文件集合或原始哈希不一致时，裁决为 BLOCKED，不发布可签字裁决。`,
     `分发时固定的输入版本：${JSON.stringify(inputVersion)}`,
     `16) 定稿与签字后修改：覆盖汇总前先读取既有 review-summary.md（如存在）。按 gate-policy.md 第 5 节写「定稿轮：R<n>」与登记表，保留旧登记行。尚未达到定稿条件时不新写定稿轮。收窄范围或接受风险清除最后一条实质 Blocker 后，也先处理条件再定稿。运行假设放宽（含混合或方向无法判断）须保持 BLOCKED 并全量重审；措辞与用户选择的收窄不重走，方向判据见 operating-assumptions.md。`,
     `17) 收敛检查：按 gate-policy.md 第 6 节，自第 3 轮起写表，列为轮次 | 纳入维度数 | 新增 Blocker | 新增 Major | 开放 Blocker。第 1、2 轮不写此节，只在既有小节保留统计依据。从第 3 轮的评审结果起冻结方案，裁决为 BLOCKED 时只列收窄范围、移到后续变更、risk accepted。`,
-    `18) 人工确认区：人工确认区是最后一节，正文引用这几行时不从行首写起。不生成独立签字示例，代码块和 HTML 注释也不例外。签字说明使用普通文字，只在人工确认区保留待用户填写的签字行。按 gate-policy.md「机器可读裁决行」的格式先写 "Gate-Level: ${mvp ? 'MVP' : level}" 与 "Gate-Verdict: <READY_FOR_HUMAN_APPROVAL 或 BLOCKED，取第 5 项裁决>" 两行，再留一行 "Technical Review Approved: __________"（待人工填写），并注明批准前禁止 /opsx:apply；L3 追加一行 "复核: __________"（建议第二人复核，非必填）。`,
-    `使用 ${SD}/scripts/review-write.mjs publish ${base} 通过 stdin 传 JSON：expected 为分发前固定的写入版本、roles 是全部纳入维度、reports 是本轮候选角色 Markdown、summary 是拟写入汇总。没有可核对的版本时停止，拒绝直接写。保护内复核与写入见 gate-policy.md 第 4 节；任何失败不得声称已发布或提示签字。`,
+    `18) 人工确认区：人工确认区是最后一节，正文引用这几行时不从行首写起。不生成独立签字示例，代码块和 HTML 注释也不例外。签字说明使用普通文字，只在人工确认区保留待用户填写的签字行。按 gate-policy.md「机器可读裁决行」的格式先写 "Gate-Level: ${level}" 与 "Gate-Verdict: <READY_FOR_HUMAN_APPROVAL 或 BLOCKED，取第 5 项裁决>" 两行，再留一行 "Technical Review Approved: __________"（待人工填写），并注明批准前禁止 /opsx:apply；L3 追加一行 "复核: __________"（建议第二人复核，非必填）。`,
+    `使用 ${SD}/scripts/opsx.mjs review-publish ${change} 发布，按 artifact-publication.md 传同版 expected、baselineSequence、previous、roles、rerun、pendingRoles 和结构化结果。`,
     `固定写入版本：${writeSnapshot ?? '无，停止发布'}`,
     `若本轮裁决为 BLOCKED，按 gate-policy.md 第 6 节判断是否提供收敛选项；第 1、2 轮回改方案时，明确提示回改 design.md 后须登记 Blocker 的闭环记录。只给出决策所需的信息，不替用户选择。`,
   ]).join('\n'),
   { label: 'summarize', phase: 'Summarize' }
 )
 
-log(`技术评审汇总已返回（${mvp ? 'MVP 分层' : incremental ? '增量重走' : '全量'}），先确认共用写入入口成功落盘。按 SKILL.md 的 Step 3 处理开放 finding。可签字时${managed ? `请在终端运行：opsx approve ${change}` : '请负责人在旧报告写入 Technical Review Approved'}。`)
+log(`技术评审汇总已返回（${incremental ? '增量重走' : '全量'}），先确认共用写入入口成功落盘。按 SKILL.md 的 Step 3 处理开放 finding。可签字时${managed ? `请在终端运行：opsx approve ${change}` : '请负责人在旧报告写入 Technical Review Approved'}。`)
 
-return { change, level: mvp ? 'MVP' : level, mode: mvp ? 'mvp' : incremental ? 'incremental' : 'full',
-  rerun: rerun.map(r => r.key), reuse: reuse.map(r => r.key), notApplicable: excluded.map(r => r.key), skipped, reviews, summary }
+return { change, level, pendingRoles, mode: incremental ? 'incremental' : 'full',
+  rerun: rerun.map(r => r.key), reuse: reuse.map(r => r.key), notApplicable: skipped.map(r => r.key), skipped, reviews, summary }

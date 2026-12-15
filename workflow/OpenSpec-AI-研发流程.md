@@ -59,7 +59,7 @@
 **三层质量保障**：
 1. **Phase 1 第一性原理**：确保解决正确的问题（表面需求 vs 底层问题）
 2. **Phase 2 交叉验证 I**：候选方案四维对比（成本/性能/复杂度/风险）—— L2/L3 至少 2 个候选方案，L0/L1 允许单一方案 + 不选其他方案的理由
-3. **Phase 3 交叉验证 II**：多角色并行评审同一方案（多维度互证）
+3. **Phase 3 交叉验证 II**：重要规则先独立复核，所选专项再并行评审
 4. **Phase 6 交叉验证 III**：实现与设计一致性核对（Coherence）
 
 ---
@@ -81,11 +81,9 @@
   • 租户隔离/权限判定/敏感数据
   • 新增跨模块依赖/新建模块
     │
-    ├─ MVP：未命中 → 跳过；命中 → 只跑信号映射维度
-    │
-    └─ 完整方案：按变更结构确定基础等级
-       命中时基础等级至少 L2，再叠加信号映射维度
-       仅无审查对象且未命中信号的维度可具名跳过
+    ├─ 重要业务规则 → 先独立复核，再派信号映射和其他有对象的专项
+    ├─ 仅技术影响 → 只派对应专项
+    └─ 无审查对象且有依据的 L0/L1 → 明确免审；MVP 不改变结论
 ```
 
 **判定口诀**：拿不准是否命中时按命中处理。拿不准是否有审查对象时保留该维度。
@@ -94,25 +92,14 @@
 
 ### 分级对照表
 
-> 📌 同步副本：下面两张表复制自 `skills/openspec-technical-review/shared/gate-levels.md`，修改请先改事实源再同步到这里；`scripts/test-doc-consistency.mjs` 会比对两者。
+| 等级 | 影响 | 编码前要求 |
+|---|---|---|
+| L0 | 无业务或关键技术行为变化，无审查对象 | 有依据免审 |
+| L1 | 局部变更，无重要规则和升级信号 | 有对象就派对应专项；能证明范围、保留行为、验证方法且无对象才免审 |
+| L2 | 重要业务规则、技术信号、新流程或跨模块影响 | 至少一个角色，须签字 |
+| L3 | 多模块分布式一致性、核心表、全栈重大改造或不可逆重大损失 | 逐项核对适用性，不派空角色；须签字，建议第二人复核 |
 
-| 等级 | 典型变更 | 门禁要求 | 人工签字 |
-|------|---------|---------|---------|
-| **L0 豁免** | 纯文案/注释/日志文案、配置值调整、格式化、依赖小版本升级、纯测试补充 | **跳过门禁**，直接apply | 不需要；L0 **不要创建 `review-summary.md`**（该文件存在即视为启用门禁、hook 会要求签字行），豁免理由记在变更目录 `overview.md` 开头（供事后追溯） |
-| **L1 轻量** | 单表单接口CRUD、新增非核心字段、既有能力的小范围扩展 | 只跑 **database + security** | 需要 |
-| **L2 标准** | 新增业务流程、跨模块调用、引入缓存、批量操作 | 跑 **architecture + database + security + performance** | 需要 |
-| **L3 全量** | 跨多模块的分布式一致性、创建核心表、全栈重大改造 | **五维度全跑** | 需要，且建议第二人复核 |
-
-**方案类型维度**：上表适用于完整方案。`design.md` 推荐 **MVP** 时按「方案类型 × 升级信号」分层：
-
-| 方案类型 | 升级信号 | 编码前评审范围 |
-|---------|---------|---------------|
-| MVP | 未命中 | 跳过技术评审，不创建 `review-summary.md`；`/opsx:propose`、`/opsx:ff` 收尾时在 `overview.md` 开头写分级行（方案类型、信号、判定人、日期） |
-| MVP | 命中 | 只跑信号映射出的维度（MVP 评审标准），其余维度记为「不适用」，仍需签字 |
-| 完整方案 | 未命中 | 按上表确定基础范围（L0 豁免） |
-| 完整方案 | 命中 | 基础等级至少为 L2，取基础维度与信号映射维度的并集；只对无审查对象的非信号维度应用具名跳过 |
-
-信号到维度：异步/MQ/重试/幂等/状态机 → concurrency；租户隔离/权限/敏感数据/对外接口/用户上传 → security；新建表/唯一索引/改字段类型 → database；批量 ≥ 1 万 → performance；新增跨模块依赖/新建模块 → architecture。实现后双轴评审按变更自身分级：L2/L3 必需，L0/L1 推荐（未生成不阻断归档）；**MVP 时仍必需** —— 未命中信号时它已跳过编码前评审，双轴是唯一的代码侧评审。归档门禁按 `overview.md` 的分级行判定，MVP 与 L2/L3 用平铺任务清单时同样要求双轴。规则唯一事实源：`skills/openspec-technical-review/shared/gate-levels.md`。
+看行为后果，不看方案名。单改计费公式也须独立业务复核并签字；仅改退款文案则核对保留行为。技术信号映射为最低要求，未选专项需说明理由。
 
 ---
 
@@ -131,7 +118,7 @@
 
 修复型变更按本次实际修改涉及的维度起步，不自动继承已归档父变更的 L3。
 
-**分级结论必须写进变更目录 `overview.md` 开头（基础等级或方案类型 + 判定人 + 依据）；若本变更走了门禁（存在 `review-summary.md`），同时写进该文件。完整方案的分级结论写出全部信号映射维度及跳过理由，汇总中的跳过项标为「不适用（理由：...）」 —— 分级本身也是一个需要负责的决策。**
+提案写明 `评审依据版本：1`。先核实事实和规格，再用 `opsx check-plan <change> --pre-review` 提交判定。已有汇总不得改走免审。受管变更须同时核对状态。
 
 记录只需一行：变更目录里有含文件头与分级行的 `overview.md` 即可，**不必为这一行跑完整总览生成**（格式见 `skills/openspec-change-overview/SKILL.md`）；跑过 `/opsx:overview` 的变更，该行在重跑时保留。
 
@@ -139,16 +126,7 @@
 
 ## ⏱️ 门禁耗时与成本预期
 
-开发者最关心「跑一次要多久」。实测量级（供参考，随方案文档长度与模型浮动）：
-
-| 模式 | 并行Agent数 | 墙钟耗时 | 相对token成本 |
-|------|-----------|---------|---------------|
-| L1（2维度） | 2 + 1汇总 | 约 2–4 分钟 | 低 |
-| L2（4维度） | 4 + 1汇总 | 约 3–6 分钟 | 中 |
-| L3（5维度全量） | 5 + 1汇总 | 约 4–8 分钟 | 高 |
-| 增量重走（1维度） | 1 + 1汇总 | 约 1–3 分钟 | 很低 |
-
-各维度子agent并行，墙钟接近「最慢的那个」而非累加。**迭代时优先用增量重走**，别每次都全量。
+免审不调用评审角色。仅涉及业务规则时只派独立业务角色；技术专项按需并行。业务阻断时只记录未执行专项，不把已有报告当成本轮结果。优先按已核对的影响范围增量重走。
 
 ---
 
@@ -236,10 +214,10 @@ Skill(skill: "openspec-explore", args: "user-nickname-field")
 - 依赖小版本升级
 - 纯测试补充
 
-**注意**：L0 **不要创建 `review-summary.md`**（该文件存在即视为启用门禁、hook 会要求签字行）。豁免理由写在变更目录 `overview.md` 开头的分级行，`/opsx:propose`、`/opsx:ff` 判定为 L0 时收尾自动写入（判定人写该命令），不同意判定时改这一行；格式见下（规则见 `skills/openspec-technical-review/shared/gate-levels.md`「分级决策责任」）。**纯小改还没进 OpenSpec 时直接改代码即可，不必为留痕单独建变更目录**。
+**注意**：有依据的 L0、L1 免审不创建汇总，也不生成批准。分级行通过命令提交，重建总览须原样保留。
 
 ```markdown
-> 分级：L0 豁免 ｜ 判定人：张三 ｜ 日期：2026-08-26 ｜ 依据：仅调整日志级别配置，不涉及业务逻辑
+> 分级：L0 ｜ 规则版本：1 ｜ 方案：完整方案 ｜ 编码前：免审 ｜ 业务复核：否 ｜ 专项：无 ｜ 信号：无 ｜ 判定人：/opsx:propose ｜ 日期：2026-12-15 ｜ 依据：只更正文案 ｜ 规划：<planningHash>
 ```
 
 ---
@@ -471,9 +449,9 @@ Skill(skill: "openspec-explore", args: "user-nickname-field")
 
 **A**: 不用。看分级表，多数是L0/L1。
 
-加字段通常是L1（只跑database+security，2个Agent，2-4分钟）。
+新增字段先查使用范围和保留行为。局部无风险且无审查对象时可明确免审。
 
-改字段类型或加唯一索引 → L3全量。
+改字段类型或增加唯一索引至少 L2，须派数据库专项。
 </details>
 
 <details>
@@ -583,7 +561,7 @@ Phase 6验证时会回溯检查实现是否解决了「底层问题」而非「�
 <details>
 <summary><strong>Q12: 我能跳过门禁直接写代码吗？</strong></summary>
 
-**A**: L0豁免可以。
+**A**: 有依据的 L0 或 L1 免审可以。
 
 其他等级不建议 —— 虽然技术上能绕过（直接让Agent改代码），但失去了评审保护。
 
@@ -652,11 +630,12 @@ OpenSpec Explore
       ├─ /opsx:overview（按需）→ overview.md（文档地图 / 端到端流程 / 字段台账 / 条件矩阵）
       │                    + overview.html（有变更模型时）
       ▼
-   【分级判定】L0 豁免 ──────────────────────────┐
-      │ L1/L2/L3                                │
+   【分级判定】明确免审 ──────────────────────────┐
+      │ 必评                                      │
       ▼                                         │
 ┌──── Technical Review Gate（Phase 3，仍属 Explore，不写代码）────┐
-│  ※ 交叉验证 II：多角色并行评审同一方案（多维度互证）              │
+│  ※ 交叉验证 II：重要规则先独立复核，所选专项再并行评审              │
+│  业务复核（按需先行）→ review/business.md                     │
 │  架构 Agent   → review/architecture.md                        │
 │  并发 Agent   → review/concurrency.md                         │
 │  性能 Agent   → review/performance.md                         │
@@ -717,8 +696,8 @@ OpenSpec Archive → 归档前置阻断 → 按主规格模式决定是否同步
 | 变更总览（按需） | `/opsx:overview` | 汇成文档地图、端到端流程、字段变更台账、规则条件可追溯矩阵；有变更模型时由脚本渲染前后对比图；由一个子 agent 整体生成，主会话只接收结论 | `overview.md`（派生视图，勿手改）；有变更模型时另生成 `overview.html` | 否 |
 | 任务拆分 | `/opsx:propose`（生成 tasks artifact 时加载切片规则） | tasks.md 按垂直切片 + 阻塞 DAG 组织；发布前四问由用户确认 | `tasks.md`（切片结构，checkbox 兼容） | 否 |
 | 产物检查（四个卡点） | `/opsx:propose`（`/opsx:ff` 同属卡点①）、`/opsx:update`、`/opsx:apply`、`/opsx:verify` 内置 | 先跑 STE 检查，再跑变更模型检查；阻断时 propose / update 修正后重跑，apply 停止，verify 记 CRITICAL | 无独立产物 | 否 |
-| 分级判定 | `/opsx:propose`、`/opsx:ff` 收尾或 `/opsx:review` 汇总时由 agent 判定；人可改分级行（参照分级表） | 判断变更等级，决定跑哪些维度或直接豁免 | 记录在 `overview.md` 开头；走门禁时同时写入 `review-summary.md` | 否 |
-| Phase 3 技术评审门禁 | `/opsx:review` | 专项 Agent 并行评审已确定方案；**多角色多维度交叉验证（角色数按分级）** | `review/*.md` | 否 |
+| 分级判定 | propose / ff 首次判定，update 重判，review 分发前复核 | 先按规则与技术影响选角色，再提交同版判定 | `overview.md` 分级行，受管时更新 `.opsx/state.json` | 否 |
+| Phase 3 技术评审门禁 | `/opsx:review` | 专项 Agent 并行评审已确定方案；**多角色多维度交叉验证（角色按实际影响选择）** | `review/*.md` | 否 |
 | Phase 4 评审确认 | 同上（汇总） | 汇总风险与修改建议，给出门禁裁决 | `review-summary.md` | 否 |
 | 人工门禁 | 人工 | 审阅评审结论，认可后写入批准标记 | `review-summary.md` 批准区 | 否 |
 | Phase 5 代码实现 | `/opsx:apply` | 开始前通过签字校验、STE 检查、变更模型检查；按已评审通过的设计实现，不重新设计；**按切片实施 + TDD 纪律**；**证据先于勾选** | 代码 + `evidence/slice-<id>.md` + `tasks.md` 勾选 | 是 |
@@ -726,7 +705,7 @@ OpenSpec Archive → 归档前置阻断 → 按主规格模式决定是否同步
 | Phase 6 验证 | `/opsx:verify` | 三维校验（含实现与设计一致性）+ 条件核对 + 项目自有测试 + 切片证据与双轴裁决核对 + STE / 变更模型检查；**实现与设计交叉核对** | `verification.md`（校验报告） | 修复项 |
 | 收口 | `/opsx:archive` | 变更归档，按主规格模式处理同步。评审与讨论产物随变更归档。关联云舟任务时，归档后经用户确认完成任务 | `changes/archive/<name>/` 和归档后生成的 `recap.md`。`tracked` 经确认同步时更新 `openspec/specs/` | 否 |
 | 完成清单（按需） | `/opsx:recap` | 为已归档变更补生成或重新生成完成清单，按新增、修改、删除、修复、没做与遗留列出事项，以实际结果为准；由一个子 agent 生成，主会话只接收结论；不带参数时由脚本按主题打印跨变更总表，不写文件（规则见 `skills/openspec-change-recap/SKILL.md`） | `changes/archive/<name>/recap.md`（派生视图）；跨变更总表只打印 | 否 |
-| 托管（按需，签字之后） | `/opsx:autopilot <变更名>`（`--cancel` 撤回） | 签字后（或分级不需要编码前评审时）把变更交给本机调度脚本，按进度规则依次运行 apply、quality、verify、archive；提问、告警与出口动作（提交与合并、推送）经飞书决策卡片由用户决定，签字仍在会话中手写（规则见 `skills/openspec-autopilot/SKILL.md`） | `decisions/autopilot.json` + `decisions/D-<编号>.json`（托管记录与托管决策，随变更归档） | 是（由各阶段 skill 修改） |
+| 托管（按需，签字之后） | `/opsx:autopilot <变更名>`（`--cancel` 撤回） | 签字后（或分级不需要编码前评审时）把变更交给本机调度脚本，按进度规则依次运行 apply、quality、verify、archive；提问、告警与出口动作（提交与合并、推送）经飞书决策卡片由用户决定，受管终端批准，非受管手写签字（规则见 `skills/openspec-autopilot/SKILL.md`） | `decisions/autopilot.json` + `decisions/D-<编号>.json`（托管记录与托管决策，随变更归档） | 是（由各阶段 skill 修改） |
 | 讲解视频（按需，不进默认流程） | `/opsx:video` | 为含变更模型的变更选一个主题编写分镜，人工签署后渲染配音与中文字幕 | `video/storyboard.md` + `video/explainer.srt`；`video/media/` 不进 git | 否 |
 
 > 各阶段读取哪些文件、能否在新会话中开始，见 `skills/openspec-technical-review/shared/phases.md`「各阶段的输入与新会话」。上一阶段的结论写入文件后，换会话不丢信息，并且上下文更小。apply 完成后，推荐在新会话中运行 `/opsx:quality` 与 `/opsx:verify`，新会话中先运行 `/opsx:progress` 确认阶段；不强制。
@@ -951,9 +930,9 @@ openspec-technical-review/
 │   ├── closed-loop-verification.md   #   重走门禁时如何验证闭环
 │   ├── gate-policy.md                #   裁决判定 / 重走范围 / 驳回留痕
 │   └── apply-gate-check.md           #   apply 前的签字校验
-├── roles/                            # 五个评审角色
+├── roles/                            # 业务复核与五个技术专项
 │   ├── architecture.md  concurrency.md  performance.md
-│   ├── database.md      security.md
+│   ├── database.md      security.md      business.md
 └── hooks/check-review-approval.sh    # PreToolUse 门禁 hook
 ```
 
@@ -1065,7 +1044,7 @@ AI 评审会误报。**被误报卡死不是流程的本意**，两条逃生通�
 **入口**：`/opsx:apply <change-name>`
 
 **前置条件**（apply 开始任何任务前按此顺序校验，任一项不通过即停止）：
-- 启用了技术评审时，先取 `snapshot`，再按[前置门禁规则](../skills/openspec-technical-review/shared/apply-gate-check.md)区分汇总格式：新版用 `review-write.mjs plan-check`，可核实的旧版保留原核对。若需要确认规划档位，由用户另行确认。无 `review-summary.md` 时按豁免规则处理。
+- 不论是否免审，先取 `snapshot`，再按[前置门禁规则](../skills/openspec-technical-review/shared/apply-gate-check.md)区分汇总格式：新版用 `review-write.mjs plan-check`，可核实的旧版保留原核对。若需要确认规划档位，由用户另行确认。无 `review-summary.md` 时按豁免规则处理。
 - STE 检查无阻断项（`skills/openspec-ste/shared/gate-check.md`「Apply」列）
 - 变更模型检查无阻断项（`skills/openspec-change-overview/shared/change-model.md`「6 项检查」）
 - 首次写入前，启用了技术评审的变更必须以原快照运行 `admit`；`plan-check` 返回 `PASS` 也不例外。详见 [apply 前置门禁校验](../skills/openspec-technical-review/shared/apply-gate-check.md)。
@@ -1231,7 +1210,7 @@ AI 评审会误报。**被误报卡死不是流程的本意**，两条逃生通�
 |------|---------|------------|
 | Phase 1 | **第一性原理分析** | 解决错误的问题、过度设计、需求误解 |
 | Phase 2 | **候选方案交叉验证** | 锚定单一方案、未考虑权衡、决策不可追溯 |
-| Phase 3 | **多角色多维度交叉验证（角色数按分级）** | 单一视角盲区、跨维度冲突未发现 |
+| Phase 3 | **多角色多维度交叉验证（角色按实际影响选择）** | 单一视角盲区、跨维度冲突未发现 |
 | Phase 6 | **实现与设计交叉核对** | 实现偏离设计、评审条件未闭环、可测试性/运维成本被遗忘 |
 
 **三个交叉验证点形成闭环**：Phase 2 的候选方案对比 → Phase 3 的多维度互证 → Phase 6 的实现回溯设计。任一环节断裂都会导致质量缺口。
@@ -1286,7 +1265,7 @@ Technical Review Approved: 张三  2026-08-26
 
 hook 只认从行首写起的签字行，行首只能有列表标记、引用标记与空白；有多行时取最后一行。
 
-前两行由门禁汇总生成，人只填签字行；`Gate-Verdict: BLOCKED` 时签字也不放行。`复核:` 行是 L3 的建议项，留空不拦截。格式见 `skills/openspec-technical-review/shared/gate-policy.md`「机器可读裁决行」。
+前两行由门禁汇总生成，受管由负责人运行 `opsx approve`，非受管由人填写签字行；`Gate-Verdict: BLOCKED` 时签字也不放行。`复核:` 行是 L3 的建议项，留空不拦截。格式见 `skills/openspec-technical-review/shared/gate-policy.md`「机器可读裁决行」。
 
 ---
 

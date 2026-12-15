@@ -80,8 +80,7 @@ const SUMMARY_MAX_CHARS = 30
 /** 已归档变更的目录名：openspec archive 生成的 YYYY-MM-DD-<变更名>。 */
 const ARCHIVE_DIR_NAME = /^(\d{4}-\d{2}-\d{2})-(.+)$/
 
-/** 编码前要做技术评审的等级（gate-levels.md）；L0 豁免，MVP 命中信号时由 review 写入 review-summary.md。 */
-const REVIEW_TIERS = new Set(['L1', 'L2', 'L3'])
+
 
 /** 没有分级行、已有勾选任务的变更写入 notes 的说明：与门禁「历史变更不追溯」一致。 */
 const HISTORICAL_NOTE = '没有分级行，按历史变更处理：不要求编码前评审'
@@ -137,13 +136,12 @@ const RULES = Object.freeze([
     next: name => `/opsx:propose ${name}，补齐缺少的产物`,
   },
   {
-    // 依据：gate-levels.md，L1–L3 编码前要做技术评审；没有分级行、也没有勾选任务的新变更按保守口径要求评审。
-    // 没有分级行但已有勾选的是历史变更，不追溯；L0 与 MVP 没有 review-summary.md 时不要求评审。
     id: 'R2', stage: 'review',
-    when: ({ facts, tasks }) => !facts.technicalReview.exists
-      && (REVIEW_TIERS.has(facts.tier) || (facts.tier === null && !isHistorical(facts.tier, tasks))),
-    blockers: () => ['未做编码前评审'],
-    next: name => `/opsx:review ${name}`,
+    when: ({ facts: { preReview: p, technicalReview: review } }) => !['required', 'exempt', 'legacy'].includes(p?.decision) || typeof p.needsReview !== 'boolean'
+      || (p.needsReview && review.gateVerdict !== 'BLOCKED') || (p.decision === 'required' && !review.exists),
+    blockers: ({ facts }) => [facts.preReview?.reason || '请同步 openspec-technical-review 和进度脚本'],
+    next: (name, { facts }) => typeof facts.preReview?.needsReview !== 'boolean' ? '请同步 openspec-technical-review 和进度脚本'
+      : facts.preReview.decision === 'invalid' ? `/opsx:update ${name}，${facts.preReview.reason}` : `/opsx:review ${name}`,
   },
   {
     // 依据：apply-gate-check.md，Gate-Verdict: BLOCKED 时即使已签字也不能 apply，未闭环 Blocker 要先回 design.md 闭环并重走门禁。
@@ -165,7 +163,7 @@ const RULES = Object.freeze([
     id: 'R5', stage: 'approval',
     when: ({ facts }) => facts.technicalReview.exists && facts.technicalReview.approval !== 'signed',
     blockers: ({ facts }) => [facts.technicalReview.approval === 'missing' ? '缺少签字行' : '签字行空白'],
-    next: () => '人工审阅 review/*.md 后在 review-summary.md 签字',
+    next: (name, { facts }) => facts.preReview.managed ? `请在终端运行：opsx approve ${name}` : '人工审阅 review/*.md 后在 review-summary.md 签字',
   },
   {
     // 依据：实现阶段以 tasks.md 的勾选数为进度，勾选数取 openspec list 的 completedTasks / totalTasks，与 openspec view 一致。
@@ -454,7 +452,7 @@ function inspect(name, tasks, gate, root) {
     missing: artifacts.filter(artifact => artifact.status !== 'done').map(artifact => artifact.id),
   }
   const rule = RULES.find(item => item.when(ctx))
-  const historical = isHistorical(facts.value.tier, tasks) ? [HISTORICAL_NOTE] : []
+  const historical = facts.value.preReview?.decision === 'legacy' && isHistorical(facts.value.tier, tasks) ? [HISTORICAL_NOTE] : []
   const { contract, changeState, changeDirectory } = stateOf(facts.value)
   return {
     entry: { ...entry, summary, tier: facts.value.tier, stage: rule.stage, openQuestions: facts.value.openQuestions, rule: rule.id,

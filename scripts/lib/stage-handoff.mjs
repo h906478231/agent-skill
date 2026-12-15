@@ -30,7 +30,7 @@ export const BRANCHES = [
   { name: '标准', stages: ['propose', 'review', 'apply', 'quality', 'verify', 'archive'] },
   { name: '评审回路', stages: ['propose', 'review', 'update', 'review', 'apply', 'quality', 'verify', 'archive'] },
   { name: 'L0 豁免', stages: ['propose', 'apply', 'verify', 'archive'] },
-  { name: 'MVP 跳过评审', stages: ['propose', 'apply', 'quality', 'verify', 'archive'] },
+  { name: 'L1 有依据免审且方案为 MVP', stages: ['propose', 'apply', 'quality', 'verify', 'archive'] },
 ]
 /** 只在触发条件命中时运行、不在默认路径上的阶段。 */
 export const ON_DEMAND_STAGES = ['grill', 'explore', 'overview', 'recap', 'research', 'autopilot']

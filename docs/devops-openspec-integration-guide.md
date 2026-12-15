@@ -63,7 +63,7 @@
 ### 2. 门禁分级由风险判定
 
 - 级别由 Route 根据实际风险等级给出，不按工时或固定复杂度映射；
-- 命中 MQ/异步、并发、幂等、分布式一致性、状态机、新表或字段类型变化、万条以上批量、外网接口/上传、权限/租户/敏感数据等任一信号时，至少 L3；
+- 技术信号映射到必评专项，不因单个信号就定 L3。
 - 命中新风险会重新分级，不确定时不默认 L0。
 
 ### 3. 批准独立复核
@@ -87,7 +87,7 @@
 | `CONFIG.GATE_LEVEL_MAP`（trivial/simple/medium/complex/epic → L0/L1/L2/L3） | **不存在**。源码中没有 `CONFIG` 对象；门禁级别由 Route 每轮按风险判定 |
 | `CONFIG.CHANGE_ID_PREFIX`（可自定义前缀） | **不存在**。变更 ID 由源码内联为 `` `yunzhou-${input.taskId}` ``，不可配置（`workflow.js:58`） |
 | `CONFIG.YUNZHOU_PROFILE` | **不存在**。源码不读取该配置；profile 由 flows-cli 侧管理 |
-| `CONFIG.REVIEW_ROLES` | 角色映射存在，但它是源码顶层的 `const REVIEW_ROLES`，不是 `CONFIG` 的字段（`workflow.js:32-36`） |
+| `CONFIG.REVIEW_ROLES` | 不存在。角色由项目分级判定提供。 |
 | `workflow('openspec-explore', {...})` / `workflow('openspec-review')` / `workflow('openspec-apply')` / `workflow('openspec-verify')` | **不存在**。当前实现通过 agent **加载 skill**：`openspec-explore`、`openspec-propose`、`openspec-update-change`、`openspec-technical-review`、`openspec-apply-change`、`openspec-code-quality`、`openspec-verify-change`、`openspec-grill`（`workflow.js:152、154、165、196`） |
 | `Sync` 阶段（回写云舟评论） | **不存在**。无评论、无归档、无关闭任务 |
 | `Analyze` 阶段、`Develop` 阶段 | **不存在**。对应职责拆为 Fetch / Route / Explore / Grill / Plan |
@@ -98,26 +98,11 @@
 | 变更 ID 前缀 `yunzhou-` 可配置 | **不可配置**，见上 |
 
 ## 门禁分级与评审角色
+Route 读取项目的 `facts.preReview`，等级取 `tier`。缺少判定、旧入口无有效依据、发布中断或版本过期时停止，先核实项目记录。Gate 只对必评变更按需先复核业务，再派所选专项。角色由实际影响决定，不按等级固定。
 
-源码中的角色定义（`workflow.js:32-36`）：
-
-```javascript
-const REVIEW_ROLES = {
-  L0: [],
-  L1: ['database', 'security'],
-  L2: ['architecture', 'database', 'security', 'performance'],
-  L3: ['architecture', 'concurrency', 'performance', 'database', 'security'],
-}
-```
-
-| 级别 | 评审角色 | 人工签字 | 完成条件 |
-|------|---------|---------|---------|
-| L0 | 无 | 不需要 | `verdict=EXEMPT` 且 `exemptionValid=true` |
-| L1 | database + security | 需要 | `verdict=READY_FOR_HUMAN_APPROVAL` 且 `humanApproved=true` |
-| L2 | architecture + database + security + performance | 需要 | 同上 |
-| L3 | architecture + concurrency + performance + database + security | 需要 | 同上 |
-
-GateCheck 还会要求 `blockerCount=0`、`conditionsMapped=true`、`inputsCurrent=true`（`workflow.js:170-182`）。
+GateCheck 独立核对同版判定并调用 `verify-approval`。要求 `admissionValid=true`、`blockerCount=0`、`conditionsMapped=true`、`inputsCurrent=true`。
+- 有依据的 L0/L1 免审：`verdict=EXEMPT`、`exemptionValid=true`，不签字，不把 `approvalValid` 写成真。
+- 必评（含仅业务）：`verdict=READY_FOR_HUMAN_APPROVAL`、`humanApproved=true`。缺报告、有待执行项或未批准不得实施。受管由负责人在终端批准，非受管按签字提示处理。
 
 ## 使用方式
 
@@ -170,7 +155,7 @@ workflow('devops-automation-loop-yunzhou', {
 **A**:
 1. 查看返回的 `status` 与 `reason`，以及 `history` 中各阶段的证据与未决项；
 2. 需要决策时，按 Grill 阶段列出的问题给出结论；已有 change 时未决项写入 `discussion-log.md`；
-3. 需要人工批准时，审阅 `review-summary.md`，在文件末尾的"人工确认区"填写签字（L0 除外，L0 不需要签字）；
+3. 需要人工批准时，审阅 `review-summary.md`，在文件末尾的"人工确认区"填写签字（受管用终端批准；明确免审不签字）；
 4. 用**相同参数**重新调用工作流；Route 会依据文件系统与产物状态重新判定，从合适的位置继续。
 
 ### Q2: 如何重新运行工作流？
@@ -198,7 +183,7 @@ Route 会读取已有 change、`CONTEXT.md`、ADR 与 `discussion-log.md`，恢�
 
 **A**: 级别由 Route 每轮根据实际风险重新判定，没有可配置的复杂度映射表。
 
-- 若命中升级信号，级别会自动提升到 L3；
+- 若命中升级信号，按实际影响至少 L2，纳入信号对应专项；
 - 若希望降低级别，只能修改**事实与范围**（例如收敛变更范围、去掉高危动作），并补充依据，让 Route 重新判定；
 - 手工在 `review-summary.md` 里标注级别**不会**改变 Route 的 `gateLevel`，GateCheck 仍按该级别核对。
 
@@ -257,7 +242,7 @@ Route 会读取已有 change、`CONTEXT.md`、ADR 与 `discussion-log.md`，恢�
 **原因**：L3 多角色评审本身耗时较长，或网络影响云舟 API 调用。
 
 **解决**：
-- L3 全量评审耗时属正常；
+- L3 逐项检查适用性，不固定角色数量；
 - 检查网络与 flows-cli 配置。
 
 ## 变更记录

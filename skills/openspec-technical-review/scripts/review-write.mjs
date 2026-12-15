@@ -3,14 +3,16 @@
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, openSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, openSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { GIT_TREE_FINGERPRINT as FINGERPRINT, readVerifyFields, SLICE_HEADING } from './verify-report-fields.mjs'
+import { preReview, REVIEW_ROLES as ROLES, requiredRoles, reviewScope } from './lib/pre-review.mjs'
+import { numberedHeader, unfencedIndices, section, cells, tableRows, unfencedBody, planSections, PLAN_FILES, planNumber, readPlanVersion, planDifferences, planRegistrations, verifiedPlan } from './lib/planning.mjs'
+import { contents, hash, text, specPaths, taskContent, normalizedTasks, planningSnapshot } from './lib/planning.mjs'
 import { changedPlanning, digestText, OpsxStateError, PLANNING_TIERS, planningVersion, prepareOpsxState, publicationMarker, readOpsxState, reportCommitted, reviewReceipt, unsignedReview } from './lib/opsx-state.mjs'
 
-const ROLES = ['architecture', 'concurrency', 'performance', 'database', 'security']
-const ROLE_KEYS = { 架构: 'architecture', 并发: 'concurrency', 性能: 'performance', 数据库: 'database', 安全: 'security' }
+const ROLE_KEYS = { 业务: 'business', 架构: 'architecture', 并发: 'concurrency', 性能: 'performance', 数据库: 'database', 安全: 'security' }
 const SUMMARY = 'review-summary.md'
 const LOCK = '.review-write.lock'
 const SYNC = 'archive-sync.md'
@@ -34,28 +36,6 @@ const requireThat = (ok, reason) => { if (!ok) throw new Error(reason) }
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 const rolePath = role => `review/${role}.md`
 
-/** 文件缺失是可核对的版本；链接、目录或不可读对象不是。 */
-function contents(root, file) {
-  const path = join(root, file)
-  try {
-    if (file.includes('/')) {
-      const parts = file.split('/').slice(0, -1)
-      let cursor = root
-      for (const part of parts) {
-        cursor = join(cursor, part)
-        requireThat(lstatSync(cursor).isDirectory(), `不可读取目录：${file}`)
-      }
-    }
-    requireThat(lstatSync(path).isFile(), `不是普通文件：${file}`)
-    return readFileSync(path)
-  } catch (error) {
-    if (error.code === 'ENOENT') return null
-    throw error
-  }
-}
-const text = (root, file) => contents(root, file)?.toString('utf8') ?? null
-const hash = (root, file) => { const bytes = contents(root, file); return bytes === null ? null : digest(bytes) }
-
 function identity(path) {
   const stat = lstatSync(path, { bigint: true })
   requireThat(stat.isDirectory(), `目录不存在或不是真实目录：${path}`)
@@ -77,52 +57,6 @@ function same(left, right) {
   const keys = Object.keys(left)
   return keys.length === Object.keys(right).length && keys.every(key => hasOwn(right, key) && same(left[key], right[key]))
 }
-function specPaths(root, rel = 'specs') {
-  let entries
-  try {
-    requireThat(lstatSync(join(root, rel)).isDirectory(), `增量规格目录不可核对：${rel}`)
-    entries = readdirSync(join(root, rel), { withFileTypes: true })
-  } catch (error) {
-    if (error.code === 'ENOENT') return []
-    throw error
-  }
-  return entries.flatMap(entry => {
-    const path = `${rel}/${entry.name}`
-    if (entry.isDirectory()) return specPaths(root, path)
-    requireThat(entry.isFile(), `增量规格不是普通文件：${path}`)
-    return [path]
-  }).sort()
-}
-/**
- * 按评审规则排除首次实施基线及顶层勾选，不处理围栏内的示例。
- * 写码前估算行只在格式正确且紧接基线任务数行时排除；错位、格式错误或围栏内的估算文本仍计入任务内容摘要。
- */
-function normalizedTasks(text) {
-  const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? []
-  let fence = null
-  let heading = false
-  let first = false
-  let afterBaseline = false
-  return lines.flatMap(line => {
-    // 紧接基线任务数行的写码前估算行也是 apply 写入的进度记录（mvp-lock-owner-picks-and-estimate D4）。
-    const followsBaseline = afterBaseline
-    afterBaseline = false
-    if (followsBaseline && /^写码前估算：文件 \d+ 个，行数 \d+ 行（\d{4}-\d{2}-\d{2} 首次 apply）(?:\r?\n)?$/.test(line)) return []
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
-    if (fence) {
-      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = null
-      return [line]
-    }
-    if (marker) { fence = marker; return [line] }
-    if (!heading && /^# [^\n]/.test(line)) { heading = true; first = true; return [line] }
-    if (first && line.trim()) {
-      first = false
-      if (/^基线任务数：\d+（\d{4}-\d{2}-\d{2} 首次 apply）(?:\r?\n)?$/.test(line)) { afterBaseline = true; return [] }
-    }
-    return [line.replace(/^- \[x\] /, '- [ ] ')]
-  }).join('')
-}
-const taskContent = text => text === null ? null : digest(normalizedTasks(text))
 
 const ESTIMATE_LINE = /^写码前估算：文件 (\d+) 个，行数 (\d+) 行（\d{4}-\d{2}-\d{2} 首次 apply）(?:\r?\n)?$/
 /** 按 normalizedTasks 的同一扫描规则找出被排除的写码前估算行，两处对同一行的判断一致。 */
@@ -299,11 +233,10 @@ function matchesNamedTaskAddition(body, expected, references, priorTasks) {
 function snapshot(path) {
   const directory = active(path)
   const root = directory.path
-  const tasks = contents(root, 'tasks.md')
-  const planning = Object.fromEntries(['proposal.md', 'design.md', ...specPaths(root)].map(file => [file, hash(root, file)]))
-  planning['tasks.md'] = tasks === null ? null : digest(tasks)
   const reports = Object.fromEntries([SUMMARY, ...ROLES.map(rolePath), 'verification.md'].map(file => [file, hash(root, file)]))
-  return { directory, planning, reports, taskContent: taskContent(tasks?.toString('utf8') ?? null) }
+  const plan = planningSnapshot(root)
+  const decision = preReview(root, plan)
+  return { directory, ...plan, reports, ...(decision.decision === 'legacy' ? {} : { previous: decision.previous }) }
 }
 
 /** 保护随目录移动时，从目标释放；不按时间或进程号接手别人的保护。 */
@@ -356,36 +289,6 @@ function atomic(root, file, body) {
   }
 }
 
-const numberedHeader = line => line.replace(/^##\s+(?:\d+\.\s*)?/, '').trim()
-/** 结束行只能是同类标记、长度不短于起始标记，其后只有空白；带语言标记的行仍在代码块内。 */
-function* unfencedIndices(lines, state = {}) {
-  let fence = null
-  for (let i = 0; i < lines.length; i++) {
-    if (fence) {
-      const closing = /^\s*(`{3,}|~{3,})\s*$/.exec(lines[i])?.[1]
-      if (closing?.[0] === fence[0] && closing.length >= fence.length) fence = null
-      continue
-    }
-    const marker = /^\s*(`{3,}|~{3,})/.exec(lines[i])?.[1]
-    if (marker) { fence = marker; continue }
-    yield i
-  }
-  state.open = fence !== null
-}
-/** 只认明确的二级节，保留行而不拆分叙述正文；标题示例不能充当实际报告。 */
-function section(body, matches) {
-  const lines = (body || '').split('\n')
-  let start = -1
-  let end = lines.length
-  for (const i of unfencedIndices(lines)) {
-    if (!/^#{1,2}\s/.test(lines[i])) continue
-    if (start !== -1) { end = i; break }
-    if (/^##\s/.test(lines[i]) && matches(numberedHeader(lines[i]))) start = i
-  }
-  return { lines, start, end, body: start === -1 ? '' : lines.slice(start + 1, end).join('\n') }
-}
-const cells = line => line.trim().slice(1, -1).split(/(?<!\\)\|/).map(cell => cell.trim().replace(/^`([^`]*)`$/, '$1'))
-const tableRows = body => (body || '').split('\n').filter(line => /^\s*\|.*\|\s*$/.test(line)).map(line => ({ line, cells: cells(line) }))
 function idRows(body, title) {
   const part = section(body, h => h === title)
   const byId = new Map()
@@ -585,7 +488,10 @@ function publicationContext(path) {
     planRegistrations(planSections(registrations).top).last
   const priorRoles = Object.fromEntries(ROLES.map(role => {
     const report = text(root, rolePath(role))
-    const { ledger, findings, records, history } = roleData(report)
+    const prior = roleData(report)
+    // 在渲染和计算摘要前补齐首轮标识。写入时仍按原报告核对来源。
+    const origins = migratedOrigins(report, prior)
+    const { ledger, findings, records, history } = origins?.size ? roleData(withOrigins(report, origins)) : prior
     const retainedRows = [...findings.byId.values()].filter(row => row.cells[9] && row.cells[9] !== 'open').map(row => row.line)
     const open = [...findings.byId.values()].filter(row => !row.cells[9] || row.cells[9] === 'open')
     const decisions = {}
@@ -697,11 +603,84 @@ function blockedPublication(summary, receipt) {
   return reviewReceipt(blocked) ? blocked : `${publicationMarker(receipt)}\n${blocked}`
 }
 
-function publish(root, request) {
+/** 规划登记只允许改变登记节，不能把上次实跑角色当作本轮重跑。 */
+function withoutRegistrations(summary) {
+  const part = section(summary, h => h === '定稿与签字后修改')
+  if (part.start !== -1) part.lines.splice(part.start, part.end - part.start)
+  return part.lines.join('\n')
+}
+
+function publish(root, request, replay) {
   const body = text(root, SUMMARY)
+  // 无汇总的免审变更：仅记录已查明的事实差异，不发布报告或刷新判定。
+  if (body === null && request.planning && request.summary === undefined) {
+    const decision = preReview(root)
+    const proposal = request.planning['proposal.md']
+    requireThat(decision.decision === 'exempt' && decision.previous === request.previous &&
+      Object.keys(request).every(key => ['expected', 'previous', 'planning'].includes(key)) &&
+      same(Object.keys(request.planning), ['proposal.md']) && typeof proposal === 'string' &&
+      /^评审依据版本：1[ \t]*$/m.test(proposal) && digest(proposal) !== request.expected.planning['proposal.md'],
+    '仅允许在原免审版本上更新提案事实')
+    atomic(root, 'proposal.md', proposal)
+    return { decision: preReview(root).decision }
+  }
   const roles = roleList(request.roles)
   const reports = request.reports ?? {}
   const planning = request.planning ?? {}
+  const fact = preReview(root, undefined, { forPublication: true })
+  const waiting = new Set()
+  if (fact.decision !== 'legacy') {
+    const scope = reviewScope(request.summary)
+    const registration = body && !request.statePatch && !Object.keys(reports).length && request.planning
+    requireThat(fact.decision === 'required' && fact.previous === request.previous && scope &&
+      same(requiredRoles(fact), [...roles].sort()) && same(requiredRoles(fact), scope.roles), '当前评审范围与分发时不符')
+    if (registration) {
+      requireThat(!fact.managed && !scope.pendingRoles.length && !preReview(root).needsReview &&
+        withoutRegistrations(body) === withoutRegistrations(request.summary), '非受管登记不能修改原评审或签字')
+    } else {
+      requireThat(fact.previous === scope.previous && scope.planningHash === fact.planningHash, '评审版本不符')
+      requireThat(Array.isArray(scope.pendingRoles) && same([...scope.rerun].sort(), Object.keys(reports).sort()) &&
+        scope.pendingRoles.every(k => k !== 'business' && roles.includes(k) && !hasOwn(reports, k)) &&
+        new Set(scope.pendingRoles).size === scope.pendingRoles.length, '待执行与实跑角色不符')
+    }
+    const oldScope = reviewScope(body)
+    if (oldScope?.pendingRoles.length && Number(oldScope.round.slice(1)) >= 3) {
+      requireThat(oldScope.round === scope.round && oldScope.previous === scope.previous &&
+        oldScope.planningHash === scope.planningHash && same(oldScope.roles, scope.roles), '冻结后只能补齐原版本待执行专项')
+      if (scope.pendingRoles.length) {
+        requireThat(replay || same(scope.pendingRoles, oldScope.pendingRoles) &&
+          same(scope.rerun, ['business']) && [...roleData(reports.business).history.values()].some(row =>
+            !row.withdrawn && row.original && isOpenGoalBlocker(row.original) &&
+            roleData(text(root, rolePath('business'))).findings.byId.has(row.id)),
+        '冻结后只允许原请求重放、处理原业务阻断或补齐待执行专项')
+      } else {
+        const prior = roleData(text(root, rolePath('business')))
+        requireThat(same([...scope.rerun].sort(), [...oldScope.pendingRoles].sort()) &&
+          ![...prior.findings.byId.values()].some(isOpenGoalBlocker) && [...prior.history.values()].some(row =>
+            !row.withdrawn && row.original && isOpenGoalBlocker(row.original) && prior.ledger.byId.get(row.id)?.cells[4] === scope.round),
+        '冻结补评须先处理本轮业务阻断，仅补齐待执行专项')
+      }
+    }
+    if (scope.pendingRoles.length) {
+      const business = roleData(reports.business)
+      // 原轮次已记录过阻断，允许登记负责人处理结果，但不能把待执行改成通过。
+      const resolving = oldScope?.previous === scope.previous && oldScope.round === scope.round &&
+        same(oldScope.pendingRoles, scope.pendingRoles) && [...business.history.values()].some(record =>
+          !record.withdrawn && record.original && isOpenGoalBlocker(record.original) &&
+          business.ledger.byId.get(record.id)?.cells[4] === scope.round)
+      requireThat(verdict(request.summary) === BLOCKED && reports.business &&
+        (resolving || [...business.findings.byId.values()].some(isOpenGoalBlocker)), '待执行专项缺少本轮业务阻断')
+      for (const key of scope.pendingRoles) waiting.add(key)
+    }
+    for (const role of roles) {
+      if (waiting.has(role)) continue
+      if (!hasOwn(reports, role)) requireThat(oldScope?.reports?.[role] && !oldScope.pendingRoles.includes(role) &&
+        oldScope.reports[role] === scope.reports[role], `无法沿用未执行或变化的报告：${role}`)
+      const report = reports[role] ?? text(root, rolePath(role))
+      requireThat(report && scope.reports[role] === digest(report), `缺少或改变应审报告：${role}`)
+      if (role === 'business') requireThat(/^## 业务规则覆盖$/m.test(report), '业务覆盖缺失')
+    }
+  } else requireThat(!roles.includes('business'), '业务角色需要新版判定')
   requireThat(Object.keys(reports).every(role => roles.includes(role)), '候选含未纳入的报告')
   requireThat(Object.keys(planning).every(file => ['proposal.md', 'design.md', 'tasks.md'].includes(file) || /^specs\/[A-Za-z0-9._-]+\/spec\.md$/.test(file) && !file.split('/').includes('..')), '候选含非规划文件')
   requireThat(Object.entries(planning).every(([file, value]) => typeof value === 'string' ||
@@ -744,6 +723,7 @@ function publish(root, request) {
   const written = {}
   try {
     for (const role of roles) {
+      if (waiting.has(role)) continue
       const previous = text(root, rolePath(role))
       let proposed = reports[role] ?? previous
       requireThat(typeof proposed === 'string', `缺少维度报告：${role}`)
@@ -783,6 +763,7 @@ function publish(root, request) {
   const findings = indexes.map(({ id, role, severity, goalRelation, actionCategory, status }) => ({ id, role, severity, goalRelation, actionCategory, status }))
   const commit = publicationState(root, request, 'technicalReview', digestText(unsignedReview(summary)), {
     verdict: verdict(summary), counts: request.statePatch?.technicalReview?.counts, findings,
+    ...(request.previous && { previous: request.previous, pendingRoles: [...waiting] }),
   })
   const state = !request.statePatch && reviewReceipt(summary) && readManagedState(root)
   const commitCompatibility = state && prepareOpsxState(root, { ...state, technicalReview: {
@@ -841,9 +822,11 @@ function recoverySummary(root, body, roles) {
   const impacts = new Map()
   const totals = { Blocker: 0, Major: 0, Minor: 0, untargeted: 0 }
   const returned = []
+  const waiting = reviewScope(body)?.pendingRoles ?? []
   for (const role of roles) {
     const report = text(root, rolePath(role))
     const { findings } = roleData(report)
+    if (waiting.includes(role) && findings.part.start === -1) continue
     requireThat(report && findings.part.start !== -1, `无法重算维度：${role}`)
     const counts = { Blocker: 0, Major: 0, Minor: 0 }
     // 目标关系为不命中或原有的 Blocker 照常计数，但不使维度打回（gate-policy.md 第 1 节）。
@@ -862,6 +845,8 @@ function recoverySummary(root, body, roles) {
       impact.ids.push(row.cells[0])
       impacts.set(feature, impact)
     }
+    // 只计入旧开放问题；待执行角色不产生本轮结论。
+    if (waiting.includes(role)) continue
     const row = dimensions.find(item => item.role === role)
     // 撤销只重算计数，不核销角色报告中的打回；历史报告缺结论时保留汇总原有的打回。
     const label = Object.keys(ROLE_KEYS).find(key => ROLE_KEYS[key] === role)
@@ -890,6 +875,7 @@ function recoverySummary(root, body, roles) {
     body = part.lines.join('\n')
   }
   const reasons = []
+  if (waiting.length) reasons.push(`待执行专项：${waiting.join('、')}`)
   if (totals.Blocker > totals.untargeted) reasons.push('仍有开放 Blocker')
   if (totals.Major || totals.untargeted) reasons.push('开放 Major 待条件处理')
   if (pendingRows(body).length) reasons.push('仍有待完成的撤销')
@@ -1054,7 +1040,26 @@ function withdraw(root, request, recovery = false) {
       conditionRows(body).filter(row => row.finding === id).every(row => row.status === '待处理' && !row.location), `撤销恢复依据不符：${id} ${decision}`)
     requireThat(request.roles.includes(role), '无法按全部纳入维度重算')
     const remaining = setPending(blockedSummary(body), rows => rows.filter(row => !matches(row)))
-    atomic(root, SUMMARY, recoverySummary(root, remaining, request.roles))
+    let summary = recoverySummary(root, remaining, request.roles)
+    const scope = reviewScope(summary)
+    const state = readManagedState(root)
+    let commit
+    if (scope) {
+      scope.reports[role] = hash(root, file)
+      summary = summary.replace(/^<!-- opsx-review:.* -->$/m, () => `<!-- opsx-review:${JSON.stringify(scope)} -->`)
+      if (state) {
+        const prior = state.technicalReview
+        const findings = prior.findings.map(item => item.id === id ? { ...item, status: 'open' } : item)
+        if (!findings.some(item => item.id === id)) findings.push({ id, role, severity: restored[1],
+          goalRelation: /^\[([^\]]+)\]/.exec(restored[7])?.[1], actionCategory: null, status: 'open' })
+        const counts = ['Blocker', 'Major', 'Minor'].map(level => findings.filter(item => item.status === 'open' &&
+          item.severity === level && item.goalRelation?.startsWith('目标 ')).length)
+        commit = prepareOpsxState(root, { ...state, technicalReview: { ...prior, findings, counts,
+          verdict: BLOCKED, digest: digestText(unsignedReview(summary)) } })
+      }
+    }
+    atomic(root, SUMMARY, summary)
+    if (commit) commit((target, body) => atomic(dirname(target), basename(target), body))
     return { verdict: BLOCKED, recovered: id }
   }
   requireThat(started || legacy || (HANDLED.has(ledger.cells[3]) && ledger.cells[5] === decision && !original?.withdrawn), '原决定已变化或不属于当前处理')
@@ -1152,7 +1157,7 @@ function checkConditionAdmission(root, body, candidates) {
   const seen = new Set()
   for (const row of rows) {
     const hasWording = row.id && !seen.has(row.id) && row.wording?.trim() && ROLES.includes(row.role)
-    requireThat(hasWording && conditionResolved(root, row, candidates), `评审条件 ${row.id} 待处理或无可核对的落点；先完成条件处理，再用 /opsx:update 写入`)
+    requireThat(hasWording && conditionResolved(root, row, candidates), `未闭环的评审条件 ${row.id} 待处理或无可核对的落点；先完成条件处理，再用 /opsx:update 写入`)
     seen.add(row.id)
   }
 }
@@ -1160,88 +1165,6 @@ function conditionResolved(root, row, candidates) {
   return row.legacy ? legacyCondition(root, row) : ID.test(row.finding) &&
     (row.status === '已写入' && writtenCondition(root, row) || HANDLED.has(row.status) && currentHandling(root, row, candidates))
 }
-function unfencedBody(body) {
-  const lines = body.split('\n')
-  const outside = new Set(unfencedIndices(lines))
-  // 保留空行，避免把围栏前后的两张表拼在一起。
-  return lines.map((line, i) => outside.has(i) ? line : '').join('\n')
-}
-
-/** 只读取本轮正文和最后一份已核对版本。 */
-function planSections(body) {
-  const blocks = unfencedBody(body).split(/^###[ \t]+([^\n]+)\n?/m)
-  let verified
-  for (let i = 1; i < blocks.length; i += 2) {
-    if (blocks[i].trim().startsWith('已核对版本')) verified = blocks[i + 1]
-  }
-  return { top: blocks[0], verified }
-}
-
-const PLAN_FILES = ['proposal.md', 'design.md', 'tasks.md']
-const PLAN_TIERS = new Set(['措辞', '条件落点', '范围收窄', '方案变更'])
-const dividerCell = /^:?-+:?$/
-function planField(body, key, pattern, label) {
-  const entries = [...body.matchAll(new RegExp(`${key}[:：][ \\t]*([^。；\\r\\n]*)`, 'g'))]
-  if (!entries.length) return null
-  const value = entries[0][1].trim().replace(/^`([^`]*)`$/, '$1')
-  requireThat(entries.length === 1 && pattern.test(value), `${label}的${key}无效`)
-  return value
-}
-
-function planNumber(body, key, label) {
-  const value = planField(body, key, /^(?:0|[1-9]\d*)$/, label)
-  if (value === null) return null
-  const number = Number(value)
-  requireThat(Number.isSafeInteger(number), `${label}的${key}无效`)
-  return number
-}
-
-function readPlanVersion(body, label) {
-  const lines = (body ?? '').split('\n')
-  // 按结构识别：两列表头、紧随分隔行、第二列为原始 SHA-256；首列标题不限用词。
-  const isTable = line => /^\s*\|.*\|\s*$/.test(line ?? '')
-  const isHeader = i => {
-    const header = cells(lines[i])
-    const divider = isTable(lines[i + 1]) ? cells(lines[i + 1]) : []
-    return header.length === 2 && /SHA-256/i.test(header[1]) && divider.length === 2 && divider.every(cell => dividerCell.test(cell))
-  }
-  const headers = [...lines.keys()].filter(i => isTable(lines[i]) && isHeader(i))
-  requireThat(headers.length > 0, `${label}缺少逐文件 SHA-256 表`)
-  requireThat(headers.length === 1, `${label}有多张逐文件 SHA-256 表`)
-  const [start] = headers
-  const files = new Map()
-  for (const line of lines.slice(start + 1)) {
-    if (!/^\s*\|.*\|\s*$/.test(line)) break
-    const row = cells(line)
-    if (row.every(cell => dividerCell.test(cell))) continue
-    const [file, sha] = row
-    const validPath = PLAN_FILES.includes(file) || (file.startsWith('specs/') && !file.includes('\\') &&
-      file.split('/').every(part => part && part !== '..' && part !== '.'))
-    requireThat(row.length === 2 && validPath && /^[a-f0-9]{64}$/i.test(sha) && !files.has(file), `${label}的逐文件 SHA-256 行无效：${file}`)
-    files.set(file, sha.toLowerCase())
-  }
-  requireThat(files.size, `${label}缺少逐文件 SHA-256`)
-  const tasks = planField(body, '任务内容 SHA-256', /^[a-f0-9]{64}$/i, label)?.toLowerCase() ?? null
-  return { files, tasks }
-}
-
-function planDifferences(record, current) {
-  const asSnapshot = version => ({ planning: Object.fromEntries(version.files), taskContent: version.tasks })
-  return changedPlanning(asSnapshot(record), asSnapshot(current))
-}
-
-function planRegistrations(body) {
-  let last = 0
-  const rows = tableRows(body).filter(row => row.cells[0] !== '序号' && !row.cells.every(cell => dividerCell.test(cell)))
-  for (const { cells: row } of rows) {
-    const number = Number(row[0])
-    requireThat(row.length === 7 && /^[1-9]\d*$/.test(row[0]) && Number.isSafeInteger(number) && number > last &&
-      PLAN_TIERS.has(row[5]), `规划修改登记行无效：${row[0]}`)
-    last = number
-  }
-  return { rows: rows.map(row => row.cells), last }
-}
-
 function legacyReviewRound(summary) {
   // 定稿轮可能早于当前输入；只用汇总开头明确记载的本轮轮次。
   const preamble = unfencedBody(summary).split(/^##[ \t]+/m, 1)[0]
@@ -1276,6 +1199,8 @@ function planCheck(path, { preSign = false } = {}) {
   if (summaryBytes === null) return result
   const summary = summaryBytes.toString('utf8')
   try {
+    const fact = preReview(root)
+    requireThat(fact.decision !== 'invalid' && !fact.needsReview && !fact.pendingRoles?.length, fact.reason)
     // 代码块延伸到文件末尾时无法确定正式记录的范围，不把读不到的登记当作没有登记。
     const fences = {}
     for (const _ of unfencedIndices(summary.split('\n'), fences));
@@ -1330,9 +1255,8 @@ function planCheck(path, { preSign = false } = {}) {
     if (!result.changedFiles.length) return result
     requireThat(base !== null, '规划已修改，但缺少登记基线序号')
     requireThat(verified && selected.length, '规划已修改，但缺少已核对版本或评审输入后的登记')
-    const checked = readPlanVersion(verified, '已核对版本')
+    const checked = verifiedPlan(verified, last)
     requireThat(!planDifferences(checked, current).length, '当前规划与已核对版本不一致')
-    requireThat(planNumber(verified, '已核对登记的最后序号', '已核对版本') === last, '登记最后序号与已核对版本不一致')
     result.verdict = 'NEED_CONFIRM'
     result.rowsToConfirm = selected
   } catch (error) {
@@ -1343,12 +1267,6 @@ function planCheck(path, { preSign = false } = {}) {
   return result
 }
 
-/** 判断变更是否由 opsx init 标记为受管变更。 */
-function isOpsxManaged(root) {
-  const meta = text(root, '.openspec.yaml')
-  return Boolean(meta && /^opsx_managed:[ \t]*true[ \t]*$/m.test(meta))
-}
-
 const readManagedState = readOpsxState
 
 /**
@@ -1356,30 +1274,17 @@ const readManagedState = readOpsxState
  * 供 `verify-approval` 子命令、`checkAdmission`、`archiveChange`、hook 与 `implementation-gate.mjs` 共用。
  */
 function verifyApproval(path) {
-  const { path: root } = active(path)
-  const managedFlag = isOpsxManaged(root)
-  const state = readManagedState(root)
+  const root = basename(dirname(path)) === 'archive' ? identity(path).path : active(path).path
+  const decision = preReview(root)
   const summary = text(root, SUMMARY)
-  if (managedFlag && state === null) {
-    process.exitCode = 1
-    return { command: 'verify-approval', ok: false, managed: true, reason: '受管变更（opsx_managed: true）缺少 .opsx/state.json，禁止降级放行' }
-  }
-  if (state === null) {
-    // 存量老变更降级双读：无 review-summary.md 放行，有时沿用既有裁决与签字行规则。
-    if (summary === null) return { command: 'verify-approval', ok: true, managed: false, gateEnabled: false }
-    try {
-      checkReviewed(root, summary)
-      return { command: 'verify-approval', ok: true, managed: false, gateEnabled: true }
-    } catch (error) {
-      process.exitCode = 1
-      return { command: 'verify-approval', ok: false, managed: false, gateEnabled: true, reason: error.message }
-    }
-  }
-  if (summary === null) {
-    return { command: 'verify-approval', ok: true, managed: true, gateEnabled: false }
-  }
+  const result = { command: 'verify-approval', managed: decision.managed, gateEnabled: summary !== null }
   try {
+    requireThat(decision.decision !== 'invalid' && !decision.needsReview && !decision.pendingRoles?.length, decision.reason)
+    if (summary === null) return { ...result, ok: true, exempt: decision.decision === 'exempt' }
     checkReviewed(root, summary)
+    if (decision.decision === 'required' || /^定稿轮：R\d+\s*$/m.test(summary)) checkConditionAdmission(root, summary)
+    if (!decision.managed) return { ...result, ok: true }
+    const state = readManagedState(root)
     const approval = state.approval
     requireThat(
       approval && typeof approval === 'object' && !Array.isArray(approval) &&
@@ -1389,27 +1294,23 @@ function verifyApproval(path) {
       approval.planningHashes && typeof approval.planningHashes === 'object',
       '.opsx/state.json 缺少有效的终端签署记录（approval），禁止仅凭 Markdown 签字行放行'
     )
-    const current = snapshot(root)
+    const current = planningSnapshot(root)
     const diffs = changedPlanning({ planning: approval.planningHashes, taskContent: approval.taskContentHash }, current)
     requireThat(!diffs.length && !(state.planningUpdates ?? []).some(row => row.status === 'pending-approval'),
       `规划版本待重新批准（${diffs.join('、')}），请由负责人运行 opsx approve`)
+    if (decision.decision === 'required') requireThat(approval.previous === decision.previous, '当前判定未经批准')
     const receipt = reviewReceipt(summary)
     requireThat(!receipt || receipt === approval.reviewReceipt, '当前评审版本未由负责人批准')
     return { command: 'verify-approval', ok: true, managed: true, gateEnabled: true, approver: approval.approver }
   } catch (error) {
     process.exitCode = 1
-    return { command: 'verify-approval', ok: false, managed: true, gateEnabled: true, reason: error.message }
+    return { ...result, ok: false, reason: error.message }
   }
 }
 
 function checkAdmission(root) {
-  const body = text(root, SUMMARY)
-  checkReviewed(root, body)
-  if (isOpsxManaged(root) || readManagedState(root) !== null) {
-    const check = verifyApproval(root)
-    requireThat(check.ok, check.reason || '受管批准校验未通过')
-  }
-  if (/^定稿轮：R\d+\s*$/m.test(body)) checkConditionAdmission(root, body)
+  const check = verifyApproval(root)
+  requireThat(check.ok, check.reason)
   return { admitted: true }
 }
 function sameAdmission(before, now) {
@@ -1525,13 +1426,7 @@ function writeSyncRecord(root, sync) {
 }
 function archiveChange(root, request, moved) {
   const summary = text(root, SUMMARY)
-  if (summary !== null) {
-    checkReviewed(root, summary)
-    if (isOpsxManaged(root) || readManagedState(root) !== null) {
-      const check = verifyApproval(root)
-      requireThat(check.ok, check.reason || '受管批准校验未通过')
-    }
-  }
+  checkAdmission(root)
   requireThat(![...idRows(summary, '已确认风险详细清单').byId.values()].some(isOpenGoalBlocker), '技术评审仍有开放 Blocker')
   // 旧汇总没有范围表时保留原核对口径；当前汇总只核对本轮纳入的报告。
   const { included } = reviewDimensions(summary)
@@ -1654,13 +1549,13 @@ function main() {
     requireThat(current.directory.path === root, '取得保护时规划目录链接已变化')
     const verifyReplay = verb === 'verify' && request.statePatch && request.expected?.reports &&
       same(current, { ...request.expected, reports: { ...request.expected.reports, [VERIFY]: current.reports[VERIFY] } })
-    const versionsMatch = verb === 'admit' ? sameAdmission(request.expected, current) : same(current, request.expected) || verifyReplay ||
-      verb === 'publish' && request.statePatch && replayPublication(root, request, current)
+    const replay = verb === 'publish' && request.statePatch && replayPublication(root, request, current)
+    const versionsMatch = verb === 'admit' ? sameAdmission(request.expected, current) : same(current, request.expected) || verifyReplay || replay
     requireThat(versionsMatch, '活跃目录、规划或报告版本已变化，拒绝旧候选')
     if (verb === 'admit') return checkAdmission(root)
     if (verb === 'verify') return publishVerify(root, request, current.reports[VERIFY] !== request.expected.reports[VERIFY])
     if (verb === 'archive') return archiveChange(root, request, moved)
-    if (verb === 'publish') return publish(root, request)
+    if (verb === 'publish') return publish(root, request, replay)
     return withdraw(root, request, verb === 'recover')
   })
 }
