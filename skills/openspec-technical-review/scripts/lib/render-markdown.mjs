@@ -330,14 +330,42 @@ export function normalizeVerification(input) {
   const scorecard = objectArray(input.scorecard ?? [], 'scorecard').map(item => [
     checkedText(item.dimension, 'scorecard.dimension'), checkedText(item.result, 'scorecard.result'),
   ])
+  let mvpActual
+  if (input.mvpActual !== undefined) {
+    const value = input.mvpActual
+    requireInput(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join() === 'files,lines' &&
+      [value.files, value.lines].every(item => Number.isSafeInteger(item) && item >= 0), 'mvpActual 只接受 files 与 lines 两项非负安全整数')
+    mvpActual = { files: value.files, lines: value.lines }
+  }
   return {
-    issues, checks, scorecard,
+    issues, checks, scorecard, mvpActual,
     mode: checkedText(input.mode, 'mode', { optional: true }) || '全量',
     reuse: checkedText(input.specFidelityReuse, 'specFidelityReuse', { optional: true }) || '不复用（本轮独立核对）',
   }
 }
 
-export function renderVerification(change, { issues, checks, conditions, fingerprint, scorecard, mode, reuse }) {
+const signed = value => value > 0 ? `+${value}` : String(value)
+/** 整数运算：对百分比的绝对值四舍五入后再加符号，取整为 0 时写 0%。 */
+function percent(diff, base) {
+  if (base === 0) return '百分比不适用'
+  const rounded = Math.floor((Math.abs(diff) * 200 + base) / (base * 2))
+  return rounded === 0 ? '0%' : `${diff < 0 ? '-' : '+'}${rounded}%`
+}
+/** 对比小节只由 CLI 读取的数字与固定文字组成，不拼接锁原文，不参与结论。 */
+function mvpComparison({ estimate, limits, actual }) {
+  if (!estimate) return `## MVP 锁估算对比\n\n不适用：\`tasks.md\` 没有写码前估算行`
+  const limit = (value, unit) => value === '不限' ? '不限' : `${value} ${unit}`
+  const lineDiff = actual.lines - estimate.lines
+  return [
+    '## MVP 锁估算对比', '',
+    `- 估算：文件 ${estimate.files} 个，行数 ${estimate.lines} 行`,
+    `- 实际：文件 ${actual.files} 个，行数 ${actual.lines} 行`,
+    `- 差距：文件 ${signed(actual.files - estimate.files)} 个，行数 ${signed(lineDiff)} 行（${percent(lineDiff, estimate.lines)}）`,
+    limits ? `- 锁上限：文件 ${limit(limits.files, '个')}，行数 ${limit(limits.lines, '行')}` : '- 锁上限：无法确定（锁重复或格式不符）',
+  ].join('\n')
+}
+
+export function renderVerification(change, { issues, checks, conditions, fingerprint, scorecard, mode, reuse, comparison = null }) {
   const criticalCount = issues.filter(item => item.severity === 'CRITICAL').length
   const verdict = criticalCount || conditions.some(item => !item.current) || checks.some(item => !item.passed) ? 'FAIL' : 'PASS'
   return {
@@ -351,6 +379,7 @@ export function renderVerification(change, { issues, checks, conditions, fingerp
         item.id, item.wording, item.location, item.handling ? `${item.handling.path} · ${item.handling.decision}` : '', item.current ? '已闭环' : '未闭环',
       ])) : '无'}`,
       `## Issues\n\n${table(['严重级别', '问题'], issues.map(item => [item.severity, item.message]))}`,
+      ...(comparison ? [mvpComparison(comparison)] : []),
       `## Final Assessment\n\n${verdict === 'PASS' ? '验证通过。' : `验证打回。CRITICAL ${criticalCount} 项，请处理报告中的开放条件或未通过检查。`}`,
       `- Fingerprint: ${fingerprint}\n- Verify-Verdict: ${verdict}\n- Critical-Count: ${criticalCount}`,
     ]),

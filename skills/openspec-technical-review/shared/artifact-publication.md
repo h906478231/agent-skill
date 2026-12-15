@@ -20,7 +20,7 @@ Spec Fidelity 用 `actionCategory` 指定 `fix-code`、`add-task`、`update-desi
 每轴可传 `evidence` 下该轴的二维数组。规格轴另有四列 `coverage`（需求或场景、实现、测试证据、状态）和三列 `deviations`（偏离和 ID、设计状况、动作）。两轴的 `closures` 为 ID、结果、证据，`decisions` 为 ID、处理方式、决定人与日期、来源、理由及依据，`suggestions` 每行一个建议。
 ## 验证
 
-运行切片证据、双轴、STE、变更模型和回归检查，按 `phase6-verification.md` 核对人工项。起始 `snapshot` 和 `facts.verification.expectedFingerprint` 分别作为 `expected` 和 `expectedFingerprint`。将 `scorecard: [{dimension, result}]`、`mode`、`specFidelityReuse`、`issues: [{severity, message}]` 和 `checks: [{name, passed, evidence}]` 传给 `opsx verify-publish <change>`。验证写入端追加条件依据摘要。归档读取正式 `verification.md`。
+运行切片证据、双轴、STE、变更模型和回归检查，按 `phase6-verification.md` 核对人工项。`mvpActual: {files, lines}` 只在锁与写码前估算行均存在时提交，两项为非负安全整数，取数规则见 `../../openspec-explore/shared/mvp-lock.md`。CLI 从同版 `proposal.md`、`tasks.md` 读取锁、上限与估算：没有锁时不写「MVP 锁估算对比」，缺估算行时写不适用，上限无法识别时写「无法确定」。该小节不改变结论。起始 `snapshot` 和 `facts.verification.expectedFingerprint` 分别作为 `expected` 和 `expectedFingerprint`。将 `scorecard: [{dimension, result}]`、`mode`、`specFidelityReuse`、`issues: [{severity, message}]` 和 `checks: [{name, passed, evidence}]` 传给 `opsx verify-publish <change>`。验证写入端追加条件依据摘要。归档读取正式 `verification.md`。
 ## 基线后修改
 
 受管变更运行 `opsx diff-check <change>`。规划修改用 `--tier wording|condition-landing|scope-narrowing|design-change`。条件落点用 `--condition <条件ID>`。具名修复用 `--condition <finding ID> --basis review/<轴>.md:<行号>` 指向处理记录中的修复行，写明决定人、日期、来源，依据写「新增关联任务 T1.2、T2.1」。移除全部关联任务及其新切片后核对原任务摘要。空行布局无法自动还原时可用 `--tasks-before <file>` 提供原已核对的任务文件。其他规划修改单独登记。负责人重新批准，方案变更先重审。纯注释或仅测试由 CLI 分类。等价代码用 `--tier equivalent` 在真实终端输入确认码，行为修改用 `--tier behavioral` 登记任务、证据和重审要求。锁内漂移时重新核对。

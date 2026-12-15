@@ -199,8 +199,8 @@ function capturePlanningSnapshot(changeRoot) {
 }
 
 /** 通过既有写入入口共享目录锁，避免 CLI 和写入端重复持锁。 */
-function reviewWrite(verb, changeRoot, request) {
-  const result = spawnSync(process.execPath, [REVIEW_WRITE_BIN, verb, changeRoot], {
+function reviewWrite(verb, changeRoot, request, extra = []) {
+  const result = spawnSync(process.execPath, [REVIEW_WRITE_BIN, verb, changeRoot, ...extra], {
     encoding: 'utf8', env: CLI_ENV, input: request && JSON.stringify(request), maxBuffer: 8 * 1024 * 1024,
   })
   if (result.error || result.status !== 0) {
@@ -365,9 +365,17 @@ function cmdVerifyPublish(argv) {
   const facts = JSON.parse(gateOutput('facts', root, repo))
   const fingerprint = facts.verification.expectedFingerprint
   if (fingerprint !== expectedFingerprint) throw new OpsxError('实现指纹与 verify 核对版本不匹配', EXIT.BLOCKED)
-  const conditions = reviewWrite('publication-context', root).conditions
+  const { conditions, mvp } = reviewWrite('publication-context', root, undefined, ['--verify'])
+  if (Object.entries(mvp.planning).some(([file, sha]) => sha !== expected.planning[file])) {
+    throw new OpsxError('锁或写码前估算所在的规划与 verify 核对版本不匹配', EXIT.BLOCKED)
+  }
+  const measured = Boolean(mvp.present && mvp.estimate)
+  if (measured !== (input.mvpActual !== undefined)) {
+    throw new OpsxError(measured ? '有 MVP 锁且有写码前估算，须提交 mvpActual' : '没有 MVP 锁或写码前估算，不接受 mvpActual', EXIT.BLOCKED)
+  }
   const issues = [...input.issues, ...facts.archive.evidence.issues.map(message => ({ severity: 'CRITICAL', message }))]
-  const candidate = renderVerification(change, { ...input, issues, conditions, fingerprint })
+  const comparison = mvp.present ? { estimate: mvp.estimate, limits: mvp.limits, actual: input.mvpActual } : null
+  const candidate = renderVerification(change, { ...input, issues, conditions, fingerprint, comparison })
   const statePatch = { verification: {} }
   const state = readState(root)
   const marked = state ? `${publicationMarker(digestText(JSON.stringify([expected, candidate.report])))}\n${candidate.report}` : candidate.report

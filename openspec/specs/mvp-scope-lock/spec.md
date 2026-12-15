@@ -74,9 +74,9 @@ explore 中主人确认最小方案时，agent SHALL 在 `proposal.md` 写「MVP
 
 ### Requirement: apply 写代码前 SHALL 对比 MVP 锁
 
-`proposal.md` 有「MVP 锁」一节时，apply 在首个任务写代码之前 SHALL 估算全部未勾选任务的文件数与总行数，加上累计修改后对比上限。估算超出时，apply SHALL 不写任何任务的代码，暂停并询问主人。
+`proposal.md` 有「MVP 锁」一节时，apply SHALL 在首个任务写代码之前估算修改量。估算 SHALL 包含全部未勾选任务的文件数与总行数。apply SHALL 加上累计修改，再对比锁上限。估算超出时，apply SHALL 暂停并询问主人。主人回复前 SHALL 不写任何任务的代码。
 
-apply SHALL 把这次估算写入 `tasks.md`：在基线任务数行的下一行写 `写码前估算：文件 <X> 个，行数 <Y> 行（YYYY-MM-DD 首次 apply）`。X 与 Y SHALL 是累计修改加全部未勾选任务的预计修改。该行写入后 SHALL 不修改。中断后续跑时，已有该行 SHALL 不再写。没有 MVP 锁时 SHALL 不写该行。
+apply SHALL 在 `tasks.md` 的基线任务数行的下一行写 `写码前估算：文件 <X> 个，行数 <Y> 行（YYYY-MM-DD 首次 apply）`。X 与 Y SHALL 包含累计修改和全部未勾选任务的预计修改。对比上限与写入估算行 SHALL 使用同一组 X 与 Y。该行写入后 SHALL 不修改。中断后续跑时，已有该行 SHALL 不再写。没有 MVP 锁时 SHALL 不写该行。
 
 apply 在每个任务写代码之前 SHALL 对比：
 
@@ -98,6 +98,14 @@ apply 在每个任务写代码之前 SHALL 对比：
 - **WHEN** 变更有 MVP 锁，首次 apply 写入基线任务数行，估算全部未勾选任务共改 5 个文件、40 行
 - **THEN** apply 在基线任务数行的下一行写 `写码前估算：文件 5 个，行数 40 行（<当天日期> 首次 apply）`
 - **AND** 之后再写首个任务的代码
+
+#### Scenario: 首次估算的写入值和对比值包含累计修改
+- **WHEN** 有 MVP 锁，首次 apply 前已累计修改 2 个文件、12 行
+- **AND** 全部未勾选任务预计再改 5 个不同的文件、40 行，与前述文件不重叠
+- **AND** 文件上限为 7 个，行数上限为 52 行
+- **THEN** apply 用 7 个文件、52 行对比两项上限，结果均未超出
+- **AND** 在基线任务数行的下一行写 `写码前估算：文件 7 个，行数 52 行（<当天日期> 首次 apply）`
+- **AND** 续跑时不重复写入，也不改成剩余任务的估算
 
 #### Scenario: 未跟踪的新文件计入累计修改
 - **WHEN** 文件上限为 3，已跟踪文件改了 2 个，本变更还创建了 1 个未跟踪文件，本任务拟再改 1 个文件

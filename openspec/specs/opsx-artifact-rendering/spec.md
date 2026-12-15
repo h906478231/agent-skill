@@ -66,3 +66,61 @@ The CLI SHALL ignore caller-provided verdicts, issue counts, and fingerprints. `
 #### Scenario: Diff drift after evaluation is rejected under lock
 - **WHEN** planning files change after the diff is evaluated, or implementation files change after code classification or `equivalent` confirmation, before `diff-check` obtains its lock
 - **THEN** the lock-time comparison rejects the stale snapshot or fingerprint with exit code 1 and leaves the planning and code update records and baselines intact
+
+### Requirement: verify-publish SHALL 按规划快照生成 MVP 锁估算对比
+
+`opsx verify-publish` SHALL 按核对开始时的 `expected.planning` 识别锁与估算。读取的 `proposal.md` 和 `tasks.md` 原始摘要 SHALL 分别匹配该快照。调用方不能指定是否有锁、估算、上限、差距或小节正文。
+
+- 没有「MVP 锁」二级节时，`verification.md` SHALL 不写「MVP 锁估算对比」。代码围栏内的标题和正文提及不算锁。
+- 有锁但缺估算行时，报告 SHALL 写一个「MVP 锁估算对比」小节。正文写「不适用：`tasks.md` 没有写码前估算行」。估算行须符合格式，且紧接基线任务数行。基线位置和格式按 `technical-review-convergence` 识别。
+- 有锁且有估算行时，调用方 SHALL 提供 `mvpActual: {files, lines}`。两项均为非负安全整数，按锁的统计范围取数。报告 SHALL 在一个独立小节中列出估算、实际、差距和锁上限。
+
+文件与行数的差距均为实际减估算。行数差距另列整数百分比。估算行数为零时百分比写「不适用」。
+
+锁上限 SHALL 只从锁节内顶格的「- 文件上限：」与「- 行数上限：」各一行读取，值只接受 `<N> 个`或`<N> 行`、`+A/−B`（U+2212 与 ASCII 减号同样读取）或以「不限」开头的写法。锁重复、字段重复、写法不符或两项均为「不限」时，小节的锁上限 SHALL 写「无法确定（锁重复或格式不符）」，差距照常计算，命令 SHALL NOT 因此拒绝发布，也 SHALL NOT 把无法识别的一项当作「不限」。
+
+仅第三种情况接受 `mvpActual`。条件不符、必填值缺失、数值无效或版本过期时，命令 SHALL 以退出码 1 拒绝发布。原报告与受管状态 SHALL 保持不变。
+
+小节 SHALL 不作为 `checks` 或 `issues` 的输入。差距和缺估算行 SHALL 不改变 `Verify-Verdict` 或 `Critical-Count`。发布 SHALL 保留机器字段的顺序、条件摘要的写入方和原有重放规则。状态文件 SHALL 不保存对比正文。
+
+#### Scenario: 无锁时省略小节
+- **WHEN** 提案仅在正文或代码围栏中提到 MVP 锁，验证输入没有 `mvpActual`
+- **THEN** 原有调用成功，正式报告没有「MVP 锁估算对比」标题
+
+#### Scenario: 有锁但缺估算行
+- **WHEN** 提案有锁，任务文件缺估算行，或估算行格式错误、位于围栏或任务正文、与基线行不相邻
+- **THEN** 报告只写一个对比小节，内容为「不适用：`tasks.md` 没有写码前估算行」
+- **AND** 其他检查通过时仍为 `PASS`，CRITICAL 为 0
+
+#### Scenario: 有锁且实际超过估算
+- **WHEN** 锁上限为 8 个文件、120 行，估算为 7 个文件、82 行，`mvpActual` 为 `{"files":7,"lines":103}`
+- **THEN** 小节列出估算、实际、锁上限和差距「文件 0 个，行数 +21 行（+26%）」
+- **AND** 其余条件均通过时结论为 `PASS`，CRITICAL 为 0
+- **AND** 同一输入重放后小节与机器字段各只出现一次
+
+#### Scenario: 实际较少也不覆盖原有失败
+- **WHEN** 估算为 7 个文件、52 行，实际为 6 个文件、39 行，已有一项 CRITICAL
+- **THEN** 对比小节写文件差距 -1 个、行数差距 -13 行（-25%）
+- **AND** 结论仍为 `FAIL`，CRITICAL 仍为 1
+
+#### Scenario: 零估算与旧格式上限
+- **WHEN** 估算为 1 个文件、0 行，实际为 1 个文件、3 行，文件上限为「不限」，行数上限为 `+15/−6`
+- **THEN** 小节写行数差距 +3 行，百分比为「不适用」，文件上限为「不限」，行数上限为 21 行
+
+#### Scenario: 实际值与规划不匹配
+- **WHEN** 无锁或缺估算行，却传入 `mvpActual`，或锁与估算行均存在，却漏传该字段
+- **THEN** 命令以退出码 1 拒绝发布，不修改报告或状态
+
+#### Scenario: 实际值不是非负安全整数
+- **WHEN** 有锁且有估算，但实际值缺文件数或行数，或任一值是负数、小数、字符串或超出安全整数范围
+- **THEN** 命令以退出码 1 拒绝发布，不修改报告或状态
+
+#### Scenario: 无法确定唯一的锁上限
+- **WHEN** 规划含重复的锁，或有估算行但锁内的两项上限均为「不限」，或一项有限、另一项无法解析
+- **THEN** 命令照常发布，小节的锁上限写「无法确定（锁重复或格式不符）」，不猜测上限，不拼接锁原文
+- **AND** 差距照常计算，结论与 CRITICAL 数不变
+
+#### Scenario: 估算变化但任务内容摘要相同
+- **WHEN** 固定快照后，只修改紧接基线行的估算数字，任务内容摘要不变，原始摘要变化
+- **THEN** 发布拒绝旧快照，退出码为 1，不修改报告或状态
+- **AND** 锁上限或实现指纹在核对后发生变化时也拒绝旧输入

@@ -16,7 +16,7 @@ metadata:
 1. 用 `openspec status --change "<name>" --json` 和 `openspec instructions apply --change "<name>" --json` 读取实现边界、全部 contextFiles（含 `proposal.md` 等）、任务数与动态指令。规划缺失时停止，任务全完成时进入质量评审。
 2. **技术评审门禁校验（BLOCKING）**。按 `../openspec-technical-review/shared/apply-gate-check.md` 保存原始快照、核对 `review-summary.md` 的签字、登记与条件，并在首次写入前调用 `review-write.mjs admit`。受管变更需签字时提示终端运行 `opsx approve <变更名>`。
 3. **STE 检查（BLOCKING，本仓自加）**和**变更模型检查（BLOCKING，本仓自加）**。分别运行 `ste-lint.mjs check <changeRoot>` 与 `change-model.mjs check <changeRoot>`，按 `../openspec-ste/shared/gate-check.md` 的 Apply 列处理。缺少脚本时说明原因。`design.md` 同时缺少 `change-model` 代码块和「可视化判定」小节时，检查直接返回 `0`。任一项存在时执行适用的检查。
-4. **基线任务数（本仓自加）**。首次实施在一级标题下一行记录 `基线任务数：N（YYYY-MM-DD 首次 apply）`。有 MVP 锁时先估算全部未勾选任务并记录，逐任务核对累计文件、行数与保留行为，规则见 `../openspec-explore/shared/mvp-lock.md`。超界、未写入规划的建议、新写法缺本仓先例时停下确认。
+4. **基线任务数（本仓自加）**。首次实施在一级标题下一行记录 `基线任务数：N（YYYY-MM-DD 首次 apply）`。有 MVP 锁时先估算全部未勾选任务，加上累计修改，对比上限与写入估算行用同一合计值，再逐任务核对累计文件、行数与保留行为，规则见 `../openspec-explore/shared/mvp-lock.md`。超界、未写入规划的建议、新写法缺本仓先例时停下确认。
 5. **TDD 实施纪律**与**切片新鲜证据（本仓自加）**。按 `shared/tdd-discipline.md` 用已声明 Seam 逐行为执行红绿测试。任务完成前执行关联测试和静态检查，按 `shared/slice-evidence.md` 先留新鲜证据再勾选。受管变更可用 `opsx slice-done <变更名> <切片编号> --cmd <命令>` 验证后写证据并勾选。任务未验收前保持未勾选。
 6. **完整套件存在失败时（本仓自加）**。按 `shared/slice-evidence.md` 用 `regress` 与基线比较，只列本次引入的失败，补任务修复；完整套件结束后刷新每份切片证据。
 7. **实现后修改登记（本仓自加）**。受管变更走 `opsx diff-check`。旧变更按 `shared/post-implementation-changes.md` 登记；任务、实现和规划分别沿相应入口处理。

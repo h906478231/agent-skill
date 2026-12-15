@@ -341,6 +341,58 @@ test('收敛检查：第 6 节限定触发条件与关闭 Blocker 的前提', as
 
 // mvp-lock-owner-picks-and-estimate D3–D5：写码前估算写入 tasks.md，评审版本不受估算行影响，verify 写估算对比。
 
+// fix-v2-mvp-estimates-and-review-locations D1：首次 apply 的对比值与写入值是同一组含累计修改的合计值。
+const MVP_LOCK_RULES = 'skills/openspec-explore/shared/mvp-lock.md'
+const lockRow = (text, writer) => text.split('\n').find(line => line.startsWith(`| ${writer} |`))
+
+test('MVP 锁：首次 apply 用含累计修改的同一合计值对比上限并写入估算行', async () => {
+  const lock = await read(MVP_LOCK_RULES)
+  const row = lockRow(lock, 'apply')
+  assert.ok(row, `${MVP_LOCK_RULES} 缺少 apply 行`)
+  assert.match(row, /全部未勾选任务[^|]*加上累计改动[^|]*合计值/)
+  assert.match(row, /对比上限与写入估算行都用这一合计值/)
+  const example = lock.split('\n').find(line => line.includes('首次估算示例'))
+  assert.ok(example, `${MVP_LOCK_RULES} 缺少非零累计示例`)
+  assert.match(example, /已累计改 2 个文件、12 行[^\n]*另外 5 个文件、40 行[^\n]*都用文件 7 个、行数 52 行/)
+  const apply = (await read('skills/openspec-apply-change/SKILL.md')).split('\n').find(line => line.includes('**基线任务数'))
+  assert.match(apply, /加上累计修改[^\n]*对比上限与写入估算行用同一合计值/)
+  assert.ok(apply.includes('mvp-lock.md'))
+})
+
+// fix-v2-mvp-estimates-and-review-locations D3、C-ARCH-01：验证取实际值的口径只写在 mvp-lock.md，其他规则文件引用它。
+async function ruleFiles(dir) {
+  const entries = await readdir(new URL(`../${dir}`, import.meta.url), { withFileTypes: true })
+  const nested = await Promise.all(entries.map(entry => entry.isDirectory() ? ruleFiles(`${dir}/${entry.name}`)
+    : entry.name.endsWith('.md') ? [`${dir}/${entry.name}`] : []))
+  return nested.flat()
+}
+
+test('MVP 锁：验证取实际值的统计口径只在 mvp-lock.md 维护', async () => {
+  const lock = await read(MVP_LOCK_RULES)
+  const row = lockRow(lock, 'verify')
+  assert.ok(row, `${MVP_LOCK_RULES} 缺少 verify 行`)
+  for (const pattern of [/统计起点/, /变更终点/, /未跟踪/, /测试文件/, /exclude\)openspec/, /统计起点不可读时停止取数，不填零/]) assert.match(row, pattern)
+  const files = [...await ruleFiles('skills'), ...await ruleFiles('claude')]
+  const mentions = []
+  for (const file of files) {
+    if (/git diff --numstat|git ls-files --others/.test(await read(file))) mentions.push(file)
+  }
+  assert.deepEqual(mentions, [MVP_LOCK_RULES])
+  const verify = (await read('skills/openspec-verify-change/SKILL.md')).split('\n').find(line => line.includes('MVP 锁估算对比'))
+  assert.match(verify, /按 `\.\.\/openspec-explore\/shared\/mvp-lock\.md` 取 `mvpActual`/)
+  assert.match(verify, /没有锁时不写该小节/)
+  const publication = (await read(`${REVIEW_RULES}/artifact-publication.md`)).split('## 验证')[1].split('\n## ')[0]
+  assert.match(publication, /`mvpActual: \{files, lines\}`/)
+  assert.match(publication, /只在锁与写码前估算行均存在时提交/)
+  assert.match(publication, /没有锁时不写「MVP 锁估算对比」/)
+})
+
+test('MVP 锁：用户没有提出也没有勾选保留行为时写「无」', async () => {
+  const lock = await read(MVP_LOCK_RULES)
+  assert.match(lock, /「保留行为」只写用户提出或勾选的行为[^\n]*用户没有提出也没有勾选时写「无」/)
+  assert.match(lock, /agent 不自行修改上限与保留行为，不自行增加保留行为/)
+})
+
 // add-progress-summary-column：propose 的 3 个副本在 proposal 产物规则中写一句话摘要行，进度视图的「做什么」列读这一行。
 
 test('签字操作说明：流程文档与集成指南均说明签字行从行首写起', async () => {
@@ -620,6 +672,49 @@ const DUAL_AXIS_RULES = 'skills/openspec-code-quality/shared/dual-axis-review.md
 const SPEC_FIDELITY_ROLE = 'skills/openspec-code-quality/roles/spec-fidelity.md'
 
 // list-rule-locations-in-proposal D1、D2：propose 与 ff 写「涉及的位置」表，Spec Fidelity 按表核对。
+
+// fix-v2-mvp-estimates-and-review-locations D4：两类表行问题的报告条件与定位只在角色第 7 项维护。
+// 逐条返回未满足的规则，供内存副本的反例核对；只改标点不应改变结果。
+function locationRuleGaps(role) {
+  const item = role.split('### 7. 涉及的位置')[1]?.split('\n## ')[0] ?? ''
+  const checks = {
+    逐行: /逐行核对[^\n]*同一文件出现在多行时分别判断/,
+    本次改未改: /标「本次改」的位置在[^\n]*diff 中没有修改[^\n]*finding/,
+    不改缺理由: /标「不改」却没写理由[^\n]*finding/,
+    空白等同: /只有冒号或只有空白也算没写理由/,
+    提案行号: /两类 finding 的位置写 `proposal\.md:<该表行号>`[^\n]*不指向表内引用的文件/,
+    不合并: /每行各报一条[^\n]*不合并/,
+    有理由只免除缺理由: /有非空理由只免除缺理由这一项/,
+    不改被修改仍报偏离: /标「不改」的位置在[^\n]*diff 中有修改时[^\n]*仍按第 4、5 项报告偏离[^\n]*位置指向实现行/,
+    符合时不报: /标「本次改」且已修改[^\n]*标「不改」且有理由时[^\n]*不因此行报告/,
+    无表不报: /没有该表时不核对[^\n]*不报告 finding/,
+  }
+  const general = role.split('\n').find(line => line.startsWith('- `位置` 必须是')) ?? ''
+  const gaps = Object.entries(checks).filter(([, pattern]) => !pattern.test(item)).map(([name]) => name)
+  if (!/「涉及的位置」表的两类问题按第 7 项定位/.test(general)) gaps.push('通用定位例外')
+  if (!/偏离类 finding 指向实现代码行/.test(general) || !/缺失类[^\n]*指向 spec \/ design \/ tasks/.test(general)) gaps.push('普通定位')
+  return gaps
+}
+
+test('Spec Fidelity：「不改」缺理由与「本次改」未改都按提案表行报告', async () => {
+  const role = await read(SPEC_FIDELITY_ROLE)
+  assert.deepEqual(locationRuleGaps(role), [])
+  const punctuated = role.replace(/。/g, '；').replace(/，/g, '、')
+  assert.deepEqual(locationRuleGaps(punctuated), [])
+  const item = role.split('### 7. 涉及的位置')[1].split('\n## ')[0]
+  for (const [name, mutate] of [
+    ['不改缺理由', text => text.replace(/[^\n]*标「不改」却没写理由[^\n]*\n/, '')],
+    ['空白等同', text => text.replace('只有冒号或只有空白也算没写理由', '')],
+    ['提案行号', text => text.replace('`proposal.md:<该表行号>`', '`<引用文件>:<行号>`')],
+    ['不合并', text => text.replace(/每行各报一条[^\n]*不合并/, '同一文件合并报告')],
+    ['不改被修改仍报偏离', text => text.replace(/[^\n]*仍按第 4、5 项报告偏离[^\n]*/, '')],
+  ]) {
+    assert.ok(locationRuleGaps(role.replace(item, mutate(item))).includes(name), name)
+  }
+  const dual = (await read(DUAL_AXIS_RULES)).split('## 两个轴的职责边界')[1].split('\n## ')[0]
+  assert.match(dual, /「涉及的位置」表的两类问题按 `roles\/spec-fidelity\.md` 第 7 项定位/)
+  assert.doesNotMatch(dual, /proposal\.md:<该表行号>/)
+})
 
 test('quality 根因类别：角色写前缀和记录，不要求回填规划', async () => {
   const role = await read(SPEC_FIDELITY_ROLE)
