@@ -13,9 +13,18 @@ All three publish commands SHALL default to stdin and reject input beyond 524,28
 
 `review-publish` SHALL require the `expected` snapshot and registration baseline sequence fixed before review dispatch. `review-write.mjs publish` SHALL compare the planning file set, raw file SHA-256 values, task content SHA-256, and baseline sequence under lock before the first write. The summary SHALL transcribe the fixed input hashes and baseline sequence verbatim. A missing or stale snapshot SHALL cause exit code 1 with no publication.
 
-The CLI SHALL ignore caller-provided verdicts, issue counts, and fingerprints. `review-publish` SHALL derive role verdicts, open counts, and `Gate-Verdict` from findings, ledger, and conditions. `quality-publish` SHALL derive open counts and `Code Review Verdict` from both review axes and obtain the current fingerprint from `implementation-gate.mjs fingerprint`. `verify-publish` SHALL count CRITICAL issues and obtain the applicable implementation fingerprint from `implementation-gate.mjs facts`. It SHALL permit `Verify-Verdict: PASS` only for zero CRITICAL issues and successful fingerprint, evidence freshness, and condition checks, with `review-write.mjs verify` rechecking the fingerprint and conditions under lock.
+The CLI SHALL ignore caller-provided verdicts, issue counts, and fingerprints. `review-publish` SHALL derive role verdicts, open counts, and `Gate-Verdict` from findings, ledger, conditions, and verified role completion. `quality-publish` SHALL derive open counts and `Code Review Verdict` from both review axes and obtain the current fingerprint from `implementation-gate.mjs fingerprint`. `verify-publish` SHALL count CRITICAL issues and obtain the applicable implementation fingerprint from `implementation-gate.mjs facts`. It SHALL permit `Verify-Verdict: PASS` only for zero CRITICAL issues and successful fingerprint, evidence freshness, and condition checks, with `review-write.mjs verify` rechecking the fingerprint and conditions under lock.
 
-`.opsx/state.json` SHALL store only finding indexes (`id`, `role`, `severity`, `goalRelation`, `actionCategory`, `status`), verdicts, counts, fingerprints, condition hashes, and bounded structured metadata for change identity, slices, approvals, and updates. Full finding text and rendered report bodies SHALL reside only in Markdown reports. The complete serialized UTF-8 state SHALL fit within 65,536 bytes with 100 findings and 50 total post-baseline update records, including current approval metadata and immutable approval history for distinct approved planning versions in the size test. A state payload over 65,536 bytes SHALL fail with exit code 2 before replacing any artifact or state.
+`.opsx/state.json` SHALL store only finding indexes (`id`, `role`, `severity`, `goalRelation`, `actionCategory`, `status`), verdicts, counts, fingerprints, condition hashes, and bounded structured metadata for change identity, pre-review digests, pending role keys, slices, approvals, and updates. Full finding text and rendered report bodies SHALL reside only in Markdown reports. The complete serialized UTF-8 state SHALL fit within 65,536 bytes with 100 findings and 50 total post-baseline update records, including current approval metadata and immutable approval history for distinct approved planning versions in the size test. A state payload over 65,536 bytes SHALL fail with exit code 2 before replacing any artifact or state.
+
+新版 `review-publish` SHALL 以 `preReview.roles` 的技术专项加上 `business=true` 时的业务角色作为完整 `roles`。`tier` 只接受已核对的 L 等级。分发时固定 `expected`、`baselineSequence` 和判定摘要 `previous`。写入端在同一锁内再核对。不得通过旧入参更换应审范围。
+
+- `rerun` 为实跑角色，`pendingRoles` 为因业务阻断未能启动的专项，其余角色须有经核对可沿用的报告。三组互斥且覆盖全部应审角色。拒绝重复、未知、遗漏、范围外结果和缺少沿用依据的输入。
+- 重跑 `business` 时 SHALL 提交非空 `businessCoverage`。每行含 `rule`、`scenario`、`basis`、`conclusion`。计算场景另含 `expectedResult`、`designResult`。主会话核对全部重要规则与同版场景，CLI 校验结构并按原规则转义。覆盖正文只写 `review/business.md`，问题编号用 `BIZ-`，汇总只写覆盖结论与引用。无业务角色时不提交业务覆盖或问题。
+- 仅当业务角色已复核且发现阻断时，才允许列待执行专项。汇总 SHALL 记录判定摘要、完整角色与执行情况。待执行项不写报告、不链接旧结果。渲染、受保护写入、撤销重算都保持 `BLOCKED`，不得丢弃旧开放问题与条件。恢复时重新核对应审范围，补跑仍需的待执行项。发布完成前不得批准。
+- 新字段受同一大小、快照和写入顺序约束。状态提交前中断时 SHALL 阻止准入。只有发布凭据、输入版本、判定及报告摘要均匹配才能复用已提交结果。重试不得重复登记或代签。双轴、质量问题动作类别及验证条件摘要，仍按原入口处理。
+
+发布端 SHALL 用本轮业务报告中的阻断依据核对 `pendingRoles`。缺依据、仅由调用方声称阻断、缺少本轮业务结果或待执行项已有本轮结果时，拒绝输入。已提交部分结果后，即使原问题已关闭，也要等应审项补齐后再计算可签字裁决。
 
 #### Scenario: Publish technical review from role JSON
 - **WHEN** `opsx review-publish demo-change` receives valid role findings JSON with its matching dispatch-time `expected` snapshot and 0 open `[目标 N]` Blockers and 1 `[原有]` Blocker
@@ -48,6 +57,36 @@ The CLI SHALL ignore caller-provided verdicts, issue counts, and fingerprints. `
 #### Scenario: Managed state stays within the byte limit at configured scale
 - **WHEN** the state represents 100 findings, 50 total planning or code update records, and current and historical approval metadata
 - **THEN** the serialized state contains only the compact data and fits within 65,536 bytes, while finding text is available in Markdown. A 65,536-byte state is accepted and a 65,537-byte state exits with code 2 before any write
+
+#### Scenario: 业务是唯一角色且没有发现
+- **WHEN** `roles` 和 `rerun` 均只有 `business`，问题数组为空，积分规则的覆盖依据及计算结果齐全
+- **THEN** 生成业务报告与汇总，满足原裁决条件才允许请求批准，不生成技术专项报告
+
+#### Scenario: 业务覆盖缺项或角色与判定不符
+- **WHEN** 实跑业务未给覆盖依据，或发布集合遗漏应审角色，或仅技术专项的输入混入业务结果
+- **THEN** 返回 1，已有文件与状态不变
+
+#### Scenario: 部分结果不能用旧报告补齐
+- **WHEN** 业务复核发现阻断，安全为待执行，磁盘有上轮安全报告
+- **THEN** 只更新实跑报告并发布阻断汇总。旧报告不算已执行，撤销重算后仍不能签字
+- **AND** 恢复后仍需安全评审时，必须实跑，即使其他角色都已通过
+
+#### Scenario: 冻结后只补齐本轮待执行专项
+- **WHEN** 第三轮方案冻结，业务阻断已有有效处理记录，原输入和判定未变，业务结果仍可沿用，只有并发待执行
+- **THEN** 仅启动并发专项。保持冻结和原轮次，不重跑业务。并发报告返回并核对前，发布和重算均保持阻断
+- **AND** 缺处理依据、输入不符、仍有待执行项或出现新阻断时不得发布可签字裁决
+
+#### Scenario: 分发后的判定变化
+- **WHEN** 规划快照不变，但分发后的判定摘要不再匹配
+- **THEN** 锁内复查返回 1，不覆盖旧报告和状态
+
+#### Scenario: 业务报告写入后状态未提交
+- **WHEN** 业务报告和最终汇总已写入，但状态仍对应前一轮
+- **THEN** 不允许批准，按同版输入恢复发布；成功后重复提交同一输入不重复写入问题与条件
+
+#### Scenario: 业务覆盖不挤占状态正文
+- **WHEN** 输入包含业务覆盖和原规模上限的 100 条问题、状态已有 50 条修改记录及批准历史
+- **THEN** 状态仅增加紧凑元数据，不含覆盖正文，仍须满足 65,536 字节上限；超限则在替换前返回 2
 
 ### Requirement: opsx diff-check SHALL unify post-baseline planning and code change accounting
 

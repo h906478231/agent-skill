@@ -11,6 +11,41 @@ import assert from 'node:assert/strict'
  */
 const read = rel => readFile(new URL(`../${rel}`, import.meta.url), 'utf8')
 
+test('业务规则：按任务目的限定分析范围，先找偏差来源再选方案', async () => {
+  const rules = await read('skills/openspec-explore/shared/first-principles.md')
+  assert.match(await read('skills/openspec-explore/SKILL.md'), /任务目的.*first-principles/)
+  for (const example of [/共用查询.*直接调用方.*不排查/, /积分.*旧设计.*更正设计/, /退券.*请用户/, /缓存.*时效.*未定/, /存量订单.*生效/, /混合任务.*并集/, /并发.*60.*100/, /禁止发货.*通知/, /满减.*折扣.*顺序/]) {
+    assert.match(rules, example)
+  }
+})
+
+test('业务规则：直接提案、ff 与更新都在分级或写入前双向核对', async () => {
+  assert.ok((await read('claude/commands/opsx/ff.md')).includes('openspec-propose/SKILL.md'))
+  for (const skill of ['propose', 'update-change']) {
+    const entry = await read(`skills/openspec-${skill}/SKILL.md`)
+    assert.match(entry, /(?:首次分级前|写入前).*first-principles.md.*双向核对.*免审/)
+  }
+  const rules = await read('skills/openspec-explore/shared/first-principles.md')
+  for (const requirement of [/原文.*决策.*保留行为/, /脱敏.*版本/, /导出.*调用方/, /退款.*等值/, /缓存.*同步任务.*分页/, /最小修复.*失败/, /索引预检/, /传播.*空页/, /权限回归.*不得后移/]) {
+    assert.match(rules, requirement)
+  }
+})
+
+test('业务复核独立核对事实和用户授权，无发现仍交付场景覆盖', async () => {
+  const role = await read('skills/openspec-technical-review/roles/business.md')
+  for (const rule of ['未参与设计', '固定输入', '导出', '会员降级', '退券', 'businessCoverage', 'expectedResult', 'designResult', 'BIZ-', '缺陷复现']) {
+    assert.ok(role.includes(rule), rule)
+  }
+})
+
+test('场景证据：免审也查回归，优化不能漏行，存量订单检查等值边界', async () => {
+  const phase = await read(`${REVIEW_RULES}/phase6-verification.md`)
+  for (const terms of [/输入.*预期.*实际结果/, /筛选.*分页.*权限/, /加速.*漏行/, /存量订单.*生效时刻/, /反例.*重复操作.*副作用/,
+    /业务复核.*CRITICAL/, /state.planningUpdates/, /checks.*issues/]) assert.match(phase, terms)
+  assert.match(await read('skills/openspec-verify-change/SKILL.md'), /免审.*回归.*场景/)
+  assert.match(await read('skills/openspec-code-quality/shared/dual-axis-review.md'), /MVP.*L1.*双轴/)
+})
+
 const GATE_LEVELS = 'skills/openspec-technical-review/shared/gate-levels.md'
 const PROCESS_DOC = 'workflow/OpenSpec-AI-研发流程.md'
 const ROLE_KEYS = ['architecture', 'concurrency', 'performance', 'database', 'security']
@@ -78,18 +113,6 @@ async function listFiles(dir) {
   return files
 }
 
-/** 从分级表中取 L1–L3 各自的纳入维度；「五维度全跑」视为全部维度。 */
-function levelRoles(markdown) {
-  const result = {}
-  for (const level of ['L1', 'L2', 'L3']) {
-    const row = markdown.split('\n').find(line => line.startsWith(`| **${level} `))
-    assert.ok(row, `分级表缺少 ${level} 行`)
-    const cell = row.split('|')[3]
-    result[level] = cell.includes('五维度全跑') ? [...ROLE_KEYS] : ROLE_KEYS.filter(k => cell.includes(k))
-  }
-  return result
-}
-
 /** 取标题之后第一段以 prefix 开头的连续行（列表或表格）。 */
 function firstRun(markdown, heading, prefix) {
   const rest = markdown.split(heading)[1]
@@ -115,8 +138,8 @@ test('运行假设：事实源定义三行模板及分级和规模判据', async
   const rules = await read(OPERATING_ASSUMPTIONS)
   const template = fencedBlock(rules, '## 运行假设')
   assert.deepEqual([...template.matchAll(/^- (.+?)：/gm)].map(match => match[1]), ['用户', '威胁模型', '规模上限'])
-  assert.match(rules, /L2、L3[^\n]*命中升级信号的 MVP/)
-  assert.match(rules, /L1[^\n]*未命中升级信号的 MVP/)
+  assert.match(rules, /L2、L3.*不论方案/)
+  assert.match(rules, /L0、L1.*不检查/)
   assert.match(rules, /无数量对象/)
   assert.match(rules, /方案变更/)
   assert.match(await read('CONTEXT.md'), /运行假设）\*\*:\n[^\n]*用户、威胁模型、规模上限/)
@@ -405,36 +428,25 @@ test('签字操作说明：流程文档与集成指南均说明签字行从行�
   assert.ok(troubleshooting?.includes('签字行没有从行首写起'), `${guideFile} 缺少签字行位置的排错原因`)
 })
 
-test('分级维度：gate-levels.md、workflow 脚本常量、流程文档三处一致', async () => {
-  const [source, doc, workflow] = await Promise.all([
-    read(GATE_LEVELS),
-    read(PROCESS_DOC),
-    read('skills/openspec-technical-review/technical-review-gate.workflow.js'),
-  ])
-  const expected = levelRoles(source)
-  const literal = workflow.match(/const LEVEL_ROLES = (\{[\s\S]*?\n\})/)
-  assert.ok(literal, 'workflow 脚本缺少 LEVEL_ROLES 常量')
-  const constant = Function(`return ${literal[1]}`)()
-  for (const level of Object.keys(expected)) {
-    assert.deepEqual([...constant[level]].sort(), [...expected[level]].sort(), `workflow LEVEL_ROLES.${level} 与 gate-levels.md 不一致`)
+test('工作流读取判定且所有专项共享同版规格和最小修复要求', async () => {
+  const workflow = await read('skills/openspec-technical-review/technical-review-gate.workflow.js')
+  assert.doesNotMatch(workflow, /const LEVEL_ROLES/)
+  assert.match(workflow, /args.preReview/)
+  for (const role of ROLE_KEYS) {
+    assert.ok(workflow.includes(`key: '${role}'`))
+    assert.match(await read(`skills/openspec-technical-review/roles/${role}.md`), /同版提案.*增量规格.*最小修复.*代价/)
   }
-  assert.deepEqual(levelRoles(doc), expected, '流程文档「分级对照表」与 gate-levels.md 不一致')
 })
 
-test('分级按行为增量判定，完整方案叠加信号并约束跳过维度', async () => {
+test('分级按行为增量和重要规则选择角色，免审也固定版本，保留双轴要求', async () => {
   const rules = await read(GATE_LEVELS)
-  assert.match(rules, /本次新增或修改的行为/)
-  assert.match(rules, /背景[^\n]*历史[^\n]*未修改[^\n]*不算命中/)
-  assert.match(rules, /拿不准[^\n]*按命中处理/)
-  assert.match(rules, /修复型变更[^\n]*本次[^\n]*不自动继承[^\n]*L3/)
-  assert.match(rules, /命中[^\n]*基础等级至少为 L2[^\n]*并集/)
-  assert.match(rules, /`addRoles`[^\n]*全部信号映射维度[^\n]*含已在基础等级内/)
-  const guards = rules.split('### 跳过无审查对象的维度')[1]?.split('\n##')[0] ?? ''
-  assert.match(guards, /非空[^\n]*客观理由/)
-  assert.match(guards, /至少保留 1 个维度/)
-  assert.match(guards, /禁止跳过[^\n]*信号映射维度/)
-  assert.match(guards, /overview\.md[^\n]*review-summary\.md[^\n]*完整的信号映射维度清单/)
-  assert.match(guards, /不改变[^\n]*双轴评审/)
+  for (const term of ['本次新增或修改的行为', '不算命中', '不自动继承', '取最高等级', '信号映射', '非空客观理由',
+    '退券', '分摊余数', '存量订单', '重试', '普通列表', '优惠顺序', '退款文案', '业务复核', '禁止跳过',
+    '评审依据版本：1', 'check-plan', '--pre-review', 'previous', 'planningHash', '双轴评审', 'review-summary.md']) assert.ok(rules.includes(term), term)
+  const doc = await read(PROCESS_DOC)
+  assert.equal(firstRun(doc, '### 分级对照表', '|'), firstRun(rules, '## 统一分级', '|'))
+  for (const skill of ['propose', 'update-change']) assert.match(await read(`skills/openspec-${skill}/SKILL.md`), /check-plan.*--pre-review/)
+  assert.match(await read('skills/openspec-change-overview/SKILL.md'), /原样.*分级行|分级行.*原样/)
 })
 
 test('升级信号：流程文档清单与 gate-levels.md 逐条一致，判定流程图条数一致', async () => {

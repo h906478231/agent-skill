@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readOpsxState } from '../skills/openspec-technical-review/scripts/lib/opsx-state.mjs'
+import { readOpsxState, prepareOpsxState } from '../skills/openspec-technical-review/scripts/lib/opsx-state.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const OPSX_BIN = path.join(REPO_ROOT, 'skills/openspec-technical-review/scripts/opsx.mjs')
@@ -70,6 +70,554 @@ function publicationFixture(repo) {
   const read = file => readFileSync(path.join(root, file), 'utf8')
   return { root, call, snapshot, read, gate, qualityInput, verifyInput }
 }
+
+function ruleFixture(t, managed = true) {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const f = publicationFixture(repo)
+  const write = (name, body) => writeFileSync(path.join(f.root, name), body)
+  if (!managed) {
+    rmSync(path.join(f.root, '.opsx'), { recursive: true })
+    write('.openspec.yaml', 'schema: spec-driven\n')
+  }
+  write('proposal.md', '## 第一性原理分析\n目标：修复筛选\n## What Changes\n评审依据版本：1\n')
+  write('design.md', '## 推荐方案\n候选 A 是 MVP，选择完整方案 B。\n')
+  write('tasks.md', '# Tasks\n## Slice 01: 筛选\nSeam: CLI\nEvidence: evidence/slice-01.md\n- [ ] 1.1 修复\n')
+  mkdirSync(path.join(f.root, 'specs/query'), { recursive: true })
+  write('specs/query/spec.md', '筛选恢复')
+  const decision = () => JSON.parse(f.gate('pre-review').stdout)
+  const line = (selection = '分级：L1 ｜ 规则版本：1 ｜ 方案：完整方案 ｜ 编码前：免审 ｜ 业务复核：否 ｜ 专项：无 ｜ 信号：无') =>
+    `> ${selection} ｜ 判定人：测试 ｜ 日期：2026-12-15 ｜ 依据：只恢复列表筛选，分页和权限不变 ｜ 规划：${decision().planningHash}`
+  const run = (command, args = [], input, env = repo.env) => runOpsx([command, 'publish-demo', ...args], { cwd: repo.dir, env, input: JSON.stringify(input) })
+  const verify = () => spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'verify-approval', f.root], { encoding: 'utf8' })
+  const denied = () => runApprovalHook(repo.dir, 'publish-demo').denied
+  return { ...f, repo, write, decision, line, run, verify, denied }
+}
+
+test('开工判定：无汇总只放行当前版本的明确免审，旧候选不能在换角色后准入', t => {
+  const f = ruleFixture(t, false)
+  assert.equal(f.verify().status, 1)
+  assert.equal(f.denied(), true)
+  f.write('overview.md', f.line())
+  assert.equal(f.verify().status, 0)
+  assert.equal(f.denied(), false)
+  assert.equal(JSON.parse(f.run('status', ['--json']).stdout).rule, 'R6')
+  const admit = expected => spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'admit', f.root], { encoding: 'utf8', input: JSON.stringify({ expected }) })
+  const original = f.snapshot()
+  assert.equal(admit(original).status, 0)
+  f.write('overview.md', f.line().replace('L1', 'L2').replace('免审', '必评').replace('复核：否', '复核：是'))
+  assert.equal(admit(original).status, 1)
+  assert.equal(f.verify().status, 1)
+  assert.equal(f.denied(), true)
+  assert.equal(JSON.parse(f.run('status', ['--json']).stdout).rule, 'R2')
+  assert.equal(f.run('slice-done', ['01', '--cmd', 'true']).status, 1)
+  assert.equal(f.run('finish').status, 1)
+  assert.equal(existsSync(path.join(f.root, 'evidence/slice-01.md')), false)
+})
+
+test('开工判定：CI 对活动与新归档的必评无汇总一致拒绝', t => {
+  for (const managed of [true, false]) {
+    const f = ruleFixture(t, managed)
+    const git = (...args) => execFileSync('git', args, { cwd: f.repo.dir })
+    f.write('overview.md', f.line().replace('L1', 'L2').replace('免审', '必评').replace('复核：否', '复核：是'))
+    for (const area of ['active', 'archive']) {
+      if (area === 'archive') {
+        mkdirSync(path.join(f.root, '../archive'), { recursive: true })
+        git('mv', 'openspec/changes/publish-demo', 'openspec/changes/archive/publish-demo')
+      }
+      git('add', 'openspec')
+      git('commit', '-qm', area)
+      const ci = runOpsx(['ci-check', '--base', 'HEAD~1'], { cwd: f.repo.dir, env: f.repo.env })
+      assert.equal(ci.status, 1, ci.stderr)
+      assert.ok((ci.stdout + ci.stderr).includes(`${area}:publish-demo`))
+    }
+  }
+})
+
+test('开工判定：正常受管状态也不能把必评缺汇总变成已批准', t => {
+  const f = ruleFixture(t)
+  assert.equal(f.denied(), true)
+  assert.equal(f.verify().status, 1)
+  assert.equal(f.run('slice-done', ['01', '--cmd', 'true']).status, 1)
+  assert.equal(f.run('finish').status, 1)
+  assert.equal(JSON.parse(f.read('.opsx/state.json')).approval, null)
+  rmSync(path.join(f.root, '.opsx/state.json'))
+  assert.equal(f.denied(), true)
+  assert.equal(f.decision().managed, true)
+})
+
+test('提交判定：候选必须显式提交，保留正文与批准基线，拒绝旧摘要', t => {
+  for (const managed of [true, false]) {
+    const f = ruleFixture(t, managed)
+    f.write('overview.md', '# 总览\n> 分级：未判定\n## 保留内容\n')
+    const before = managed && JSON.parse(f.read('.opsx/state.json'))
+    assert.equal(f.run('check-plan').status, 1)
+    const submit = input => f.run('check-plan', ['--pre-review'], input)
+    const old = { line: f.line(), previous: f.decision().previous }
+    assert.equal(submit({ line: old.line }).status, 1)
+    const result = submit(old)
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(JSON.parse(result.stdout).exempt, true)
+    assert.equal(f.read('overview.md'), `# 总览\n${old.line}\n## 保留内容\n`)
+    assert.equal(f.verify().status, 0)
+    assert.equal(submit(old).status, 1)
+    f.write('tasks.md', f.read('tasks.md').replace('[ ]', '[x]'))
+    assert.equal(f.run('check-plan').status, 0)
+    if (managed) {
+      const state = JSON.parse(f.read('.opsx/state.json'))
+      assert.equal(state.approval, null)
+      assert.deepEqual(state.planningHashes, before.planningHashes)
+      assert.equal(state.tier, 'L1')
+    } else assert.equal(existsSync(path.join(f.root, '.opsx')), false)
+  }
+})
+
+test('提交判定：写行中断须显式重提，状态超限不得先替换总览', t => {
+  const f = ruleFixture(t)
+  const submit = (input, env) => f.run('check-plan', ['--pre-review'], input, env)
+  const input = { line: f.line(), previous: null }
+  assert.equal(submit(input, { ...f.repo.env, OPSX_FAULT_INJECT: 'after-tier-line' }).status, 1)
+  assert.equal(f.verify().status, 1)
+  assert.equal(submit(input).status, 1)
+  assert.equal(submit({ ...input, previous: f.decision().previous }).status, 0)
+  assert.equal(f.verify().status, 0)
+  const state = JSON.parse(f.read('.opsx/state.json'))
+  delete state.preReview
+  state.padding = 'a'.repeat(65500 - Buffer.byteLength(JSON.stringify(state)))
+  f.write('.opsx/state.json', JSON.stringify(state))
+  const before = f.read('overview.md')
+  assert.equal(submit({ line: input.line.replace('L1', 'L0'), previous: f.decision().previous }).status, 2)
+  assert.equal(f.read('overview.md'), before)
+})
+
+test('免审失效：锁内仅记录提案差异，中断、并发与重复恢复不得复用旧判定', t => {
+  for (const managed of [true, false]) {
+    const f = ruleFixture(t, managed)
+    const old = { line: f.line(), previous: null }
+    assert.equal(f.run('check-plan', ['--pre-review'], old).status, 0)
+    const expected = f.snapshot()
+    const proposal = f.read('proposal.md') + '导出共用查询，影响待查。\n'
+    const record = () => spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'publish', f.root], {
+      input: JSON.stringify({ expected, previous: expected.previous, planning: { 'proposal.md': proposal } }), encoding: 'utf8',
+    })
+    const result = record()
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(f.read('proposal.md'), proposal)
+    assert.equal(f.decision().decision, 'invalid')
+    assert.equal(f.denied(), true)
+    assert.equal(f.run('check-plan', ['--pre-review'], { ...old, previous: expected.previous }).status, 1)
+    assert.equal(record().status, 1)
+    assert.equal(f.read('proposal.md'), proposal)
+    assert.equal(existsSync(path.join(f.root, 'review-summary.md')), false)
+    assert.equal(f.run('check-plan', ['--pre-review'], { line: f.line().replace('只恢复列表筛选', '列表与导出已补查'), previous: f.decision().previous }).status, 0)
+    assert.equal(record().status, 1)
+  }
+})
+
+function businessFixture(t, roles = [], managed = true) {
+  const f = ruleFixture(t, managed)
+  const line = f.line().replace('L1', 'L2').replace('免审', '必评').replace('复核：否', '复核：是')
+    .replace('专项：无', `专项：${roles.join('、') || '无'}`).replace('只恢复列表筛选，分页和权限不变', '退款改变积分规则，见退款/退一元')
+  const submit = f.run('check-plan', ['--pre-review'], { previous: null, line })
+  assert.equal(submit.status, 0, submit.stderr)
+  const coverage = [{ rule: '退款积分', scenario: '退款/退一元', basis: '用户决定 | 退款规则', conclusion: '相符', expectedResult: '10', designResult: '10' }]
+  const request = (extra = {}) => ({ expected: f.snapshot(), previous: f.decision().previous, baselineSequence: 0,
+    round: 'R1', tier: 'L2', roles: ['business', ...roles], findings: [], businessCoverage: coverage, ...extra })
+  const approve = () => runApproveInPty(['approve', 'publish-demo'], { cwd: f.repo.dir, env: f.repo.env })
+  return { ...f, line, request, approve }
+}
+
+test('业务复核：唯一角色也须提供覆盖、发布报告并经终端批准', t => {
+  const f = businessFixture(t)
+  assert.equal(f.call('review-publish', f.request({ businessCoverage: [] })).status, 1)
+  const result = f.call('review-publish', f.request())
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read('review/business.md'), /退款积分.*退一元.*10.*10/)
+  assert.deepEqual(JSON.parse(f.gate('hygiene').stdout).warnings, [])
+  assert.match(f.read('review-summary.md'), /业务覆盖.*review\/business.md/)
+  assert.equal(f.decision().needsReview, false)
+  assert.equal(f.verify().status, 1)
+  assert.equal(JSON.parse(f.run('status', ['--json']).stdout).rule, 'R5')
+  assert.ok(JSON.parse(f.gate('archive').stdout).blockers.some(reason => reason.includes('编码前评审')))
+
+  const approval = f.approve()
+  assert.equal(approval.status, 0, approval.stdout + approval.stderr)
+  assert.equal(f.verify().status, 0)
+  rmSync(path.join(f.root, 'review/business.md'))
+  assert.equal(f.decision().decision, 'invalid')
+  assert.equal(f.verify().status, 1)
+  assert.equal(f.denied(), true)
+})
+
+test('业务复核：撤销 BIZ 接受记录后按原问题重算，报告仍可再审', t => {
+  const f = businessFixture(t)
+  const finding = technicalFinding({ id: 'BIZ-01', impact: '[目标 1] 退券资格未定' })
+  assert.equal(f.call('review-publish', f.request({ findings: [finding] })).status, 0)
+  const closure = { id: 'BIZ-01', role: 'business', status: 'risk-accepted', basis: '用户决定', actor: 'owner',
+    date: '2026-12-15', source: 'fixture', reason: '范围有限', pickup: '权益改变' }
+  const second = f.call('review-publish', f.request({ round: 'R2', closures: [closure] }))
+  assert.equal(second.status, 0, second.stderr)
+  const act = verb => spawnSync(process.execPath, [REVIEW_WRITE_BIN, verb, f.root], {
+    input: JSON.stringify({ ...closure, expected: f.snapshot(), roles: ['business'], decision: 'R2:BIZ-01:1' }), encoding: 'utf8',
+  })
+  for (const verb of ['withdraw', 'recover']) {
+    const res = act(verb)
+    assert.equal(res.status, 0, res.stderr)
+  }
+  assert.match(f.read('review-summary.md'), /Gate-Verdict: BLOCKED/)
+  assert.match(f.read('review/business.md'), /BIZ-01 .*Blocker .*R1 .*open/)
+  assert.equal(f.verify().status, 1)
+  assert.equal(f.decision().decision, 'required')
+  assert.equal(JSON.parse(f.run('status', ['--json']).stdout).rule, 'R3')
+})
+
+test('部分发布：业务阻断时专项只列待执行，补齐前不能批准或复用旧专项', t => {
+  const f = businessFixture(t, ['concurrency'])
+  mkdirSync(path.join(f.root, 'review'), { recursive: true })
+  f.write('review/concurrency.md', '# 旧报告，不是本轮结果')
+  const partial = f.request({ rerun: ['business'], pendingRoles: ['concurrency'],
+    findings: [technicalFinding({ id: 'BIZ-01', impact: '[目标 1] 退券规则未定' })] })
+  for (const bad of [{ findings: [] }, { pendingRoles: ['business'] }, { pendingRoles: [] }, { roles: ['business'] },
+    { pendingRoles: ['concurrency', 'concurrency'] }, { rerun: partial.roles }, { previous: 'f'.repeat(64) }]) {
+    const res = f.call('review-publish', { ...partial, ...bad })
+    assert.equal(res.status, 1, JSON.stringify(bad))
+  }
+  const first = f.call('review-publish', partial)
+  assert.equal(first.status, 0, first.stderr)
+  assert.match(f.read('review-summary.md'), /待执行/)
+  assert.doesNotMatch(f.read('review-summary.md'), /review[/]concurrency.md/)
+  assert.deepEqual(JSON.parse(f.gate('facts').stdout).technicalReview.pendingRoles, ['concurrency'])
+  assert.equal(JSON.parse(f.run('status', ['--json']).stdout).rule, 'R3')
+  assert.equal(f.verify().status, 1)
+  const closures = [{ id: 'BIZ-01', role: 'business', status: 'closed', actor: 'owner', date: '2026-12-15',
+    source: '测试', reason: '规则已确认', basis: 'design.md:1' }]
+  assert.equal(f.call('review-publish', f.request({ round: 'R2', rerun: ['business'], closures })).status, 1)
+  const complete = f.call('review-publish', f.request({ round: 'R2', closures }))
+  assert.equal(complete.status, 0, complete.stderr)
+  assert.equal(JSON.parse(complete.stdout).verdict, 'READY_FOR_HUMAN_APPROVAL')
+  assert.deepEqual(JSON.parse(f.gate('facts').stdout).technicalReview.pendingRoles, [])
+})
+
+test('部分发布：业务覆盖转义与同版中断重放，不可漏掉计算结果', t => {
+  const f = businessFixture(t, ['security'])
+  const original = f.request()
+  const row = original.businessCoverage[0]
+  for (const bad of [{ ...row, designResult: '' }, { ...row, basis: '' }, { ...row, rule: 'Gate-Level: L0' }]) {
+    assert.equal(f.call('review-publish', { ...original, businessCoverage: [bad] }).status, 1)
+  }
+  assert.equal(f.call('review-publish', original, { ...f.repo.env, OPSX_FAULT_INJECT: 'before-state-commit' }).status, 1)
+  assert.equal(f.verify().status, 1)
+  assert.equal(f.call('review-publish', original).status, 0)
+  assert.ok(f.read('review/business.md').includes('用户决定 \u005c| 退款规则'))
+  const old = f.request({ round: 'R2' })
+  assert.equal(f.run('check-plan', ['--pre-review'], { previous: old.previous, line: f.line.replace('专项：security', '专项：database') }).status, 0)
+  assert.equal(f.call('review-publish', old).status, 1)
+  assert.equal(f.decision().needsReview, true)
+})
+
+test('判定和批准：措辞与撤回说明仍保留原必评记录，重新批准而非重审', t => {
+  const f = businessFixture(t)
+  assert.equal(f.call('review-publish', f.request()).status, 0)
+  assert.equal(f.approve().status, 0)
+  const initial = JSON.parse(f.read('.opsx/state.json')).approval
+  const plan = f.read('design.md')
+  for (const tier of ['wording', 'scope-narrowing', 'design-change']) {
+    f.write('design.md', plan + { wording: '原方案说明。', 'scope-narrowing': '', 'design-change': '新增规则' }[tier])
+    const diff = f.run('diff-check', ['--tier', tier])
+    assert.equal(diff.status, 0, diff.stderr)
+    const update = f.run('check-plan', ['--pre-review'], { previous: f.decision().previous,
+      line: f.line.replace(/[a-f0-9]{64}$/, f.decision().planningHash) })
+    assert.equal(update.status, 0, update.stderr)
+    assert.equal(f.verify().status, 1)
+    assert.equal(f.decision().needsReview, tier === 'design-change', tier)
+    if (tier !== 'design-change') {
+      const approved = f.approve()
+      assert.equal(approved.status, 0, approved.stdout + approved.stderr)
+      assert.equal(f.verify().status, 0)
+      assert.deepEqual(readOpsxState(f.root).approvalHistory[0], initial)
+    } else assert.equal(JSON.parse(f.run('status', ['--json']).stdout).rule, 'R2')
+  }
+})
+
+test('判定和批准：终端确认期间切换判定，或批准后跳过登记均拒绝', t => {
+  const f = businessFixture(t)
+  assert.equal(f.call('review-publish', f.request()).status, 0)
+  const changed = runApproveInPty(['approve', 'publish-demo'], { cwd: f.repo.dir, env: f.repo.env,
+    modifyBeforeCodeFile: path.join(f.root, 'overview.md'), modifyBeforeCodeContent: `\n${f.line}\n` })
+  assert.equal(changed.status, 1)
+  assert.equal(JSON.parse(f.read('.opsx/state.json')).approval, null)
+  f.write('overview.md', f.line + '\n')
+  assert.equal(f.approve().status, 0)
+  const old = f.decision().previous
+  f.write('design.md', f.read('design.md') + '新说明')
+  const update = f.run('check-plan', ['--pre-review'], { previous: old, line: f.line.replace(/[a-f0-9]{64}$/, f.decision().planningHash) })
+  assert.equal(update.status, 1)
+  assert.match(update.stderr, /diff-check/)
+  assert.equal(f.decision().previous, old)
+})
+
+test('场景验收：免审保留双轴覆盖与动作，缺少等值边界证据不得发布通过', t => {
+  const f = ruleFixture(t)
+  const submit = f.run('check-plan', ['--pre-review'], { previous: null, line: f.line().replace('完整方案', 'MVP') })
+  assert.equal(submit.status, 0, submit.stderr)
+  const finding = technicalFinding({ id: 'SPEC-01', severity: 'Major', actionCategory: 'add-task', summary: '缺少等值回归' })
+  const result = f.call('quality-publish', { findings: [finding], evidence: {
+    'spec-fidelity': { coverage: [['筛选/等值', 'query.js:1', '缺等值输入', '未覆盖']] },
+  } })
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read('review/spec-fidelity.md'), /筛选[/]等值.*缺等值输入/)
+  assert.match(f.read('review/spec-fidelity.md'), /分类 补任务/)
+  const verify = f.call('verify-publish', f.verifyInput({
+    checks: [{ name: '筛选/等值', evidence: '缺等值输入', passed: false }],
+    issues: [{ severity: 'CRITICAL', message: '缺少筛选结果与分页回归' }],
+  }))
+  assert.equal(verify.status, 0, verify.stderr)
+  assert.equal(JSON.parse(verify.stdout).verdict, 'FAIL')
+  assert.match(f.read('verification.md'), /筛选[/]等值.*未通过.*缺等值输入/)
+  assert.match(f.read('verification.md'), /Review-Conditions-SHA256: [a-f0-9]{64}/)
+})
+
+test('部分发布：第三轮处理业务阻断后同轮补跑，不得提前批准或重跑业务', t => {
+  const f = businessFixture(t, ['concurrency'])
+  const partial = { round: 'R3', rerun: ['business'], pendingRoles: ['concurrency'] }
+  const finding = technicalFinding({ id: 'BIZ-01', impact: '[目标 1] 退券规则未定' })
+  assert.equal(f.call('review-publish', f.request({ ...partial, findings: [finding] })).status, 0)
+  const closure = { id: 'BIZ-01', role: 'business', status: 'risk-accepted', basis: '用户决定', actor: 'owner',
+    date: '2026-12-15', source: 'fixture', reason: '仅演示', pickup: '正式启用时' }
+  const resolve = f.call('review-publish', f.request({ ...partial, closures: [closure] }))
+  assert.equal(resolve.status, 0, resolve.stderr)
+  assert.equal(JSON.parse(resolve.stdout).verdict, 'BLOCKED')
+  assert.equal(f.verify().status, 1)
+  const previous = f.read('review/business.md')
+  const resume = f.request({ round: 'R3', rerun: ['concurrency'], businessCoverage: undefined, reuseBasis: { business: '已接受 R3:BIZ-01:1，同版覆盖完整' } })
+  assert.equal(f.call('review-publish', { ...resume, round: 'R4' }).status, 1)
+  const done = f.call('review-publish', resume)
+  assert.equal(done.status, 0, done.stderr)
+  assert.equal(JSON.parse(done.stdout).verdict, 'READY_FOR_HUMAN_APPROVAL')
+  assert.equal(f.read('review/business.md'), previous)
+})
+
+function registration(snapshot, last = 1, tier = '措辞') {
+  const files = Object.entries(snapshot.planning).map(([file, sha]) => `| \`${file}\` | \`${sha}\` |`)
+  return ['## 15. 定稿与签字后修改', '', '| 序号 | 日期 | 轮次 | 文件:行号 | 关联 | 规划档位 | 说明 |',
+    '|---|---|---|---|---|---|---|', `| 1 | 2026-12-15 | R1 | design.md:1 | — | ${tier} | 用户选择：${tier} |`,
+    '', '### 已核对版本', '', '| 文件 | 原始 SHA-256 |', '|---|---|', ...files,
+    `任务内容 SHA-256：\`${snapshot.taskContent}\`。已核对登记的最后序号：${last}。`, ''].join('\n')
+}
+
+test('STD-02 非受管判定和规划检查共用带编号标题、反引号表及末序号', t => {
+  const f = businessFixture(t, [], false)
+  assert.equal(f.call('review-publish', f.request()).status, 0)
+  const original = f.read('review-summary.md').replace('__________', 'owner')
+  f.write('design.md', f.read('design.md') + '说明')
+  const current = f.snapshot()
+  const summary = last => original.replace('## 人工确认区', registration(current, last) + '\n## 人工确认区')
+  f.write('review-summary.md', summary(1))
+  assert.equal(f.run('check-plan', ['--pre-review'], { previous: current.previous,
+    line: f.line.replace(/[a-f0-9]{64}$/, f.decision().planningHash) }).status, 0)
+  const check = () => JSON.parse(spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'plan-check', f.root], { encoding: 'utf8' }).stdout)
+  assert.equal(f.decision().needsReview, false)
+  assert.equal(check().verdict, 'NEED_CONFIRM')
+  f.write('review-summary.md', summary(0))
+  assert.notEqual(f.verify().status, 0)
+  assert.equal(check().verdict, 'BLOCKED')
+})
+
+test('STD-01 迁移首轮旧决定后报告摘要与实际正文一致，能够批准', t => {
+  const f = businessFixture(t, ['architecture'])
+  mkdirSync(path.join(f.root, 'review'), { recursive: true })
+  f.write('review/architecture.md', ['# 架构 R1', '## Findings',
+    '| ARCH-01 | Major | 查询 | design.md:1 | query | 约束 | [T1] 测试 | [目标 1] 风险 | 保留 | risk-accepted |',
+    '## 处理记录', '> **risk accepted**：ARCH-01', '> 理由：测试', '> 触发阈值：范围变化', '> 接受人：owner 日期：2026-12-15', ''].join('\n'))
+  const result = f.call('review-publish', f.request({ round: 'R2' }))
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read('review/architecture.md'), /旧决定标识：R1:ARCH-01:1/)
+  assert.equal(f.decision().decision, 'required', f.decision().reason)
+  assert.equal(f.approve().status, 0)
+  assert.equal(f.verify().status, 0)
+})
+
+function registerUnmanaged(f, planning, tier = '措辞') {
+  const expected = f.snapshot()
+  const next = { ...expected, planning: { ...expected.planning } }
+  for (const [file, body] of Object.entries(planning)) {
+    next.planning[file] = createHash('sha256').update(body).digest('hex')
+    if (file === 'tasks.md') next.taskContent = next.planning[file]
+  }
+  const summary = f.read('review-summary.md').replace('## 人工确认区', registration(next, 1, tier) + '\n## 人工确认区')
+  const submit = text => spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'publish', f.root], { encoding: 'utf8',
+    input: JSON.stringify({ expected, previous: expected.previous, roles: ['business'], reports: {}, summary: text, planning }) })
+  assert.equal(submit(summary.replace('Technical Review Approved: owner', 'Technical Review Approved: __________')).status, 1)
+  assert.equal(submit(summary.replace('业务覆盖：', '替换结论：')).status, 1)
+  const result = submit(summary)
+  assert.equal(result.status, 0, result.stderr)
+  assert.match(f.read('review-summary.md'), /Technical Review Approved: owner/)
+}
+
+test('SPEC-01 非受管仅改措辞不重发业务报告，保留签字和原结论', t => {
+  const f = businessFixture(t, [], false)
+  assert.equal(f.call('review-publish', f.request()).status, 0)
+  f.write('review-summary.md', f.read('review-summary.md').replace('__________', 'owner'))
+  const prior = f.read('review/business.md')
+  registerUnmanaged(f, { 'design.md': f.read('design.md') + '措辞调整' })
+  assert.equal(f.verify().status, 1)
+  const result = f.run('check-plan', ['--pre-review'], { previous: f.decision().previous,
+    line: f.line.replace(/[a-f0-9]{64}$/, f.decision().planningHash) })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.verify().status, 0)
+  assert.equal(f.read('review/business.md'), prior)
+  assert.equal(existsSync(path.join(f.root, '.opsx')), false)
+})
+
+test('SPEC-02 冻结待执行项不能在修改规格并重判后沿用旧业务报告', t => {
+  const f = businessFixture(t, ['concurrency'])
+  const partial = { round: 'R3', rerun: ['business'], pendingRoles: ['concurrency'] }
+  const finding = technicalFinding({ id: 'BIZ-01', impact: '[目标 1] 退券未定' })
+  assert.equal(f.call('review-publish', f.request({ ...partial, findings: [finding] })).status, 0)
+  const closure = { id: 'BIZ-01', role: 'business', status: 'risk-accepted', basis: '用户决定', actor: 'owner',
+    date: '2026-12-15', source: 'fixture', reason: '仅演示', pickup: '正式启用时' }
+  assert.equal(f.call('review-publish', f.request({ ...partial, closures: [closure] })).status, 0)
+  f.write('specs/query/spec.md', '改变退券资格')
+  assert.equal(f.run('check-plan', ['--pre-review'], { previous: f.decision().previous,
+    line: f.line.replace(/[a-f0-9]{64}$/, f.decision().planningHash) }).status, 0)
+  const before = [f.read('review-summary.md'), f.read('.opsx/state.json')]
+  const resume = f.request({ round: 'R3', rerun: ['concurrency'], businessCoverage: undefined, reuseBasis: { business: '原报告' } })
+  assert.equal(f.call('review-publish', resume).status, 1)
+  assert.deepEqual([f.read('review-summary.md'), f.read('.opsx/state.json')], before)
+})
+
+test('STD-03 SPEC-03 冻结部分发布在三个中断点仅可原样重放', t => {
+  for (const fault of ['after-blocked-summary', 'after-reports-write', 'before-state-commit']) {
+    const f = businessFixture(t, ['concurrency'])
+    const req = f.request({ round: 'R3', rerun: ['business'], pendingRoles: ['concurrency'],
+      findings: [technicalFinding({ id: 'BIZ-01', impact: '[目标 1] 待确认' })] })
+    assert.equal(f.call('review-publish', req, { ...f.repo.env, OPSX_FAULT_INJECT: fault }).status, 1)
+    assert.equal(f.verify().status, 1)
+    for (let i = 0; i < 2; i++) {
+      const again = f.call('review-publish', req)
+      assert.equal(again.status, 0, again.stderr)
+      assert.equal(JSON.parse(again.stdout).verdict, 'BLOCKED')
+      assert.deepEqual(JSON.parse(f.read('.opsx/state.json')).technicalReview.pendingRoles, ['concurrency'])
+    }
+    assert.equal(f.call('review-publish', { ...req, expected: f.snapshot() }).status, 1)
+  }
+})
+
+test('SPEC-05 待执行专项原问题和条件在部分发布、撤销恢复及补评中保留', t => {
+  const f = businessFixture(t, ['concurrency'])
+  const findings = ['Blocker', 'Major'].map((severity, index) => technicalFinding({ id: `CONC-0${index + 1}`, severity, impact: '[目标 1] 时序未定' }))
+  const condition = { id: 'R1-C01', role: 'concurrency', finding: 'CONC-02', wording: '验证交错', status: '待处理', location: '' }
+  const accepted = technicalFinding({ id: 'BIZ-02', impact: '[目标 1] 旧问题' })
+  assert.equal(f.call('review-publish', f.request({ findings: [...findings, accepted], conditions: [condition] })).status, 0)
+  const partial = f.request({ round: 'R2', rerun: ['business'], pendingRoles: ['concurrency'],
+    findings: [technicalFinding({ id: 'BIZ-01', impact: '[目标 1] 业务待确认' })],
+    closures: [{ id: 'BIZ-02', role: 'business', status: 'risk-accepted', actor: 'owner', basis: '用户决定', date: '2026-12-15', source: '测试', reason: '演示', pickup: '上线' }] })
+  const response = f.call('review-publish', partial)
+  assert.equal(response.status, 0, response.stderr)
+  function checkPending() {
+    const text = f.read('review-summary.md')
+    assert.match(text, /CONC-01 .*Blocker/)
+    assert.match(text, /CONC-02 .*Major/)
+    assert.match(text, /R1-C01/)
+    assert.doesNotMatch(text, /review[/]concurrency.md/)
+    const ids = JSON.parse(f.read('.opsx/state.json')).technicalReview.findings.map(row => row.id)
+    assert.ok(ids.includes('CONC-01') && ids.includes('CONC-02'))
+  }
+  checkPending()
+  for (const cmd of ['withdraw', 'recover']) {
+    const response = spawnSync(process.execPath, [REVIEW_WRITE_BIN, cmd, f.root], { encoding: 'utf8',
+      input: JSON.stringify({ ...partial.closures[0], decision: 'R2:BIZ-02:1', expected: f.snapshot(), roles: partial.roles }) })
+    assert.equal(response.status, 0, response.stderr)
+  }
+  checkPending()
+  assert.equal(f.call('review-publish', f.request({ round: 'R3' })).status, 1)
+})
+
+test('SPEC-08 仅业务和仅技术的汇总都能定位同版未选依据', t => {
+  for (const business of [true, false]) {
+    const f = ruleFixture(t)
+    const line = f.line().replace('L1', 'L2').replace('免审', '必评').replace('只恢复列表筛选，分页和权限不变', '未选专项依据见设计的影响范围')
+      .replace('复核：否', business ? '复核：是' : '复核：否').replace('专项：无', business ? '专项：无' : '专项：database')
+    assert.equal(f.run('check-plan', ['--pre-review'], { line, previous: null }).status, 0)
+    const result = f.call('review-publish', { expected: f.snapshot(), previous: f.decision().previous,
+      baselineSequence: 0, round: 'R1', tier: 'L2', roles: [business ? 'business' : 'database'], findings: [],
+      businessCoverage: business ? [{ rule: '退款', scenario: '退款/退券', basis: '用户决定', conclusion: '相符' }] : undefined })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(f.read('review-summary.md'), /未选专项依据.*overview\.md.*分级行/)
+    assert.ok(f.read('review-summary.md').includes(f.decision().planningHash))
+  }
+})
+
+test('SPEC-06 受管运行假设复用 basis 记录用户选择，措辞收窄重签，放宽重审', t => {
+  const f = businessFixture(t)
+  const setUsers = value => f.write('design.md', `## 推荐方案\n完整方案\n## 运行假设\n- 用户：${value}\n- 威胁模型：按 ADR-0016\n- 规模上限：订单 100 笔`)
+  const submit = () => f.run('check-plan', ['--pre-review'], { previous: f.decision().previous,
+    line: f.line.replace(/[a-f0-9]{64}$/, f.decision().planningHash) })
+  setUsers('10 人')
+  assert.equal(submit().status, 0)
+  assert.equal(f.call('review-publish', f.request()).status, 0)
+  assert.equal(f.approve().status, 0)
+  for (const [value, tier, basis] of [
+    ['十人', 'wording', '用户选择：原值 10 人，新值十人，含义不变'],
+    ['5 人', 'scope-narrowing', '用户选择：原值十人，新值 5 人，触发阈值：人数超过 5 人'],
+    ['20 人', 'design-change'],
+  ]) {
+    setUsers(value)
+    if (basis) assert.equal(f.run('diff-check', ['--tier', tier, '--basis', basis + '\n无效']).status, 1)
+    const res = f.run('diff-check', ['--tier', tier, ...(basis ? ['--basis', basis] : [])])
+    assert.equal(res.status, 0, res.stderr)
+    assert.equal(JSON.parse(res.stdout).record.basis, basis)
+    if (basis) assert.ok(f.read('review-summary.md').includes(basis))
+    assert.equal(submit().status, 0)
+    assert.equal(f.verify().status, 1)
+    assert.equal(f.decision().needsReview, !basis)
+    if (basis) assert.equal(f.approve().status, 0)
+  }
+})
+
+test('SPEC-11 仅删除计费修改时保留筛选、原报告和签字义务，条件失效时拒绝', t => {
+  for (const managed of [true, false]) {
+    const f = businessFixture(t, [], managed)
+    const retained = { 'proposal.md': f.read('proposal.md'), 'design.md': '## 推荐方案\n恢复筛选，保留权限。\n',
+      'specs/query/spec.md': '恢复列表筛选，保留权限。\n', 'tasks.md': '- [ ] 1.1 验证筛选和权限\n' }
+    for (const [file, text] of Object.entries(retained)) {
+      f.write(file, text + (file === 'tasks.md' ? '- [ ] 1.2 验证计费取整' : '计费由逐笔取整改为累计取整。'))
+    }
+    const submit = () => f.run('check-plan', ['--pre-review'], { previous: f.decision().previous,
+      line: f.line.replace('退款改变积分规则，见退款/退一元', '原计费与筛选；保留原评审记录').replace(/[a-f0-9]{64}$/, f.decision().planningHash) })
+    assert.equal(submit().status, 0)
+    const issue = technicalFinding({ id: 'BIZ-01', severity: 'Major', impact: '[目标 1] 保留权限' })
+    const condition = { id: 'R1-C01', role: 'business', finding: 'BIZ-01', wording: '保留筛选权限', status: '待处理', location: '' }
+    const review = fields => f.call('review-publish', f.request({ businessCoverage: [{ rule: '计费', scenario: '计费/取整',
+      basis: '用户决定', conclusion: '一致', expectedResult: '10', designResult: '10' }], findings: [issue], conditions: [{ ...condition, ...fields }] }))
+    assert.equal(JSON.parse(review({}).stdout).verdict, 'BLOCKED')
+    assert.equal(f.verify().status, 1)
+    assert.equal(JSON.parse(review({ status: '已写入', location: '1.1', landingText: retained['tasks.md'].trim() }).stdout).verdict, 'READY_FOR_HUMAN_APPROVAL')
+    if (managed) assert.equal(f.approve().status, 0)
+    else f.write('review-summary.md', f.read('review-summary.md').replace('__________', 'owner'))
+    const report = f.read('review/business.md')
+    if (managed) {
+      for (const [file, text] of Object.entries(retained)) f.write(file, text)
+      assert.equal(f.run('diff-check', ['--tier', 'scope-narrowing']).status, 0)
+    } else registerUnmanaged(f, retained, '范围收窄')
+    assert.equal(submit().status, 0)
+    assert.equal(f.decision().needsReview, false)
+    assert.equal(f.decision().decision, 'required')
+    if (managed) {
+      assert.equal(f.verify().status, 1)
+      assert.equal(f.approve().status, 0)
+      assert.equal(readOpsxState(f.root).approvalHistory.length, 1)
+    }
+    assert.equal(f.verify().status, 0)
+    assert.equal(f.read('review/business.md'), report)
+    assert.match(f.read('review-summary.md'), /保留筛选权限/)
+    f.write('specs/query/spec.md', '筛选改变权限。')
+    assert.equal(f.verify().status, 1)
+    f.write('specs/query/spec.md', retained['specs/query/spec.md'])
+    rmSync(path.join(f.root, 'review/business.md'))
+    assert.equal(f.verify().status, 1)
+  }
+})
 
 function technicalFinding(overrides = {}) {
   return {
@@ -213,6 +761,35 @@ test('首报非法条件在写入前拒绝，待处理条件跨三个中断点�
   assert.deepEqual(reports.map(read), before)
 })
 
+test('SPEC-07 新版 100 条业务问题、50 条修改和批准历史不超限且能无损还原', t => {
+  const f = businessFixture(t)
+  for (let i = 1; i < 5; i++) {
+    mkdirSync(path.join(f.root, `specs/demo-${i}`))
+    f.write(`specs/demo-${i}/spec.md`, `规格 ${i}`)
+  }
+  const submit = f.run('check-plan', ['--pre-review'], { previous: f.decision().previous,
+    line: f.line.replace(/[a-f0-9]{64}$/, f.decision().planningHash) })
+  assert.equal(submit.status, 0, submit.stderr)
+  const files = Object.keys(f.snapshot().planning)
+  const hash = (key, i) => createHash('sha256').update(`${key}:${i}`).digest('hex')
+  const approval = i => ({ approver: 'owner', approvedAt: `2026-12-10T10:${String(i).padStart(2, '0')}:00Z`, method: 'tty',
+    planningHashes: Object.fromEntries(files.map(file => [file, hash(file, i)])), taskContentHash: hash('tasks', i),
+    previous: hash('previous', i), reviewReceipt: hash('review', i) })
+  const state = { ...readOpsxState(f.root), approval: approval(50), approvalHistory: Array.from({ length: 50 }, (_, i) => approval(i)),
+    planningUpdates: Array.from({ length: 50 }, (_, i) => ({ sequence: i + 1, round: 'R1', date: '2026-12-10', tier: 'wording',
+      status: 'approved', files, version: hash('version', i), requiresReReview: false })) }
+  prepareOpsxState(f.root, state)(writeFileSync)
+  const findings = Array.from({ length: 100 }, (_, i) => technicalFinding({ id: `BIZ-${i + 1}` }))
+  const result = f.call('review-publish', f.request({ baselineSequence: 50, findings }))
+  assert.equal(result.status, 0, result.stderr)
+  const raw = f.read('.opsx/state.json')
+  assert.ok(Buffer.byteLength(raw) <= 65536)
+  assert.ok(!raw.includes('用户决定'))
+  assert.deepEqual(readOpsxState(f.root).approvalHistory, state.approvalHistory)
+  assert.deepEqual(readOpsxState(f.root).planningUpdates, state.planningUpdates)
+  assert.equal(readOpsxState(f.root).technicalReview.findings.length, 100)
+})
+
 test('T1.3: 100 findings、50 条更新及历次批准共存，状态按 64 KiB 边界提交', t => {
   const repo = createTempRepo()
   t.after(repo.cleanup)
@@ -338,12 +915,21 @@ test('T1.5: 发布使用 CLI 重算的开放问题数、裁决与当前指纹，
   assert.equal(critical.status, 0, critical.stderr)
   assert.deepEqual(JSON.parse(critical.stdout), { verdict: 'FAIL', criticalCount: 1, fingerprint: fingerprint() })
   writeFileSync(path.join(root, 'tasks.md'), '# Tasks\n\n## Slice 01: 验证\nSeam: CLI\nEvidence: evidence/slice-01.md\n\n- [ ] T1.1 验证发布\n')
-  const slice = runOpsx(['slice-done', 'publish-demo', '01', '--cmd', 'true'], { cwd: repo.dir, env: repo.env })
+  const blocked = runOpsx(['slice-done', 'publish-demo', '01', '--cmd', 'true'], { cwd: repo.dir, env: repo.env })
+  assert.equal(blocked.status, 1)
+  assert.match(blocked.stderr, /裁决不允许/)
+  // 在独立的已免审变更上验证过期证据，不能为验证准备而越过前面的阻断裁决。
+  const cleanRepo = createTempRepo()
+  t.after(cleanRepo.cleanup)
+  const clean = publicationFixture(cleanRepo)
+  writeFileSync(path.join(clean.root, 'overview.md'), '> 分级：L0 豁免')
+  writeFileSync(path.join(clean.root, 'tasks.md'), read('tasks.md'))
+  const slice = runOpsx(['slice-done', 'publish-demo', '01', '--cmd', 'true'], { cwd: cleanRepo.dir, env: cleanRepo.env })
   assert.equal(slice.status, 0, slice.stderr)
-  writeFileSync(path.join(repo.dir, 'README.md'), '# 修改实现指纹\n')
-  const stale = call('verify-publish', verifyInput({ ...claimed, issues: [] }))
+  writeFileSync(path.join(cleanRepo.dir, 'README.md'), '# 修改实现指纹\n')
+  const stale = clean.call('verify-publish', clean.verifyInput({ ...claimed, issues: [] }))
   assert.equal(stale.status, 0, stale.stderr)
-  assert.deepEqual(JSON.parse(stale.stdout), { verdict: 'FAIL', criticalCount: 1, fingerprint: fingerprint() })
+  assert.deepEqual(JSON.parse(stale.stdout), { verdict: 'FAIL', criticalCount: 1, fingerprint: clean.gate('fingerprint').stdout.trim() })
 })
 
 test('T1.6: 三个发布命令按原始 stdin 字节数接受 524,288 并拒绝 524,289', t => {
@@ -1185,7 +1771,7 @@ test('Slice 01: opsx init 生成增强骨架、opsx_managed 标记与 .opsx/stat
   }
 })
 
-test('Slice 01: opsx check-plan 串联校验有效 MVP 无信号变更并写入分级，缺必选区块或 STE 阻断时退出码 1', () => {
+test('Slice 01: opsx check-plan 串联校验但不因 MVP 字样自动写入分级，缺必选区块或 STE 阻断时退出码 1', () => {
   const repo = createTempRepo()
   try {
     writeFileSync(
@@ -1210,11 +1796,9 @@ test('Slice 01: opsx check-plan 串联校验有效 MVP 无信号变更并写入�
     writeFileSync(path.join(changeRoot, 'tasks.md'), '# Tasks: mvp-ok\n\n- [ ] T1.1 调整日志文案\n', 'utf8')
 
     const okRes = runOpsx(['check-plan', 'mvp-ok'], { cwd: repo.dir, env: repo.env })
-    assert.equal(okRes.status, 0, `有效 MVP 无信号应通过，stderr=${okRes.stderr} stdout=${okRes.stdout}`)
-    const overview = readFileSync(path.join(changeRoot, 'overview.md'), 'utf8')
-    assert.match(overview, /^> 分级：方案类型 MVP；升级信号：无/m)
-    const state = JSON.parse(readFileSync(path.join(changeRoot, '.opsx/state.json'), 'utf8'))
-    assert.equal(state.tier, 'MVP')
+    assert.equal(okRes.status, 1, '无判定不得自动免审')
+    assert.equal(existsSync(path.join(changeRoot, 'overview.md')), false)
+    assert.equal(JSON.parse(readFileSync(path.join(changeRoot, '.opsx/state.json'), 'utf8')).tier, null)
 
     // 写入 CONTEXT.md 禁用别名应触发 STE 阻断，退出码 1
     writeFileSync(
@@ -1519,6 +2103,7 @@ test('Slice 03: opsx slice-done 失败阻断、跑测中代码改动指纹漂移
       'utf8'
     )
 
+    writeFileSync(path.join(changeRoot, 'overview.md'), '> 分级：L0 豁免')
     // 1. 测试失败 -> 退出码 1，不勾选任务
     const failRes = runOpsx(['slice-done', 'slice-demo', '01', '--cmd', 'node -e "process.exit(1)"'], { cwd: repo.dir, env: repo.env })
     assert.equal(failRes.status, 1, '测试失败应返回 1')

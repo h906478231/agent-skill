@@ -51,6 +51,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { clean, escapeRegExp, findLineField, GIT_TREE_FINGERPRINT, locateSection, parseTables, readVerifyFields, section, SLICE_HEADING, withoutSection } from './verify-report-fields.mjs'
+import { preReview } from './lib/pre-review.mjs'
 import { CODE_TIERS, readOpsxState, reportCommitted } from './lib/opsx-state.mjs'
 import { hasClosureLocation, readActionCategory } from './lib/render-markdown.mjs'
 
@@ -944,39 +945,6 @@ const readTasks = changeRoot => readText(changeRoot, 'tasks.md') || ''
 /** tasks.md 是否声明了切片证据引用：即按新规则创建的变更，双轴评审产物必需。 */
 const declaresEvidence = tasks => /^\s*Evidence\s*[:：]/m.test(tasks)
 
-/** overview.md 里的分级行：允许 markdown 引用前缀 `>`，写法见 gate-levels.md「分级决策责任」。 */
-const TIER_LINE = /^\s*>?\s*分级\s*[:：]\s*(\S.*)$/
-
-/** 旧写法的 MVP 分级行（`方案类型：MVP；升级信号：无；…`）：已写过的原样保留，脚本照样识别。 */
-const LEGACY_MVP_LINE = /^\s*>?\s*方案类型\s*[:：]\s*MVP\b/i
-
-/** 分级行中等级与方案类型所在的字段：第一个 `｜` 之前，不含判定人、日期与依据，避免依据中的说明文字改变判定。 */
-const tierField = value => value.split(/[｜|]/)[0]
-
-/**
- * 从 overview.md 的分级行读取变更等级（L0–L3）或方案类型 MVP。
- * 读不到时返回 null：没有 overview.md、没有分级行、或写的是「未判定」都走这一支，
- * 由调用方按保守口径处理（见 reviewRequired）。
- * @returns {'L0'|'L1'|'L2'|'L3'|'MVP'|null} 等级或方案类型；无法判定时为 null。
- */
-function readTier(changeRoot) {
-  const overview = readText(changeRoot, 'overview.md')
-  if (overview === null) return null
-  const lines = overview.split(/\r?\n/)
-  const line = lines.map(item => item.match(TIER_LINE)).find(Boolean)
-  if (!line) return lines.some(item => LEGACY_MVP_LINE.test(item)) ? 'MVP' : null
-  const field = tierField(line[1])
-  // MVP 没有 L 等级（gate-levels.md「方案类型维度」）；字段同时写了 MVP 与等级时取 MVP，它要求双轴评审，判定取较大的范围。
-  if (/\bMVP\b/i.test(field)) return 'MVP'
-  // 第一个字段没有等级时（如「分级：完整方案 ｜ … ｜ 依据：属于 L2」）沿用整行查找，与本规则之前的读法相同，兼容已写过的分级行。
-  const level = field.match(/\bL([0-3])\b/i) || line[1].match(/\bL([0-3])\b/i)
-  return level ? `L${level[1]}` : null
-}
-
-/**
- * 分级行明确要求双轴评审的等级与方案类型。
- * MVP 且未命中升级信号时跳过了编码前评审，双轴评审是它唯一的代码侧评审；命中信号时等级至少为 L3（gate-levels.md）。
- */
 const REVIEW_REQUIRED_TIERS = new Set(['MVP', 'L2', 'L3'])
 
 /**
@@ -987,8 +955,9 @@ const REVIEW_REQUIRED_TIERS = new Set(['MVP', 'L2', 'L3'])
  * @param {string} tasks tasks.md 文本。
  * @returns {boolean} true 表示缺少双轴评审产物时记阻断项。
  */
-function reviewRequired(changeRoot, tasks) {
-  const tier = readTier(changeRoot)
+function reviewRequired(changeRoot, tasks, decision = preReview(changeRoot)) {
+  const { tier, solution } = decision
+  if (solution === 'MVP') return true
   // 分级行晚于双轴评审引入：写了这一行的变更都按新规则创建，按它判定不会追溯历史变更。
   // 平铺任务清单不声明 Evidence，只看 Evidence 会让这类 MVP、L2、L3 变更不经双轴评审就归档。
   if (REVIEW_REQUIRED_TIERS.has(tier)) return true
@@ -1040,10 +1009,10 @@ function checkCarried(repo, changeRoot, from, to) {
  *   stale（评审后实现有变化，与 warnings 中的陈旧提醒同一判断；不适用时没有该字段）、axes、issues、warnings 等。
  *   options.changeHead：变更终点（readChangeHead），给出时陈旧提醒改为与终点指纹比较（add-change-head design D5）。
  */
-function checkReview(changeRoot, { required = false, currentFingerprint = null, repo = null, changeHead = null } = {}) {
+function checkReview(changeRoot, { state = readOpsxState(changeRoot), required = false, currentFingerprint = null, repo = null, changeHead = null } = {}) {
   const files = [...AXES.map(axis => axis.file), SUMMARY_FILE]
   if (!required && !files.some(file => existsSync(path.join(changeRoot, file)))) {
-    const tier = readTier(changeRoot)
+    const { tier } = preReview(changeRoot)
     // 走到这里的只有 L0/L1，或没有可读分级行并且未声明 Evidence 的变更（见 reviewRequired）。
     const why = tier === 'L0' || tier === 'L1'
       ? `${tier} 推荐运行，未生成不阻断`
@@ -1054,7 +1023,7 @@ function checkReview(changeRoot, { required = false, currentFingerprint = null, 
   const issues = []
   const warnings = []
   const baselines = []
-  const publication = readOpsxState(changeRoot)?.qualityReview
+  const publication = state?.qualityReview
 
   const axes = AXES.map(axis => {
     const text = readText(changeRoot, axis.file)
@@ -1564,11 +1533,20 @@ function findTaskIssues(tasks) {
  * @param {{ commit: string, fingerprint: string, decider: string }|null} [head] 变更终点（readChangeHead）。
  * @returns {object} ok、blockers、notes、warnings，以及 review / evidence 明细；声明了终点时另有 changeHead。
  */
-function checkArchive(repo, changeRoot, currentFingerprint, head = null) {
-  const review = checkReview(changeRoot, { required: reviewRequired(changeRoot, readTasks(changeRoot)), currentFingerprint, repo,
+function checkArchive(repo, changeRoot, currentFingerprint, head = null, decision = preReview(changeRoot), technical = null) {
+  const state = decision.decision === 'invalid' ? null : readOpsxState(changeRoot)
+  const review = checkReview(changeRoot, { state, required: reviewRequired(changeRoot, readTasks(changeRoot), decision), currentFingerprint, repo,
     changeHead: head })
   const evidence = checkEvidence(repo, changeRoot, currentFingerprint)
   const blockers = []
+  if (decision.decision === 'invalid' || decision.needsReview) {
+    blockers.push(`编码前评审：${decision.reason}`)
+  } else if (decision.decision === 'required') {
+    const report = technical ?? readTechnicalReview(changeRoot)
+    if (report.gateVerdict !== 'READY_FOR_HUMAN_APPROVAL' || report.approval !== 'signed' || decision.pendingRoles?.length) {
+      blockers.push('编码前评审：需要全部应审报告、可签字裁决与当前版本批准')
+    }
+  }
   const notes = []
   if (review.applicable) {
     blockers.push(...review.issues.map(issue => `双轴评审：${issue}`))
@@ -1589,7 +1567,7 @@ function checkArchive(repo, changeRoot, currentFingerprint, head = null) {
   const verifyBody = readText(changeRoot, 'verification.md')
   const verify = readVerifyVerdict(verifyBody)
   blockers.push(...verify.blockers)
-  if (!reportCommitted(verifyBody, readOpsxState(changeRoot)?.verification)) blockers.push('verify 报告发布未提交，请重放验证发布')
+  if (!reportCommitted(verifyBody, state?.verification)) blockers.push('verify 报告发布未提交，请重放验证发布')
   if (verify.legacy) notes.push(LEGACY_VERIFY_NOTE)
   const warnings = [...review.warnings, ...evidence.warnings]
   if (!head) return { ok: blockers.length === 0, blockers, notes, warnings, review, evidence }
@@ -1650,7 +1628,7 @@ const ARTIFACT_ALLOWLIST = [
   /^\.openspec\.yaml$/, // openspec CLI
   /^(proposal|design|tasks)\.md$/, // openspec-propose
   /^specs\/.+\.md$/, // openspec-propose / openspec-update-change
-  /^review\/(architecture|concurrency|performance|database|security)\.md$/, // openspec-technical-review
+  /^review\/(architecture|concurrency|performance|database|security|business)\.md$/, // openspec-technical-review
   /^review-summary\.md$/, // openspec-technical-review
   /^review\/(standards|spec-fidelity|code-review-summary|code-quality|sonar)\.md$/, // openspec-code-quality（code-quality.md 为历史格式，sonar.md 为 Sonar 扫描记录）
   /^review\/finding-details-summary\.md$/, /^review\/finding-details\/[^/]+\.md$/, /^\.finding-explain\.json$/, // openspec-finding-explain
@@ -1859,9 +1837,9 @@ function readVerifyVerdict(report) {
  *   没有报告或报告没有合法指纹时 current 为 null：没有 Fingerprint 行，或值不是 git-tree 指纹（含指纹后接说明文字）。
  *   verdict、criticalCount、legacy 见 readVerifyVerdict。predatesVerifyRule 见 VERIFY_RULE_DATE，读不到 created 时为 null。
  */
-function readVerification(changeRoot, expectedFingerprint) {
+function readVerification(changeRoot, expectedFingerprint, state = readOpsxState(changeRoot)) {
   const report = readText(changeRoot, 'verification.md')
-  const committed = reportCommitted(report, readOpsxState(changeRoot)?.verification)
+  const committed = reportCommitted(report, state?.verification)
   const { fingerprint } = readVerifyFields(committed ? report : null, VERIFY_VERDICT_KEY, CRITICAL_COUNT_KEY)
   const { verdict, criticalCount, legacy } = readVerifyVerdict(committed ? report : null)
   // 读不到日期时为 null，按新变更处理：不能确认是旧变更时不免去 verify 报告。
@@ -2087,17 +2065,20 @@ function readChangeState(repo, target) {
 
 /** 只报告事实，不用推进意愿改变签字、指纹或归档判断。 */
 function collectFacts(repo, changeRoot, head, state) {
+  const decision = preReview(changeRoot)
+  const technical = readTechnicalReview(changeRoot)
   const currentFingerprint = computeFingerprint(repo, changeRoot)
   return {
     ...state,
-    tier: readTier(changeRoot),
-    technicalReview: readTechnicalReview(changeRoot),
+    tier: decision.tier,
+    preReview: decision,
+    technicalReview: { ...technical, pendingRoles: decision.pendingRoles ?? [] },
     // verify 写指纹的规则（post-implementation-changes.md「变更终点」）：声明了变更终点时写终点指纹，否则写当前指纹。
     // 与当前指纹直接比较时，终点之后有其他提交的变更会一直停在「重新运行 verify」。
-    verification: readVerification(changeRoot, head ? head.fingerprint : currentFingerprint),
+    verification: readVerification(changeRoot, head ? head.fingerprint : currentFingerprint, decision.decision === 'invalid' ? null : undefined),
     openQuestions: countOpenQuestions(changeRoot),
     currentFingerprint,
-    archive: checkArchive(repo, changeRoot, currentFingerprint, head),
+    archive: checkArchive(repo, changeRoot, currentFingerprint, head, decision, technical),
   }
 }
 
@@ -2337,6 +2318,7 @@ const COMMAND_OPTIONS = {
   evidence: ['repo'],
   archive: ['repo'],
   facts: ['repo'],
+  'pre-review': ['repo'],
   state: ['repo'],
   hygiene: [],
   trace: [],
@@ -2357,7 +2339,7 @@ function parseOptions(command, args) {
   return options
 }
 
-const USAGE = '用法：node implementation-gate.mjs <fingerprint|baseline|review|evidence|archive|facts|state|hygiene> <changeRoot> [--base <rev>] [--since <fingerprint>] [--repo <dir>]'
+const USAGE = '用法：node implementation-gate.mjs <fingerprint|baseline|review|evidence|archive|facts|pre-review|state|hygiene> <changeRoot> [--base <rev>] [--since <fingerprint>] [--repo <dir>]'
   + '\n      node implementation-gate.mjs fingerprint <changeRoot> --rev <commit> [--repo <dir>]'
   + '\n      node implementation-gate.mjs classify <changeRoot> --from <fingerprint> [--to <fingerprint>] [--repo <dir>]'
   + '\n      node implementation-gate.mjs trace <changeRoot>'
@@ -2386,6 +2368,7 @@ function run(argv) {
   }
   if (!existsSync(target) || !statSync(target).isDirectory()) throw new GateError(`变更目录不存在：${target}`)
   const changeRoot = realpathSync(target)
+  if (command === 'pre-review') return { code: EXIT.PASS, output: JSON.stringify(preReview(changeRoot)) + '\n' }
   // 产物检查只读变更目录，不依赖 git。
   if (command === 'hygiene') {
     return { code: EXIT.PASS, output: `${JSON.stringify({ command, change: path.basename(changeRoot), ok: true, ...checkHygiene(changeRoot) }, null, 2)}\n` }

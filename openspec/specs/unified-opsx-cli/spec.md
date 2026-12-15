@@ -9,6 +9,14 @@
 
 `skills/openspec-technical-review/scripts/opsx.mjs` SHALL provide a zero-dependency Node.js CLI wrapping `openspec` and internal gate scripts with subcommands `init`, `status`, `check-plan`, `approve`, `slice-done`, `finish`, `cleanup` and `ci-check`. It SHALL validate `<change>` and `<sliceId>` against `/^[A-Za-z0-9][A-Za-z0-9._-]*$/` with real-directory confinement under `openspec/changes/`, validate `--task` against `/^[A-Za-z0-9._-]+$/`, invoke `openspec` and internal scripts via `execFileSync` argument arrays without `shell: true`, enforce non-symlink regular file and 64 KiB maximum size on `.opsx/state.json`, write `opsx_managed: true` into `.openspec.yaml` on `init`, and register `/^\.opsx\/state\.json$/` in `implementation-gate.mjs` `ARTIFACT_ALLOWLIST`. It SHALL exit with code 0 on success, code 1 on gate blocks, and code 2 on argument or environment errors.
 
+新判定的 `check-plan` SHALL 保留必选区块、STE 和变更模型检查。没有 `--pre-review` 时只读核对已有判定，不得从设计中的 MVP 字样、信号缺失或旧等级推断免审。缺判定、冲突或过期时返回 1，说明原因，不推荐直接实施。历史记录按兼容规则读取。
+
+主会话核实影响后，`opsx check-plan <change> --pre-review` SHALL 从标准输入读取 JSON：`line` 是唯一完整候选行，`previous` 是只读判定返回的原记录摘要，首次无记录时显式传 `null`。
+
+命令核对规则版本、L 等级、方案、评审决定、业务角色、专项、信号、判定人、日期、依据及 `planningVersion`。校验通过时输出等级、方案、判定与下一步，必评未评时指向评审。命令不替代准入。
+
+写前 SHALL 固定规划、原记录、汇总与受管状态，在单层 `.review-write.lock` 内复查并预检状态大小。先只替换 `overview.md` 分级行，再以原子替换状态作为受管提交点。`state.tier` 为 L0–L3，`state.preReview` 保存规则版本、`planningHash` 与不含行尾换行的分级行 SHA-256。非受管变更不创建状态。重新分级时，不得修改已评审输入、登记、批准或批准历史。
+
 #### Scenario: Initialize change with enhanced scaffold
 - **WHEN** an agent runs `opsx init demo-change --task 97425`
 - **THEN** `opsx` creates `openspec/changes/demo-change/` with `.openspec.yaml` containing `opsx_managed: true`, `proposal.md` containing `云舟任务：97425`, the summary line placeholder and the first-principles section, plus `.opsx/state.json`
@@ -18,12 +26,33 @@
 - **THEN** `opsx` exits with code 2 without modifying files outside the active change directory
 
 #### Scenario: Check plan runs all planning checks in one call
-- **WHEN** an agent runs `opsx check-plan demo-change` on a valid MVP change with no upgrade signals
-- **THEN** `opsx` runs required-section validation, STE check and change-model check, records the MVP tier in `.opsx/state.json` and `overview.md`, and exits with code 0
+- **WHEN** 主会话为已核实的局部筛选修复提交 `opsx check-plan demo-change --pre-review`，候选为 L1、MVP、明确免审，受管状态与规划版本匹配
+- **THEN** 执行必选区块、STE 和变更模型检查，通过后写分级行，状态记录 L1 与判定摘要，返回 0
+- **AND** 实现后仍须双轴评审
+
+#### Scenario: 只有方案名称没有判定
+- **WHEN** 新版受管变更设计含 MVP 且没有升级信号，但没有提交判定，直接运行 `check-plan`
+- **THEN** 返回 1，不修改文件，不推荐实施
+
+#### Scenario: 首次提交后只读复用
+- **WHEN** 受管变更已提交 L2 判定，只需业务复核，任务只改勾选，无评审汇总
+- **THEN** 无候选的检查返回 0 并提示评审，不改写分级行或状态
+
+#### Scenario: 版本变化或提交中断
+- **WHEN** 取得锁时原判定摘要或规划已变，或上次写行后状态提交中断
+- **THEN** 旧输入不能继续提交，未配对的行不能放行。恢复原行或核实当前输入并显式重提后再检查
+
+#### Scenario: 非受管变更提交明确判定
+- **WHEN** 无受管标记和状态，提交与当前规划相符的新版必评行
+- **THEN** 只写分级行，保留总览其余正文，不创建 `.opsx/state.json`
 
 ### Requirement: opsx approve SHALL prevent non-interactive agent forgery
 
-`opsx approve <change>` SHALL support only interactive terminal TTY approval in MVP (remote Feishu approval is deferred out of scope). Before acquiring `.review-write.lock`, it SHALL run `review-write.mjs plan-check <changeRoot> --pre-sign` (checking `Gate-Verdict === "READY_FOR_HUMAN_APPROVAL"`, all conditions resolved, no pending withdrawals, and planning matching the reviewed input while skipping the post-sign `signed` check), verify that `process.stdin.isTTY` and `process.stdout.isTTY` are both true, capture the planning snapshot (`planningHashes` and `taskContentHash`), and prompt the user on `/dev/tty` for a random 4-digit confirmation code without holding `.review-write.lock`. Upon code match, it SHALL acquire `.review-write.lock`, re-run `plan-check --pre-sign` and CAS-verify the planning snapshot against the displayed snapshot, and atomically update `Technical Review Approved:` in `review-summary.md` first and `.opsx/state.json` (`approval` with approver, timestamp, `method: "tty"`, `planningHashes`, and `taskContentHash`) last as the commit point.
+`opsx approve <change>` SHALL support only interactive terminal TTY approval in MVP (remote Feishu approval is deferred out of scope). Before acquiring `.review-write.lock`, it SHALL run `review-write.mjs plan-check <changeRoot> --pre-sign` (checking `Gate-Verdict === "READY_FOR_HUMAN_APPROVAL"`, all conditions resolved, no pending withdrawals, and planning matching the reviewed input or a fully registered and verified non-design revision while skipping the post-sign `signed` check), verify that `process.stdin.isTTY` and `process.stdout.isTTY` are both true, capture the planning snapshot (`planningHashes` and `taskContentHash`), and prompt the user on `/dev/tty` for a random 4-digit confirmation code without holding `.review-write.lock`. Upon code match, it SHALL acquire `.review-write.lock`, re-run `plan-check --pre-sign` and CAS-verify the planning snapshot against the displayed snapshot, and atomically update `Technical Review Approved:` in `review-summary.md` first and `.opsx/state.json` (`approval` with approver, timestamp, `method: "tty"`, `planningHashes`, and `taskContentHash`) last as the commit point.
+
+受管新判定 SHALL 在终端确认前与锁内复查时均核对判定摘要、发布记录、应审报告和重审状态。每项应审结论都须可核对，且裁决须允许签字。免审不生成批准。签字后改规划正文须先用 `diff-check` 登记。须重审的版本先重审。批准新版本时将旧批准写入不可改写的 `approvalHistory`，不得由重新分级刷新旧批准。
+
+核对登记时 SHALL 区分原始评审输入与当前规划。非方案修改须能从原输入逐项追溯到当前版本，且应审范围和结论不变。此时保留原发布摘要，按已核对的登记判断是否可重新批准。未登记差异、范围扩大或无法证明沿用依据时，不能直接批准。 仅删除至零角色时，若登记及原报告证明剩余行为和结论未变，SHALL 保留原应审范围及汇总作为签字依据，不派空角色、不按免审放行；受管变更须重新批准。
 
 #### Scenario: Non-TTY shell invocation by agent is rejected
 - **WHEN** an agent invokes `opsx approve demo-change` from a non-TTY subprocess
@@ -34,7 +63,7 @@
 - **THEN** `opsx` verifies the snapshot under `.review-write.lock`, writes `review-summary.md` then `.opsx/state.json` with current `planningHashes` and `taskContentHash`, and exits with code 0
 
 #### Scenario: Unreviewed planning edit or pending withdrawal blocks approval
-- **WHEN** planning files differ from the reviewed version in `review-summary.md` (or a pending withdrawal exists, or planning changes while waiting for TTY input) and `opsx approve demo-change` runs
+- **WHEN** unregistered planning changes differ from the reviewed version in `review-summary.md` (or a pending withdrawal exists, or planning changes while waiting for TTY input) and `opsx approve demo-change` runs
 - **THEN** `opsx` exits with code 1 without modifying `review-summary.md` or `.opsx/state.json`
 
 #### Scenario: Interrupted two-file approval write fails closed and recovers on retry
@@ -44,6 +73,19 @@
 #### Scenario: Direct Markdown signature edit without matching state record is blocked
 - **WHEN** `.opsx/state.json` exists with no valid approval record for the current planning hashes, and an agent edits `review-summary.md` directly to fill `Technical Review Approved:`
 - **THEN** admission and `ci-check` reject the change with code 1
+
+#### Scenario: 终端确认期间只改变评审范围
+- **WHEN** 规划正文不变，但显示确认信息后判定或发布版本发生变化
+- **THEN** 锁内拒绝本次批准，不修改签字或批准记录
+
+#### Scenario: 登记与重新批准分开
+- **WHEN** 已批准版本只改措辞且登记核对通过，判定重新核对后仍与原评审范围一致
+- **THEN** 不重跑评审，旧批准无效，负责人在真实终端批准后，保留原批准历史，绑定新规划版本
+
+#### Scenario: 收窄后没有新的审查对象
+- **WHEN** 原业务报告与可签字汇总齐全，登记证明只删除计费变化，剩余筛选修复仍受原结论覆盖，剩余条件已核对
+- **THEN** 保留原汇总和签字要求，不重新派人。受管变更在负责人重新批准前不得开工
+- **AND** 无法证明仅删除、报告缺失、存在未处理阻断或条件时继续停止
 
 ### Requirement: opsx slice-done SHALL execute tests and write fresh evidence atomically
 
@@ -80,3 +122,15 @@
 #### Scenario: ci-check reports missing base ref with exit code 2
 - **WHEN** `opsx ci-check` runs in a repository where the default `origin/HEAD` or supplied `--base <rev>` ref does not exist
 - **THEN** `opsx` prints a clear message naming the missing ref and exits with code 2
+
+### Requirement: 生命周期入口 SHALL 复用编码前判定与批准事实
+
+`status` SHALL 按进度规则建议下一步。`slice-done` 写证据前、`finish` 和归档移动前、`ci-check` 检查涉及的活动与新归档记录时 SHALL 核对准入依据。不以缺汇总、缺状态或已有切片证据代替免审或批准。保留现有规格模式、历史记录兼容及 CI 比较范围。
+
+#### Scenario: 缺评审时不能用后续阶段跳过
+- **WHEN** 新版受管变更须独立复核业务，但没有汇总，任务已有勾选
+- **THEN** 状态提示评审，切片完成和归档拒绝写入；CI 检查该活动或新归档记录时返回 1
+
+#### Scenario: 免审不跳过实现验证
+- **WHEN** 免审依据齐全且无汇总，但缺少必需的切片证据
+- **THEN** `finish` 拒绝归档并指出缺失证据，不要求补签字

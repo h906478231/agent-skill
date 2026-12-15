@@ -25,7 +25,7 @@
 | 标准 | propose → review → apply → quality → verify → archive |
 | 评审回路 | propose → review → update → review → apply → quality → verify → archive |
 | L0 豁免 | propose → apply → verify → archive |
-| MVP 跳过评审 | propose → apply → quality → verify → archive |
+| L1 有依据免审且方案为 MVP | propose → apply → quality → verify → archive |
 
 阶段交接检查 SHALL 按以下规则检查阶段表：
 
@@ -33,6 +33,8 @@
 - 写有条件的输入：阶段表中 MUST 有一个阶段产出该文件。
 - 分支中的每个阶段 MUST 在阶段表中有一行。
 - 阶段表中的每个阶段 MUST 出现在至少一条分支中，或者属于按需阶段（grill、explore、overview、recap、research）。
+
+阶段表 SHALL 在 propose 列出分级行和受管时的 `.opsx/state.json`（由 `init` 初始化、`check-plan` 提交判定）。update 在适用时更新判定。review 消费同版提案、设计和增量规格，按需产出 `review/business.md`、技术专项报告和汇总。受管发布和批准更新状态，不新增用户流程阶段。条件输入必须有对应产出，但不强制非受管路径建状态、纯技术专项生成业务报告或免审路径生成汇总。交接检查仅检查文件来源与条件，实际批准由门禁核对。
 
 检查失败时 SHALL 输出分支、阶段与文件。
 
@@ -61,6 +63,22 @@
 
 - **WHEN** 阶段表有 research 一行，4 条分支都不包含 research
 - **THEN** `npm run test:handoff` 通过，research 按按需阶段处理
+
+#### Scenario: 业务复核需要同版规格
+- **WHEN** 标准分支的 review 输入有 `specs/`，但删除了 propose 的 `specs/` 产出
+- **THEN** 阶段交接检查失败，指出缺少规格来源
+
+#### Scenario: L1 免审仍保留实现后双轴评审
+- **WHEN** L1 局部修复有免审依据且方案为 MVP
+- **THEN** 该分支从 propose 到 apply 不需要评审汇总，仍经过 quality、verify 和 archive
+
+#### Scenario: 受管状态缺少上游产出
+- **WHEN** 阶段表把受管状态列为条件输入，但所有阶段都未声明该产出
+- **THEN** 交接检查指出 `.opsx/state.json` 缺少来源，不为非受管变更创建文件
+
+#### Scenario: 业务报告是条件输入
+- **WHEN** review 声明按需产出业务报告，apply 仅在纳入业务复核时读取，当前只评数据库
+- **THEN** 交接检查不要求实际业务报告，删除唯一上游产出声明则检查失败
 
 ### Requirement: 阶段表与阶段 skill 的规则文本对账
 

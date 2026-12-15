@@ -5,36 +5,6 @@
 
 ## Requirements
 
-### Requirement: L2、L3 与命中升级信号的 MVP 的 design SHALL 有运行假设区块
-
-design.md SHALL 有标题为 `运行假设` 的区块，固定三行：
-
-| 行 | 内容 |
-|---|---|
-| 用户 | 用户是谁、几个人、签字人与作者是否为同一人 |
-| 威胁模型 | 写「按 ADR-0016」。变更需要防有意伪造时，写出要防伪造的检查 |
-| 规模上限 | 本变更处理的每类对象及其数字上限。没有数量对象时写「无数量对象」 |
-
-格式与判据 SHALL 只在 `skills/openspec-explore/shared/operating-assumptions.md` 定义。规模上限 SHALL 不设全局默认值。
-
-技术评审前置校验 SHALL 在判定等级后检查：等级为 L2、L3，或方案类型为 MVP 并命中升级信号时，区块缺失、缺少任一行，或规模上限既没有数字也没有写「无数量对象」，SHALL 停止评审，提示用 `/opsx:update` 补写。L1 与 MVP 未命中信号 SHALL 不检查该区块。
-
-#### Scenario: L3 变更缺少运行假设时停止评审
-- **WHEN** 等级判为 L3，design.md 没有「运行假设」区块
-- **THEN** 前置校验停止，不启动评审子 agent，提示用 `/opsx:update` 补写
-
-#### Scenario: 命中升级信号的 MVP 缺少运行假设时停止评审
-- **WHEN** 方案类型为 MVP，命中「权限判定」，design.md 没有「运行假设」区块
-- **THEN** 前置校验停止，不启动评审子 agent
-
-#### Scenario: 规模上限没有数字时停止评审
-- **WHEN** 等级判为 L2，「规模上限」一行写「数据量适中」
-- **THEN** 前置校验停止，写出缺少数字上限
-
-#### Scenario: L1 变更不检查运行假设
-- **WHEN** 等级判为 L1，design.md 没有「运行假设」区块
-- **THEN** 前置校验不因缺少该区块停止
-
 ### Requirement: 评审 SHALL 按运行假设的威胁模型判断触发场景
 
 评审 agent SHALL 在审查前读取 design.md 的运行假设。威胁模型为「按 ADR-0016」时：
@@ -112,10 +82,10 @@ Blocker 与 Major 的「触发场景」单元格 SHALL 以下列代码之一开�
 
 ### Requirement: 重走门禁时 SHALL 先核对登记再限定评审范围
 
-第一轮评审 SHALL 审 proposal.md 与 design.md 全文。重走门禁时，通过登记覆盖核对后，评审范围 SHALL 取下列两类登记的位置：
+第一轮评审 SHALL 审 proposal.md 与 design.md 全文和同一快照下的增量规格正文。本轮纳入业务复核时，SHALL 先由业务角色独立复核。未纳入时，直接调度本轮应审的技术专项。各角色之间不共享评审结论。重走门禁时，通过登记覆盖核对后，评审范围 SHALL 取下列两类登记的位置：
 
 - **定稿前**：design.md 末尾「评审意见闭环记录」的「落在 design 的哪一节」列。定稿前建议优先只修改 Blocker；凡对 design.md 做了实质修改（无论来自 Blocker、Major 还是主动调整），修改者 SHALL 在闭环记录中补写一行（非 finding 触发的 ID 填 `自改-R<n>`）。
-- **定稿后**：`review-summary.md`「定稿与签字后修改」登记表的「文件:行号」列。评审子 agent SHALL 不读取 `review-summary.md`；主会话（或 workflow 调用方通过可选参数 `changedLocations`）SHALL 提取上一次评审之后登记的 `文件:行号` 列表。调用方传列表时 SHALL 同时传入该列表所依据的文件集合和逐文件原始 SHA-256。只有与本轮固定输入匹配，且登记覆盖通过核对，才能把位置作为纯文本注入子 agent 的提示词。
+- **定稿后**：受管变更读 `opsx diff-check` 写入的 `state.planningUpdates`，汇总表仅为只读镜像。仅非受管变更读 `review-summary.md`「定稿与签字后修改」登记表的「文件:行号」列。评审子 agent SHALL 不读取 `review-summary.md`；主会话（或 workflow 调用方通过可选参数 `changedLocations`）SHALL 提取上次评审后登记的位置。只有文件级依据时覆盖相关文件全文，不猜行号。调用方传列表时 SHALL 同时传入该列表所依据的文件集合和逐文件原始 SHA-256。只有与本轮固定输入匹配，且登记覆盖通过核对，才能把位置作为纯文本注入子 agent 的提示词。
 
 评审 agent SHALL 先做上轮闭环验证，再审范围内的位置。按触发场景复核规则处理缺码或错码后，范围外的新发现 SHALL 只有在同时满足以下两条时进入 findings 表：
 
@@ -124,13 +94,28 @@ Blocker 与 Major 的「触发场景」单元格 SHALL 以下列代码之一开�
 
 限范围时，范围外的其他新发现 SHALL 写入「建议」，不影响计数、维度结论与裁决。分发前，主会话或 workflow SHALL 先固定本轮规划原文、文件集合与原始 SHA-256，然后用同一份内容核对登记覆盖、生成位置并分发。核对 SHALL 以上一次完成该维度评审的输入为比较依据。对变更文件，SHALL 核对旧正文与旧哈希，并逐处核对实质差异，包含新增和删除的规划文件；排除任务进度。只有覆盖完整时，才 SHALL 限定范围或沿用旧报告。
 
-调用方未提供列表的版本，或文件集合、哈希与分发输入不符时，SHALL 不使用该列表，按固定输入重新核对。仍无法核对或存在漏登记时，受影响维度 SHALL 审 proposal.md 与 design.md 全文且不得沿用；不能确定影响时 SHALL 重跑全部纳入维度。主会话 SHALL 核对当前 specs、tasks 与 proposal、design 一致；行为依据缺失时 SHALL 停止并提示补齐规划。
+调用方未提供列表的版本，或文件集合、哈希与分发输入不符时，SHALL 不使用该列表，按固定输入重新核对。仍无法核对或存在漏登记时，受影响维度 SHALL 审 proposal.md、design.md 与增量规格全文且不得沿用；不能确定影响时 SHALL 重跑全部纳入维度。主会话 SHALL 核对当前 specs、tasks 与 proposal、design 一致；行为依据缺失时 SHALL 停止并提示补齐规划。
 
 范围规则 SHALL 只在 `closed-loop-verification.md` 定义。
 
+受管签字后修改规划正文 SHALL 重新取得负责人终端批准，不得以更新分级或登记代替。措辞、条件落点和范围收窄符合原条件时不重审。方案变更先重审，运行假设放宽或方向不明时全部应审角色重跑。首次纳入或此前待执行的角色无可沿用结论，须审同版全文。
+
+#### Scenario: 受管登记只有文件位置
+- **WHEN** 状态登记覆盖了整份规格文件，但汇总镜像只列一个行号
+- **THEN** 以状态为准，核对旧正文和全部差异，不能按镜像缩小范围；无法证明影响边界时重跑全部应审角色
+
+#### Scenario: 受管签字后放宽运行假设
+- **WHEN** 将单用户改成多人并发，且本次也改了措辞
+- **THEN** 相关修改按方案变更登记，全量重审后再由负责人在终端批准，不能凭旧签字或措辞登记开工
+
 #### Scenario: 第一轮审全文
 - **WHEN** 变更第一次运行 `/opsx:review`
-- **THEN** 评审 agent 审 proposal.md 与 design.md 全文
+- **THEN** 评审 agent 审 proposal.md、design.md 和增量规格全文
+
+#### Scenario: 只评技术专项时不等待业务报告
+- **WHEN** 只调整内部重试间隔，不影响重要业务规则，本轮只需评审并发
+- **THEN** 直接向并发角色分发同版输入，不启动业务角色，不要求业务报告
+- **AND** 并发报告、汇总和人工签字仍按必评路径核对
 
 #### Scenario: 重走只审闭环记录列出的节
 - **WHEN** R2 重走，旧输入可核对，闭环记录的 D2 与 D5 覆盖全部实质差异
@@ -166,6 +151,11 @@ Blocker 与 Major 的「触发场景」单元格 SHALL 以下列代码之一开�
 #### Scenario: 范围外的 Major 写入建议
 - **WHEN** R2 重走，评审 agent 在没有登记的 D3 发现一条 Major
 - **THEN** 该发现写入「建议」小节，写出原严重级别 Major，不计入 Major 计数
+
+#### Scenario: 只在规格中增加场景
+- **WHEN** 规格新增会改变退款结果的场景，设计覆盖记录还未更新
+- **THEN** 先停止分发并补齐设计，不能只因提案与设计未变沿用业务结论
+- **AND** 核对通过后先重走受影响的业务复核，再重走受影响的专项
 
 ### Requirement: Blocker 与 Major SHALL 按后果定级，条件原文 SHALL 写明修复是否新增机制
 
@@ -416,3 +406,37 @@ Blocker 或 Major 的处理为 risk accepted、移到后续变更，或由收窄
 #### Scenario: 角色文件引用 ADR-0016
 - **WHEN** 读取 `roles/spec-fidelity.md` 与 `roles/standards.md`
 - **THEN** 两个文件都含 `docs/adr/0016-review-threat-model-by-input-source.md`
+
+### Requirement: L2 与 L3 的 design SHALL 有运行假设区块
+
+design.md SHALL 有标题为 `运行假设` 的区块，固定三行：
+
+| 行 | 内容 |
+|---|---|
+| 用户 | 用户是谁、几个人、签字人与作者是否为同一人 |
+| 威胁模型 | 写「按 ADR-0016」。变更需要防有意伪造时，写出要防伪造的检查 |
+| 规模上限 | 本变更处理的每类对象及其数字上限。没有数量对象时写「无数量对象」 |
+
+格式与判据 SHALL 只在 `skills/openspec-explore/shared/operating-assumptions.md` 定义。规模上限 SHALL 不设全局默认值。
+
+技术评审前置校验 SHALL 在判定等级后检查：等级为 L2 或 L3 时，不论方案名称，区块缺失、缺少任一行，或规模上限既没有数字也没有写「无数量对象」，SHALL 停止评审，提示用 `/opsx:update` 补写。L0 与 L1 SHALL 不检查该区块。
+
+#### Scenario: L3 变更缺少运行假设时停止评审
+- **WHEN** 等级判为 L3，design.md 没有「运行假设」区块
+- **THEN** 前置校验停止，不启动评审子 agent，提示用 `/opsx:update` 补写
+
+#### Scenario: 命中升级信号的 MVP 缺少运行假设时停止评审
+- **WHEN** 方案类型为 MVP，命中「权限判定」，等级为 L2，design.md 没有「运行假设」区块
+- **THEN** 前置校验停止，不启动评审子 agent
+
+#### Scenario: 规模上限没有数字时停止评审
+- **WHEN** 等级判为 L2，「规模上限」一行写「数据量适中」
+- **THEN** 前置校验停止，写出缺少数字上限
+
+#### Scenario: L1 变更不检查运行假设
+- **WHEN** 等级判为 L1，design.md 没有「运行假设」区块
+- **THEN** 前置校验不因缺少该区块停止
+
+#### Scenario: 重要业务规则未触发技术信号
+- **WHEN** MVP 因权益计算规则判为 L2，没有技术信号，缺少运行假设
+- **THEN** 分发前停止并要求补齐，不能以 MVP 为由跳过检查

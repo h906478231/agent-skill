@@ -24,12 +24,22 @@ function statePath(root) {
 }
 
 /** 历史批准共享路径与摘要字典，读取后恢复每份原批准的文件集合。 */
+function compactApprovalDigests(metadata, from, to) {
+  const output = { ...metadata }
+  const pattern = from === 'hex' ? /^[a-f0-9]{64}$/ : /^[A-Za-z0-9+/]{43}=$/
+  for (const field of ['previous', 'reviewReceipt']) {
+    if (pattern.test(metadata[field])) output[field] = Buffer.from(metadata[field], from).toString(to)
+  }
+  return output
+}
+
 function packApprovalHistory(history) {
   if (!Array.isArray(history) || !history.length) return history
   const files = [...new Set(history.flatMap(item => Object.keys(item.planningHashes)))].sort()
   const hashes = [...new Set(history.flatMap(item => [...Object.values(item.planningHashes), item.taskContentHash]))]
   const entries = history.map(({ planningHashes, taskContentHash, ...metadata }) => [
-    metadata,
+    // 版本摘要与发布凭据同为 32 字节；旧的十六进制历史仍可读。
+    compactApprovalDigests(metadata, 'hex', 'base64'),
     hashes.indexOf(taskContentHash),
     files.map(file => Object.prototype.hasOwnProperty.call(planningHashes, file) ? hashes.indexOf(planningHashes[file]) : -1),
   ])
@@ -50,7 +60,7 @@ function unpackApprovalHistory(history) {
   }
   const decoded = hashes.map(hash => hash?.length === 44 ? Buffer.from(hash, 'base64').toString('hex') : hash)
   return entries.map(([metadata, task, refs]) => ({
-    ...metadata, taskContentHash: decoded[task],
+    ...compactApprovalDigests(metadata, 'base64', 'hex'), taskContentHash: decoded[task],
     planningHashes: Object.fromEntries(refs.flatMap((ref, i) => ref === -1 ? [] : [[files[i], decoded[ref]]])),
   }))
 }

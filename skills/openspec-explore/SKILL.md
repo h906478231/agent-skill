@@ -115,4 +115,6 @@ If the user mentions a change or you detect one is relevant:
 
 ## 质量保障原则（本仓自加，非上游原文）
 
+按任务目的使用 `shared/first-principles.md` 的行为分析和反例。复用调查事实和用户决定，缺事实只查受影响路径，讨论不自动写文件。
+
 分清表面需求、底层问题、运行假设与已验证事实。先参考 `shared/first-principles.md` 和 `shared/operating-assumptions.md`。按 `shared/cross-validation.md` 比较至少包含 MVP 的候选方案；用 `shared/mvp-lock.md` 约束范围，按 `shared/seam-decisions.md` 明确可测试边界。状态或流程变化命中时记录变更模型。

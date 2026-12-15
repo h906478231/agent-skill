@@ -26,8 +26,10 @@ import {
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { text as planningText } from './lib/planning.mjs'
+import { preReview, parseDecision, decisionRecord, requiredRoles, reviewScope } from './lib/pre-review.mjs'
 import { changedPlanning, digestText, PLANNING_TIERS, planningVersion, prepareOpsxState, publicationMarker, readOpsxState, reviewReceipt, unsignedReview } from './lib/opsx-state.mjs'
-import { findingIndex, normalizeConditions, normalizeFindings, normalizeQualityEvidence, normalizeTechnicalClosures, normalizeVerification, QUALITY_AXES, qualityHistory, renderQualityReview, renderTechnicalReview, renderVerification, TECHNICAL_ROLES } from './lib/render-markdown.mjs'
+import { businessCoverage, findingIndex, normalizeConditions, normalizeFindings, normalizeQualityEvidence, normalizeTechnicalClosures, normalizeVerification, QUALITY_AXES, qualityHistory, renderQualityReview, renderTechnicalReview, renderVerification, TECHNICAL_ROLES } from './lib/render-markdown.mjs'
 
 /** 退出码常量：成功 / 门禁阻断 / 参数或环境错误。 */
 const EXIT = Object.freeze({ OK: 0, BLOCKED: 1, ERROR: 2 })
@@ -204,7 +206,7 @@ function reviewWrite(verb, changeRoot, request, extra = []) {
     encoding: 'utf8', env: CLI_ENV, input: request && JSON.stringify(request), maxBuffer: 8 * 1024 * 1024,
   })
   if (result.error || result.status !== 0) {
-    throw new OpsxError((result.stderr || result.error?.message || '评审写入入口失败').trim(), result.status === 1 ? EXIT.BLOCKED : EXIT.ERROR)
+    throw new OpsxError((result.stderr || result.stdout || result.error?.message || '评审写入入口失败').trim(), result.status === 1 ? EXIT.BLOCKED : EXIT.ERROR)
   }
   return JSON.parse(result.stdout)
 }
@@ -252,10 +254,33 @@ function cmdReviewPublish(argv) {
     }
     if (!Array.isArray(rerun) || !rerun.length || new Set(rerun).size !== rerun.length || rerun.some(role => !roles.includes(role))) throw new Error('重跑维度无效')
     if (input.tier !== undefined && !['MVP', 'L1', 'L2', 'L3'].includes(input.tier)) throw new Error('技术评审分级无效')
-    return { roles, rerun, round, expected, baselineSequence, tier: input.tier ?? state?.tier ?? 'MVP',
+    const fact = preReview(root, undefined, { forPublication: true })
+    const versioned = fact.decision !== 'legacy'
+    if (versioned && (fact.decision !== 'required' || fact.previous !== input.previous || expected.previous !== fact.previous ||
+        input.tier !== fact.tier || JSON.stringify([...roles].sort()) !== JSON.stringify(requiredRoles(fact)))) {
+      throw new Error('评审范围或判定已变化，请重新核对')
+    }
+    if (!versioned && roles.includes('business')) throw new Error('业务复核需要新版判定')
+    if (!rerun.includes('business') && input.businessCoverage !== undefined) throw new Error('未重跑业务复核不能提交覆盖')
+    const pendingRoles = input.pendingRoles ?? []
+    if (!Array.isArray(pendingRoles) || new Set(pendingRoles).size !== pendingRoles.length ||
+        pendingRoles.some(k => !roles.includes(k) || rerun.includes(k) || k === 'business') ||
+        pendingRoles.length && !(versioned && rerun.includes('business'))) throw new Error('待执行专项与实跑范围不符')
+    const old = versioned && reviewScope(planningText(root, 'review-summary.md'))
+    const resolving = old?.pendingRoles?.length > 0 && old.previous === fact.previous && old.round === round &&
+      JSON.stringify(old.pendingRoles) === JSON.stringify(pendingRoles) && input.closures?.some(c => c.role === 'business')
+    const reused = roles.filter(k => !rerun.includes(k) && !pendingRoles.includes(k))
+    if (versioned && reused.length) {
+      if (reused.some(k => !old?.reports?.[k] || old.pendingRoles.includes(k) || old.reports[k] !== expected.reports[`review/${k}.md`] ||
+          !input.reuseBasis?.[k]?.trim())) throw new Error('缺少已执行角色的沿用依据')
+    }
+    if (input.conditions?.some(c => pendingRoles.includes(c.role))) throw new Error('待执行专项不可提交条件')
+    const coverage = rerun.includes('business') ? businessCoverage(input.businessCoverage) : undefined
+    return { roles, rerun, round, expected, baselineSequence, pendingRoles, resolving, solution: fact.solution, signals: fact.signals, reuseBasis: input.reuseBasis, previous: versioned ? fact.previous : undefined, businessCoverage: coverage, tier: input.tier ?? state?.tier ?? 'MVP',
       findings: normalizeFindings(input.findings, rerun), closures: normalizeTechnicalClosures(input.closures, rerun), conditions: normalizeConditions(input.conditions) }
   })
-  const receipt = digestText(JSON.stringify(input))
+  // resolving 由磁盘上的上次发布推导，不属于请求；中断后重放时它可能变化。
+  const receipt = digestText(JSON.stringify({ ...input, resolving: undefined }))
   const context = reviewWrite('publication-context', root)
   const submitted = input.conditions.filter(item => input.rerun.includes(item.role))
   const conflict = submitted.find(item => context.conditions.some(old =>
@@ -278,7 +303,7 @@ function cmdReviewPublish(argv) {
   const { expected, roles, baselineSequence } = input
   const summary = state ? `${publicationMarker(receipt)}\n${candidate.summary}` : candidate.summary
   const statePatch = { technicalReview: { findings: findingIndex(candidate.findings), counts: candidate.counts } }
-  const result = reviewWrite('publish', root, { expected, roles, baselineSequence, reports: candidate.reports, summary, receipt, statePatch, conditionLandings })
+  const result = reviewWrite('publish', root, { expected, roles, baselineSequence, reports: candidate.reports, summary, receipt, statePatch, conditionLandings, previous: input.previous })
   process.stdout.write(`${JSON.stringify(result)}\n`)
   return EXIT.OK
 }
@@ -548,31 +573,50 @@ function cmdStatus(argv) {
   return EXIT.OK
 }
 
-/** 识别 design.md 是否标注 MVP 方案且未命中升级信号。 */
-function detectMvpSignals(proposalText, designText) {
-  const isMvp = /方案\s*MVP|MVP\s*方案|方案类型为\s*MVP/i.test(designText)
-  if (!isMvp) return { isMvp: false, signals: [] }
-  // 若 design.md 已显式声明「未命中升级信号」，尊重显式结论；否则按新增行为关键词保守检测。
-  if (/未命中升级信号|升级信号[：:]\s*无/.test(designText)) {
-    return { isMvp: true, signals: [] }
+/** 只替换分级行，原样保留其他正文和行尾。 */
+function submitDecision(root, candidate, before, state) {
+  const { line, previous } = candidate ?? {}
+  const old = preReview(root)
+  if (previous === undefined || old.previous !== previous || !old.planningHash ||
+    !/^评审依据版本：1[ \t]*$/m.test(planningText(root, 'proposal.md')) ||
+    planningText(root, 'proposal.md').match(/^评审依据版本[:：]/gm)?.length !== 1 || old.managed && !state) {
+    throw new OpsxError('缺少提案标记、规划不完整或原判定已变化，请重新核对', EXIT.BLOCKED)
   }
-  const combined = `${proposalText}\n${designText}`
-  const checks = [
-    ['concurrency', /异步|MQ|并发消费|重试|幂等|状态机|目录锁|原子锁/],
-    ['security', /租户隔离|权限判定|敏感数据|对外开放接口|用户上传|防代签/],
-    ['database', /新建表|唯一索引|修改字段类型/],
-    ['performance', /批量.*(?:1\s*万|10000)|大数据量/],
-    ['architecture', /新增跨模块依赖|新建模块/],
-  ]
-  const signals = checks.filter(([, re]) => re.test(combined)).map(([dim]) => dim)
-  return { isMvp: true, signals }
+  const parsed = validatedPublication(() => parseDecision(line, old.planningHash))
+  const summary = planningText(root, 'review-summary.md')
+  const reviewed = reviewScope(summary)
+  if (state && reviewed && /^定稿轮：R\d+$/m.test(summary) && reviewed.planningHash !== old.planningHash) {
+    const updates = state.planningUpdates ?? []
+    if (updates[updates.length - 1]?.version !== old.planningHash) {
+      throw new OpsxError('定稿后须先运行 opsx diff-check 登记规划差异', EXIT.BLOCKED)
+    }
+  }
+  const overview = planningText(root, 'overview.md') ?? ''
+  const pattern = /^[ \t]*>?[ \t]*分级[ \t]*[:：][^\r\n]*/gm
+  const count = overview.match(pattern)?.length ?? 0
+  if (count > 1 || (parsed.decision === 'exempt' && (before.reports['review-summary.md'] || state?.technicalReview || state?.approval))) {
+    throw new OpsxError('重复分级行或免审与已有评审、批准冲突', EXIT.BLOCKED)
+  }
+  const updated = count ? overview.replace(pattern, () => line) : `${line}\n${overview}`
+  return withLock(root, () => {
+    const now = capturePlanningSnapshot(root)
+    if (JSON.stringify(now) !== JSON.stringify(before) || preReview(root).previous !== previous ||
+        JSON.stringify(readState(root)) !== JSON.stringify(state) || (planningText(root, 'overview.md') ?? '') !== overview) {
+      throw new OpsxError('检查期间规划、判定或发布版本已变化', EXIT.BLOCKED)
+    }
+    const commit = state && prepareOpsxState(root, { ...state, tier: parsed.tier, preReview: decisionRecord(line, old.planningHash) })
+    atomicWriteFile(path.join(root, 'overview.md'), updated)
+    if (commit && process.env.OPSX_FAULT_INJECT === 'after-tier-line') throw new OpsxError('写行后中断，请核实候选并显式重提', EXIT.BLOCKED)
+    if (commit) commit(atomicWriteFile)
+    return preReview(root)
+  })
 }
 
-/** 封装 `opsx check-plan <change> [--repo <dir>]`：串联必填区块、STE、change-model 与无信号 MVP 分级。 */
+/** 无候选只读。不能用候选方案中出现的 MVP 字样签发免审。 */
 function cmdCheckPlan(argv) {
-  const { positionals, flags } = parseArgs(argv, new Set(['--repo']))
+  const { positionals, flags } = parseArgs(argv, new Set(['--repo']), new Set(['--pre-review']))
   if (positionals.length !== 1) {
-    throw new OpsxError('用法：opsx check-plan <change> [--repo <dir>]', EXIT.ERROR)
+    throw new OpsxError('用法：opsx check-plan <change> [--pre-review] [--repo <dir>]', EXIT.ERROR)
   }
   const changeName = assertSafeId(positionals[0], '变更名')
   const repoRoot = resolveRepoRoot(flags['--repo'])
@@ -581,6 +625,7 @@ function cmdCheckPlan(argv) {
   // 若存在 .opsx/state.json，先行校验其合法性（非软链接、≤ 64 KiB、有效 JSON）。
   const existingState = readState(changeRoot)
 
+  const before = flags['--pre-review'] ? capturePlanningSnapshot(changeRoot) : null
   const proposalPath = path.join(changeRoot, 'proposal.md')
   const designPath = path.join(changeRoot, 'design.md')
   const issues = []
@@ -631,40 +676,13 @@ function cmdCheckPlan(argv) {
     return EXIT.BLOCKED
   }
 
-  const { isMvp, signals } = detectMvpSignals(proposalText, designText)
-  const exemptMvp = isMvp && signals.length === 0
-  if (exemptMvp) {
-    const overviewPath = path.join(changeRoot, 'overview.md')
-    if (!existsSync(overviewPath)) {
-      const overview = `> 本文件由 \`opsx check-plan\` 写入分级行，完整总览可按需运行 \`/opsx:overview ${changeName}\` 生成。\n> 事实源：proposal.md / design.md / specs/*/spec.md / tasks.md / review-summary.md。\n> 分级：方案类型 MVP；升级信号：无 ｜ 判定人：opsx check-plan ｜ 日期：${todayDate()} ｜ 依据：方案标为 MVP 且未命中升级信号\n`
-      atomicWriteFile(overviewPath, overview)
-    }
+  const fact = before ? submitDecision(changeRoot, publicationInput(value => value), before, existingState) : preReview(changeRoot)
+  if (fact.decision === 'invalid' || fact.decision === 'legacy' && fact.needsReview) {
+    throw new OpsxError(`${fact.reason}，请补查后提交明确判定`, EXIT.BLOCKED)
   }
-
-  const snap = capturePlanningSnapshot(changeRoot)
-  withLock(changeRoot, () => {
-    const base = existingState ?? {
-      schemaVersion: 1,
-      changeName,
-      taskId: null,
-      tier: null,
-      planningHashes: {},
-      taskContentHash: null,
-      approval: null,
-      slices: {},
-    }
-    writeStateUnlocked(changeRoot, {
-      ...base,
-      tier: isMvp ? 'MVP' : base.tier,
-      planningHashes: snap.planning,
-      taskContentHash: snap.taskContent,
-    })
-  })
-
-  const next = exemptMvp ? `/opsx:apply ${changeName}` : `/opsx:review ${changeName}`
-  process.stdout.write(
-    JSON.stringify({ ok: true, change: changeName, tier: isMvp ? 'MVP' : null, signals, exempt: exemptMvp, next }) + '\n'
-  )
+  const exempt = fact.decision === 'exempt'
+  const next = exempt ? `/opsx:apply ${changeName}` : fact.needsReview ? `/opsx:review ${changeName}` : `opsx status ${changeName}`
+  process.stdout.write(JSON.stringify({ ok: true, change: changeName, ...fact, exempt, next }) + '\n')
   return EXIT.OK
 }
 
@@ -695,7 +713,8 @@ function snapshotsMatchForApproval(a, b) {
   const keysB = Object.keys(b.planning).sort()
   if (keysA.length !== keysB.length) return false
   if (!keysA.every((k, i) => k === keysB[i] && a.planning[k] === b.planning[k])) return false
-  if (a.taskContent !== b.taskContent) return false
+  if (a.taskContent !== b.taskContent || a.previous !== b.previous) return false
+  if (a.previous && JSON.stringify(a.reports) !== JSON.stringify(b.reports)) return false
   if (a.reports['review-summary.md'] !== b.reports['review-summary.md']) return false
   return true
 }
@@ -823,7 +842,8 @@ function cmdApprove(argv) {
     const updatedSummary = updateSummarySignature(mirror, approver)
     const receipt = reviewReceipt(updatedSummary)
     const previous = baseState.approval
-    const changed = previous && changedPlanning({ planning: previous.planningHashes, taskContent: previous.taskContentHash }, lockSnap).length > 0
+    const changed = previous && (previous.reviewReceipt !== receipt && Boolean(lockSnap.previous) ||
+      changedPlanning({ planning: previous.planningHashes, taskContent: previous.taskContentHash }, lockSnap).length > 0)
     const approvalHistory = changed ? [...(baseState.approvalHistory ?? []), previous] : baseState.approvalHistory
     const approvedAt = new Date().toISOString()
     const commit = prepareOpsxState(changeRoot, {
@@ -837,6 +857,7 @@ function cmdApprove(argv) {
         approver,
         approvedAt,
         method: 'tty',
+        ...(lockSnap.previous && { previous: lockSnap.previous }),
         planningHashes: lockSnap.planning,
         taskContentHash: lockSnap.taskContent,
         ...(receipt && { reviewReceipt: receipt }),
@@ -891,8 +912,14 @@ function recordPlanningDiff(changeRoot, state, before, files, flags, baseline) {
       if (landingProof.taskContent !== before.taskContent) throw new OpsxError('核对具名修复时任务内容已变化', EXIT.BLOCKED)
       linkage = { condition: id, basis: source }
     }
-  } else if (id || source || flags['--tasks-before']) {
-    throw new OpsxError('--condition、--basis 和 --tasks-before 只用于条件落点', EXIT.BLOCKED)
+  } else if (id || flags['--tasks-before']) {
+    throw new OpsxError('--condition 和 --tasks-before 只用于条件落点', EXIT.BLOCKED)
+  } else if (source !== undefined) {
+    if (!['wording', 'scope-narrowing'].includes(tier) || !files.includes('design.md') ||
+        !/^用户选择：\S/.test(source) || /[|\r\n]/.test(source)) {
+      throw new OpsxError('运行假设依据须为设计措辞或收窄的单行用户选择', EXIT.BLOCKED)
+    }
+    linkage = { basis: source }
   }
   return withLock(changeRoot, () => {
     const current = capturePlanningSnapshot(changeRoot)
@@ -1038,6 +1065,11 @@ function listChangedWorktreeFiles(repoRoot) {
  * 跑测前取 preFingerprint（不持锁）→ 执行测试校验退出码 0 → 跑测后核对 postFingerprint === preFingerprint
  * → 落盘阶段持 .review-write.lock 严格按 evidence/slice-<id>.md → .opsx/state.json → tasks.md 顺序原子替换。
  */
+function requireAdmission(root) {
+  const check = reviewWrite('verify-approval', root)
+  if (!check.ok) throw new OpsxError(check.reason, EXIT.BLOCKED)
+}
+
 function cmdSliceDone(argv) {
   const { positionals, flags } = parseArgs(argv, new Set(['--cmd', '--repo']))
   if (positionals.length !== 2 || !flags['--cmd'] || !flags['--cmd'].trim()) {
@@ -1051,6 +1083,7 @@ function cmdSliceDone(argv) {
 
   // 校验 state.json 合法性与切片存在性。
   readState(changeRoot)
+  requireAdmission(changeRoot)
   const tasksPath = path.join(changeRoot, 'tasks.md')
   if (!existsSync(tasksPath)) {
     throw new OpsxError(`缺少 tasks.md：${tasksPath}`, EXIT.ERROR)
@@ -1109,6 +1142,7 @@ ${changedFiles.map(file => `- ${file}`).join('\n')}
 
   // 落盘阶段持有 .review-write.lock，严格按 evidence → state.json → tasks.md 顺序原子替换。
   withLock(changeRoot, () => {
+    requireAdmission(changeRoot)
     const evDir = path.join(changeRoot, 'evidence')
     if (existsSync(evDir)) {
       const st = lstatSync(evDir)
@@ -1128,21 +1162,12 @@ ${changedFiles.map(file => `- ${file}`).join('\n')}
     }
     const updatedTasks = lines.join('\n')
 
-    const baseState = readState(changeRoot) ?? {
-      schemaVersion: 1,
-      changeName,
-      taskId: null,
-      tier: null,
-      planningHashes: {},
-      taskContentHash: null,
-      approval: null,
-      slices: {},
-    }
+    const baseState = readState(changeRoot)
     const nextSlices = {
-      ...(baseState.slices && typeof baseState.slices === 'object' ? baseState.slices : {}),
+      ...(baseState?.slices && typeof baseState.slices === 'object' ? baseState.slices : {}),
       [sliceId]: { fingerprint: postFingerprint, exitCode: 0, command: cmd, recordedAt },
     }
-    writeStateUnlocked(changeRoot, { ...baseState, slices: nextSlices })
+    if (baseState) writeStateUnlocked(changeRoot, { ...baseState, slices: nextSlices })
     atomicWriteFile(tasksPath, updatedTasks)
   })
 
@@ -1196,6 +1221,7 @@ function cmdFinish(argv) {
   const repoRoot = resolveRepoRoot(flags['--repo'])
   const changeRoot = resolveActiveChangeRoot(repoRoot, changeName)
 
+  requireAdmission(changeRoot)
   // 1. 核对实现阶段归档门禁（双轴评审、切片新鲜证据、verify 报告）。
   const gateRes = spawnSync(process.execPath, [GATE_BIN, 'archive', changeRoot, '--repo', repoRoot], {
     cwd: repoRoot,
@@ -1370,37 +1396,14 @@ function cmdCiCheck(argv) {
 
   const issues = []
   const checked = []
-  for (const name of touchedActive) {
-    const dir = path.join(repoRoot, 'openspec', 'changes', name)
-    if (!existsSync(dir)) continue
-    const metaPath = path.join(dir, '.openspec.yaml')
-    const hasManaged = existsSync(path.join(dir, '.opsx/state.json')) ||
-      (existsSync(metaPath) && /^opsx_managed:[ \t]*true[ \t]*$/m.test(readFileSync(metaPath, 'utf8')))
-    if (!hasManaged) continue
-    checked.push(`active:${name}`)
-    const res = spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'verify-approval', dir], { encoding: 'utf8', env: CLI_ENV })
-    if (res.status !== 0) {
-      let reason = (res.stderr || res.stdout || '').trim()
-      try { reason = JSON.parse(res.stdout).reason || reason } catch { /* 保留原文 */ }
-      issues.push(`active:${name}: ${reason}`)
-    }
-  }
-
-  for (const name of touchedArchived) {
-    const dir = path.join(repoRoot, 'openspec', 'changes', 'archive', name)
-    if (!existsSync(dir)) continue
-    const state = readState(dir)
-    const metaPath = path.join(dir, '.openspec.yaml')
-    const managedFlag = existsSync(metaPath) && /^opsx_managed:[ \t]*true[ \t]*$/m.test(readFileSync(metaPath, 'utf8'))
-    if (!state && !managedFlag) continue
-    checked.push(`archive:${name}`)
-    if (managedFlag && !state) {
-      issues.push(`archive:${name}: 受管归档变更缺少 .opsx/state.json`)
-      continue
-    }
-    const sumPath = path.join(dir, 'review-summary.md')
-    if (existsSync(sumPath) && (!state?.approval || state.approval.method !== 'tty' || !state.approval.approver)) {
-      issues.push(`archive:${name}: .opsx/state.json 缺少有效的终端签署记录`)
+  for (const [kind, names] of [['active', touchedActive], ['archive', touchedArchived]]) {
+    for (const name of names) {
+      const dir = path.join(repoRoot, 'openspec', 'changes', kind === 'archive' ? 'archive' : '', name)
+      if (!existsSync(dir)) continue
+      const decision = preReview(dir)
+      if (kind === 'archive' && decision.decision === 'legacy' && !decision.managed) continue
+      checked.push(`${kind}:${name}`)
+      try { requireAdmission(dir) } catch (error) { issues.push(`${kind}:${name}: ${error.message}`) }
     }
   }
 

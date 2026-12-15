@@ -51,7 +51,7 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
    - If they only said "update" / "make this coherent", treat it as a coherence review: read the existing artifacts and check them against each other for contradictions, gaps, and duplication.
 
 4. **Read and reconcile**
-   - Read the artifact(s) the request touches and the change's other existing artifacts.
+   - 写入前通读现有规划，按 `../openspec-explore/shared/first-principles.md` 双向核对规则、场景、机制必要性与验收任务，免审也须补齐阻断缺口。
    - Apply the requested edit. Then check every other existing artifact against it - in ANY direction: an edit to a later artifact may require revising an earlier one, not only the other way around. Build order is a useful reading order, not a constraint on which artifacts may be revised.
    - Note everything that is now inconsistent, missing, or contradictory.
    - When the revised artifact is `proposal.md` or `design.md`, keep the repository-mandated blocks intact and compliant: proposal 的「第一性原理分析」区块、design 的「候选方案交叉验证矩阵」（分级判据见 `cross-validation.md`：L2/L3 至少 2 个候选，L0/L1 允许单一方案 + 不选其他方案的理由）与（L2/L3）「测试 Seam 决策」区块。规则见 `../openspec-explore/shared/first-principles.md`、`cross-validation.md`、`seam-decisions.md`。若某次修改会让这些区块缺失或不满足判据，等于把变更退回 Phase 1/2，必须向用户说明后再改，不得静默放行。
@@ -85,6 +85,8 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
 
    **定稿前修复 Blocker**：修改设计前按 `../openspec-technical-review/shared/gate-policy.md` 第 5 节「定稿前闭环 Blocker 的减法对比」处理。
 
+   **已有免审依据失效**：更新前先确认允许记录差异。用 `review-write.mjs publish` 传入原 `expected` 快照、`previous` 和仅含 `proposal.md` 的 `planning`。先写已知差异、脱敏出处、版本及待查范围，确认 `pre-review` 为 `invalid` 再暂停。失败或交错时重读，不覆盖新版本、不重复追加；未写入不能声称已阻止其他入口。恢复先补查，不能只换哈希。
+
    **旧变更受保护的规划登记**：与汇总登记同批写入的规划先准备候选；用户确认后通过 `../openspec-technical-review/scripts/review-write.mjs` 的 `publish` 一次完成，不直接修改文件。按技术评审 `gate-policy.md` 第 4 节复核版本、先阻断，再替换规划与汇总。
 
    **受管变更**：按 `../openspec-technical-review/shared/artifact-publication.md` 用 `opsx diff-check` 登记定稿后的规划修改，方案变更先重审，负责人运行 `opsx approve`。
@@ -96,6 +98,8 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
    **STE 检查（本仓自加，非上游原文）** —— 修改产物后运行 `node <STE> check <changeRoot>`（`<STE>` = `../openspec-ste/scripts/ste-lint.mjs`，相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-ste/scripts/ste-lint.mjs`），按 `../openspec-ste/shared/gate-check.md` 的「Update」列处理结果；找不到脚本时在输出中写明「STE 检查已跳过：未找到 openspec-ste（<原因>）」，不得静默跳过。
 
    **变更模型检查（本仓自加，非上游原文）** —— STE 检查之后（没有写入修改时不运行）运行 `node <CM> check <changeRoot>`（`<CM>` = `../openspec-change-overview/scripts/change-model.mjs`，相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/scripts/change-model.mjs`）。`design.md` 同时缺少 `change-model` 代码块和「可视化判定」小节时，检查直接返回 `0`。任一项存在时执行适用的检查。退出码按 `../openspec-ste/shared/gate-check.md` 的「Update」列处理，与 STE 检查相同；阻断项的修正与其他修改一样经用户确认后写入，重跑到退出码 `0`；修正方式见 `../openspec-change-overview/shared/change-model.md`「6 项检查」。找不到脚本时在输出中写明「变更模型检查已跳过：未找到 openspec-change-overview（<原因>）」，不得静默跳过。
+
+   **重新判定**：实质变化按 `../openspec-technical-review/shared/gate-levels.md` 核对事实后用 `opsx check-plan <change> --pre-review` 重提 `overview.md` 分级行，受管时最后提交 `.opsx/state.json`。已有汇总不得改走免审；仅收窄至零新增角色时沿用原必评记录核对剩余条件，仍需批准。
 
 6. **Point to the next step (guidance only - NEVER act on it)**
    - Artifacts still missing -> suggest `/opsx:propose` to create them.

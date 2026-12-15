@@ -588,11 +588,26 @@ test('按新规则创建的变更缺少双轴评审产物时拒绝归档', t => 
   assert.ok(result.json().blockers.some(item => item.includes('review/standards.md')))
 })
 
+test('SPEC-09 旧必评缺汇总拦截归档，已开工旧 MVP、L0 和未分级历史记录仍按旧规则', t => {
+  for (const tier of ['L0', 'L1', 'L2', 'L3', 'MVP', null]) {
+    const f = fixture(t)
+    flatTasks(f)
+    if (tier) f.write('openspec/changes/demo/overview.md', `> 分级：${tier}`)
+    const needsReview = ['L1', 'L2', 'L3'].includes(tier)
+    const facts = factsOf(f)
+    assert.equal(facts.preReview.needsReview, needsReview)
+    for (const archive of [facts.archive, f.run('archive', f.changeRoot).json()]) {
+      assert.equal(archive.blockers.some(item => item.startsWith('编码前评审')), needsReview, tier)
+    }
+  }
+})
+
 test('分级为 L1 的变更缺少双轴评审产物时不阻断归档（L1 只推荐）', t => {
   const f = fixture(t)
   completedChange(f)
   f.write('openspec/changes/demo/overview.md',
     '> 分级：L1 轻量 ｜ 判定人：用户 ｜ 日期：2026-10-14 ｜ 依据：单表单字段改动\n')
+  f.write('openspec/changes/demo/review-summary.md', 'Gate-Verdict: READY_FOR_HUMAN_APPROVAL\nTechnical Review Approved: owner\n')
   const result = f.run('archive', f.changeRoot)
   assert.equal(result.code, 0, result.out)
   const report = result.json()
@@ -670,6 +685,7 @@ test('平铺任务清单的 L0、L1 与没有分级行的变更不要求双轴�
     const f = fixture(t)
     flatTasks(f)
     if (line) f.write('openspec/changes/demo/overview.md', line)
+    if (name === 'L1') f.write('openspec/changes/demo/review-summary.md', 'Gate-Verdict: READY_FOR_HUMAN_APPROVAL\nTechnical Review Approved: owner\n')
     const result = f.run('archive', f.changeRoot)
     assert.equal(result.code, 0, `${name}: ${result.out}`)
     const report = result.json()
@@ -2160,6 +2176,59 @@ test('变更终点：区块无效时 evidence 不读取区块，退出码与切�
 // ---------------------------------------------------------------------------
 
 /** 运行 facts 并解析 JSON；退出码不是 0 时直接失败，并写出 stderr。 */
+test('pre-review：同版分级和任务进度不混淆 MVP 与 L1', t => {
+  const f = fixture(t)
+  const write = (name, text) => f.write(`openspec/changes/demo/${name}`, text)
+  const read = () => f.run('pre-review', f.changeRoot).json()
+  write('proposal.md', '## What Changes\n评审依据版本：1')
+  write('design.md', '# 决策')
+  write('tasks.md', '# 范围\n- [ ] 1.1 查询')
+  write('specs/query/spec.md', '只恢复筛选')
+  const first = read()
+  assert.equal(first.decision, 'invalid')
+  assert.equal(first.previous, null)
+  assert.match(first.planningHash, /^[a-f0-9]{64}$/)
+  const line = `> 分级：L1 ｜ 规则版本：1 ｜ 方案：MVP ｜ 编码前：免审 ｜ 业务复核：否 ｜ 专项：无 ｜ 信号：无 ｜ 判定人：测试 ｜ 日期：2026-12-15 ｜ 依据：查询筛选，不改权限与分页 ｜ 规划：${first.planningHash}`
+  write('overview.md', line)
+  const valid = read()
+  assert.equal(valid.decision, 'exempt')
+  assert.equal(valid.managed, false)
+  write('tasks.md', '# 范围\n- [x] 1.1 查询')
+  const facts = factsOf(f)
+  assert.deepEqual(facts.preReview, valid)
+  assert.equal(facts.tier, 'L1')
+  assert.equal(facts.archive.review.applicable, true)
+  for (const bad of [line + '\n' + line, line.replace('方案：MVP', '方案：MVP ｜ 方案：MVP'), line.replace('判定人：测试 ｜ ', ''), line.replace('信号：无', '信号：security')]) {
+    write('overview.md', bad)
+    assert.equal(read().decision, 'invalid', bad)
+  }
+  write('overview.md', line)
+  write('specs/new/spec.md', '新规则')
+  assert.equal(read().decision, 'invalid')
+  rmSync(join(f.changeRoot, 'specs/new'), { recursive: true })
+  assert.deepEqual(read(), valid)
+  write('tasks.md', '# 范围\n- [x] 1.1 修改查询')
+  assert.equal(read().decision, 'invalid')
+})
+
+test('pre-review：受管标记、状态损坏和未提交的报告不能退回兼容分支', t => {
+  const f = fixture(t)
+  const write = (name, text) => f.write(`openspec/changes/demo/${name}`, text)
+  const read = () => f.run('pre-review', f.changeRoot).json()
+  write('overview.md', '> 分级：方案类型 MVP；升级信号：无')
+  assert.equal(read().needsReview, true)
+  write('tasks.md', '- [x] 1.1 已完成')
+  assert.equal(read().needsReview, false)
+  write('.openspec.yaml', 'opsx_managed: true')
+  assert.equal(read().decision, 'invalid')
+  write('.opsx/state.json', '{')
+  assert.equal(factsOf(f).preReview.decision, 'invalid')
+  write('.opsx/state.json', '{"schemaVersion":1}')
+  write('review-summary.md', 'Gate-Verdict: READY_FOR_HUMAN_APPROVAL\nTechnical Review Approved: owner')
+  assert.equal(read().decision, 'legacy')
+  assert.equal(factsOf(f).technicalReview.approval, 'blank')
+})
+
 const factsOf = f => {
   const result = f.run('facts', f.changeRoot)
   assert.equal(result.code, 0, result.err)
@@ -2197,7 +2266,7 @@ test('facts：存在阻断项时退出码 0，archive 与 archive 子命令的�
   assert.equal(result.code, 0, result.err)
   const facts = result.json()
   assert.deepEqual(Object.keys(facts).sort(),
-    ['archive', 'change', 'changeDirectory', 'changeState', 'changeStateVersion', 'command', 'currentFingerprint', 'openQuestions', 'technicalReview', 'tier', 'verification'])
+    ['archive', 'change', 'changeDirectory', 'changeState', 'changeStateVersion', 'command', 'currentFingerprint', 'openQuestions', 'preReview', 'technicalReview', 'tier', 'verification'])
   assert.equal(facts.command, 'facts')
   assert.equal(facts.change, 'demo')
   assert.equal(facts.currentFingerprint, fingerprintOf(f))
@@ -2446,7 +2515,7 @@ test('facts：变更目录不存在、缺少变更目录或参数不支持时退
 test('facts：Gate-Verdict: BLOCKED 时 gateVerdict 为 BLOCKED', t => {
   const f = fixture(t)
   writeSummary(f, 'Gate-Level: L2', '- Gate-Verdict: `BLOCKED`', 'Technical Review Approved: tigger 2026-10-30')
-  assert.deepEqual(factsOf(f).technicalReview, { exists: true, gateVerdict: 'BLOCKED', approval: 'signed' })
+  assert.deepEqual(factsOf(f).technicalReview, { pendingRoles: [], exists: true, gateVerdict: 'BLOCKED', approval: 'signed' })
 })
 
 test('facts：裁决值取最后一个 Gate-Verdict: 之后第一个由 ASCII 字母与下划线组成的词，没有这样的词时为 null', t => {
@@ -2468,7 +2537,7 @@ test('facts：裁决值取最后一个 Gate-Verdict: 之后第一个由 ASCII �
 test('facts：签字行是下划线占位后补说明时 approval 为 blank', t => {
   const f = fixture(t)
   writeSummary(f, 'Gate-Verdict: READY_FOR_HUMAN_APPROVAL', 'Technical Review Approved: __________ （签字 / 日期）')
-  assert.deepEqual(factsOf(f).technicalReview, { exists: true, gateVerdict: 'READY_FOR_HUMAN_APPROVAL', approval: 'blank' })
+  assert.deepEqual(factsOf(f).technicalReview, { pendingRoles: [], exists: true, gateVerdict: 'READY_FOR_HUMAN_APPROVAL', approval: 'blank' })
 })
 
 test('facts：签字行写了批准人时 approval 为 signed', t => {
@@ -2479,9 +2548,9 @@ test('facts：签字行写了批准人时 approval 为 signed', t => {
 
 test('facts：没有 Gate-Verdict 行的旧版汇总 gateVerdict 为 null；没有汇总时 exists 为 false、approval 为 missing', t => {
   const f = fixture(t)
-  assert.deepEqual(factsOf(f).technicalReview, { exists: false, gateVerdict: null, approval: 'missing' })
+  assert.deepEqual(factsOf(f).technicalReview, { pendingRoles: [], exists: false, gateVerdict: null, approval: 'missing' })
   writeSummary(f, '## 4. 门禁裁决', '', '- 裁决：READY_FOR_HUMAN_APPROVAL', '', 'Technical Review Approved: tigger 2026-10-30')
-  assert.deepEqual(factsOf(f).technicalReview, { exists: true, gateVerdict: null, approval: 'signed' })
+  assert.deepEqual(factsOf(f).technicalReview, { pendingRoles: [], exists: true, gateVerdict: null, approval: 'signed' })
 })
 
 test('facts：verify 报告的指纹等于当前指纹时 current 为 true', t => {

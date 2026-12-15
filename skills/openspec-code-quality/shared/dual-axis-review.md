@@ -153,9 +153,8 @@ Spec Fidelity 的每条 finding 在「建议修复」列开头写 `[分类 <动�
 - 两轴并行，墙钟接近较慢的一轴。重跑时对上轮 Blocker 逐条核实，要指到具体行确认已落地，只看提交说明不算闭环（规则同 `closed-loop-verification.md`）。
 ## 适用范围与兼容
 
-- 分级沿用 `../../openspec-technical-review/shared/gate-levels.md`：**L2/L3 必须**；**L0/L1 推荐**，未生成不阻断归档。等级取变更目录 `overview.md` 的分级行；读不到等级时按保守口径要求（等同 L2/L3）。
-- **MVP 且未命中升级信号仍要跑两轴**（L0/L1 的放宽不覆盖它）：这类变更已跳过编码前技术评审，双轴评审是它唯一的代码侧评审（理由见 `gate-levels.md`「方案类型维度」）。
-- **启用判据**（校验脚本据此判定）：`review/` 下存在任一双轴产物，或 `overview.md` 分级行为 MVP、L2、L3（与任务清单是否按切片组织无关），或没有可读的分级行而 `tasks.md` 任一切片声明了 `Evidence:` 引用（按新规则创建的变更）即视为启用（口径见 `../../openspec-technical-review/shared/implementation-gate-check.md`「适用范围与不追溯」）；启用后三份文件缺一不可 —— L0/L1 一旦创建了任一双轴产物，也必须按本规则完整产出，不接受半套报告。
+- 依 `../../openspec-technical-review/shared/gate-levels.md` 核对方案与等级。MVP 即使是 L1 免审仍须双轴评审，L2/L3 同样必需。其余 L0/L1 推荐。读取原始场景、保留行为和业务复核条件，在规格轴的覆盖矩阵逐条核对，不增加第三轴。受管用 `state.planningUpdates` 核对规划登记，非受管读汇总登记表。
+- **启用判据**（校验脚本据此判定）：`review/` 下存在任一双轴产物，或 方案为 MVP 或分级为 L2、L3（与任务清单是否按切片组织无关），或没有可读的分级行而 `tasks.md` 任一切片声明了 `Evidence:` 引用（按新规则创建的变更）即视为启用（口径见 `../../openspec-technical-review/shared/implementation-gate-check.md`「适用范围与不追溯」）；启用后三份文件缺一不可 —— L0/L1 一旦创建了任一双轴产物，也必须按本规则完整产出，不接受半套报告。
 - **不追溯历史变更**：本规则之前产出的 `review/code-quality.md` 继续按原规则被 `/opsx:archive` 识别，不要求补跑双轴。
 ## 产物的 git 归属
 

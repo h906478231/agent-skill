@@ -14,7 +14,7 @@ metadata:
 
 **统一 CLI 入口（本仓自加）**。按 change 名称或当前上下文选择；有多个候选时运行 `openspec list --json`。注册规划库按 `openspec store list --json` 选库，规划命令沿用 `--store <id>`。
 1. 用 `openspec status --change "<name>" --json` 和 `openspec instructions apply --change "<name>" --json` 读取实现边界、全部 contextFiles（含 `proposal.md` 等）、任务数与动态指令。规划缺失时停止，任务全完成时进入质量评审。
-2. **技术评审门禁校验（BLOCKING）**。按 `../openspec-technical-review/shared/apply-gate-check.md` 保存原始快照、核对 `review-summary.md` 的签字、登记与条件，并在首次写入前调用 `review-write.mjs admit`。受管变更需签字时提示终端运行 `opsx approve <变更名>`。
+2. **技术评审门禁校验（BLOCKING）**。按 `../openspec-technical-review/shared/apply-gate-check.md` 保存原始快照、读取 `pre-review`，复查 `overview.md`、受管时的 `.opsx/state.json` 与按需生成的 `review/business.md`，无汇总不代表免审；按需核对 `review-summary.md` 的签字、登记与条件，并在首次写入前调用 `review-write.mjs admit`。受管变更需签字时提示终端运行 `opsx approve <变更名>`。
 3. **STE 检查（BLOCKING，本仓自加）**和**变更模型检查（BLOCKING，本仓自加）**。分别运行 `ste-lint.mjs check <changeRoot>` 与 `change-model.mjs check <changeRoot>`，按 `../openspec-ste/shared/gate-check.md` 的 Apply 列处理。缺少脚本时说明原因。`design.md` 同时缺少 `change-model` 代码块和「可视化判定」小节时，检查直接返回 `0`。任一项存在时执行适用的检查。
 4. **基线任务数（本仓自加）**。首次实施在一级标题下一行记录 `基线任务数：N（YYYY-MM-DD 首次 apply）`。有 MVP 锁时先估算全部未勾选任务，加上累计修改，对比上限与写入估算行用同一合计值，再逐任务核对累计文件、行数与保留行为，规则见 `../openspec-explore/shared/mvp-lock.md`。超界、未写入规划的建议、新写法缺本仓先例时停下确认。
 5. **TDD 实施纪律**与**切片新鲜证据（本仓自加）**。按 `shared/tdd-discipline.md` 用已声明 Seam 逐行为执行红绿测试。任务完成前执行关联测试和静态检查，按 `shared/slice-evidence.md` 先留新鲜证据再勾选。受管变更可用 `opsx slice-done <变更名> <切片编号> --cmd <命令>` 验证后写证据并勾选。任务未验收前保持未勾选。

@@ -34,7 +34,7 @@
 
 - `missing` when the file does not exist or has no signature line;
 - `blank` when the value after the last `Technical Review Approved:` of the signature line and before `签署人`, without white space, is empty, has only underscores (`_` or the full-width `＿`), starts with `__` or `＿＿`, or contains `<签名>` or `＜签名＞`;
-- `signed` in all other cases.
+- `signed` in all other cases for unmanaged changes. For managed changes a non-placeholder line SHALL yield `signed` only if the shared `verify-approval` check confirms the current approval; otherwise it SHALL yield `blank`. The missing and placeholder rules above still apply. An exemption is not a signature.
 
 White space in these rules SHALL be the white space of the JavaScript `\s` class: ASCII white space and the non-ASCII characters in `UNICODE_SPACES` of the shared samples `scripts/lib/review-approval-samples.mjs` (for example U+3000 and U+00A0). These rules SHALL give the same result as `skills/openspec-technical-review/hooks/check-review-approval.sh` for each verdict line, each signature line and each summary sample in the shared samples, when the hook runs in the C locale and in a UTF-8 locale.
 
@@ -91,6 +91,10 @@ White space in these rules SHALL be the white space of the JavaScript `\s` class
 #### Scenario: Legacy summary without a verdict line
 - **WHEN** `review-summary.md` exists and has no `Gate-Verdict` line
 - **THEN** `technicalReview.exists` is `true` and `technicalReview.gateVerdict` is `null`
+
+#### Scenario: 受管签字行存在但批准已失效
+- **WHEN** 受管变更签字后改了规划正文，仅完成措辞登记，签字行仍有旧值
+- **THEN** `technicalReview.approval` 为 `blank`，不能仅根据文本输出 `signed`
 
 ### Requirement: The facts command SHALL compare the fingerprint of the verify report with the fingerprint that verify writes
 
@@ -198,3 +202,42 @@ White space in these rules SHALL be the white space of the JavaScript `\s` class
 #### Scenario: 暂缓不改变归档阻断
 - **WHEN** 变更状态为 `paused`，verify 结论为 `FAIL`
 - **THEN** 归档检查仍报告 verify 结论的阻断
+
+### Requirement: 只读输出编码前的评审判定
+
+`implementation-gate.mjs facts` SHALL 输出 `preReview`。`decision` 取 `required`、`exempt`、`invalid` 或 `legacy`。`reason` 说明原因。`business` 为是否纳入业务复核，`roles` 为技术专项集合，`solution` 为方案类型。判定不可核对时未知字段用 `null`。`technicalReview` 保留现有报告、裁决与签字事实。新行的 `tier` 只读 L 等级，旧行仍按原规则读取。双轴判定另读方案类型。分级、报告与规划矛盾时不得输出 `exempt`。本命令不写文件，不判断业务含义。
+
+`pre-review <changeRoot>` SHALL 只读返回与 `facts.preReview` 相同的判定。两者对完整规划都返回 `planningHash`，不以已有判定为前提。哈希覆盖提案、设计、全部规格的路径与内容、排除进度的任务正文。无法核对规划时写 `null`，不可签发免审。
+
+两种读取方式 SHALL 返回 `previous`（原分级行与受管判定字段的摘要，首次无记录为 `null`）与 `managed`（存在状态或受管标记）。按 `planningVersion` 计算规划版本。受管新判定还须核对 `state.tier`、`state.preReview` 的规则版本、规划版本和分级行摘要。缺少受管状态、新判定不完整、发布中断或汇总声称通过却缺应有报告时，SHALL 返回 `invalid` 及原因。历史受管记录仍按受管规则核对批准。
+
+合法业务阻断保持 `required` 和 `BLOCKED`。`technicalReview.pendingRoles` SHALL 列出待执行专项，无待执行项时为 `[]`。`preReview.needsReview` 说明已发布后是否仍须重审，按登记、角色和版本判断。批准失效本身不要求重审，不能更改免审判定或生成签字。
+
+#### Scenario: 状态和分级行冲突
+- **WHEN** 新版受管状态记 L2，但分级行记 L1 免审，或只完成了分级行写入
+- **THEN** 两个只读命令均返回 `invalid`，指出冲突，不自动修复
+
+#### Scenario: 业务已阻断而专项未执行
+- **WHEN** 受管汇总和发布记录均标明业务阻断、安全专项待执行
+- **THEN** 返回 `required`、`BLOCKED` 和 `pendingRoles: ["security"]`，不把待执行当作报告丢失
+
+#### Scenario: 首次写入判定前可取规划版本
+- **WHEN** 新版首次分级，四类规划完整但还没有分级行
+- **THEN** 只读命令返回 `invalid` 和规划哈希，不自行写入免审
+- **AND** 只勾选任务不改变哈希，修改场景会改变哈希
+
+#### Scenario: 同时读出 L1 和 MVP
+- **WHEN** 新分级行首字段为 L1，方案字段为 MVP，免审依据齐全且规划未变
+- **THEN** `tier` 为 `L1`，`preReview.decision` 为 `exempt`，`preReview.solution` 为 `MVP`，双轴仍必需
+
+#### Scenario: 只需业务复核
+- **WHEN** 必评判定只纳入独立业务复核，尚无汇总
+- **THEN** `decision` 为 `required`，`business` 为 `true`，`roles` 为空数组，`technicalReview.exists` 为 `false`
+
+#### Scenario: 免审缺少规划依据
+- **WHEN** 新版判定重复、缺字段、输入不匹配或新版提案缺分级行
+- **THEN** 输出 `invalid` 与原因，不回退到旧版 MVP
+
+#### Scenario: 旧记录不按新字段猜测
+- **WHEN** 无新版标记、无实质规划调整，旧分级行为 `方案类型：MVP`，已有勾选任务
+- **THEN** `tier` 仍为 `MVP`，`decision` 为 `legacy`，保留双轴必需与旧进度分支

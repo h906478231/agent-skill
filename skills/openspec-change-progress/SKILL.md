@@ -46,7 +46,7 @@ node <PROGRESS> [--json] [--gate <path>]   # 在项目目录中运行
 
 | 字段 | 读法 |
 |---|---|
-| `change`、`tier` | 变更名与分级（`L0`–`L3`、`MVP`、`null`）。`null` 表示 `overview.md` 没有可读的分级行 |
+| `change`、`tier` | 变更名与分级（`L0`–`L3`、`MVP`、`null`）。新版按 `facts.preReview` 区分 L 等级与方案，旧 MVP 保留原值。R2 在缺判定、过期、待重审及必评缺汇总时停止；免审不能代签，R5 区分受管批准与手写签字 |
 | `summary` | 做什么：`proposal.md` 中 `> 一句话：` 之后的文字；没有这一行时取 `## What Changes` 的第一个列表项。超过 30 字时截断并以「…」结尾；读不到时为 `null`，表格显示「—」。只用于显示，不参与推导 |
 | `stage`、`rule` | 推导出的阶段与命中的规则编号（`R1`–`R12`；`R12` 排在 `R9` 之前：旧变更没有 verify 报告时阶段为 archive）。要知道为什么是这个阶段，读 `RULES` 中该编号的注释 |
 | `tasks` | `{ done, total }`，与 `openspec list` 的勾选数相同 |

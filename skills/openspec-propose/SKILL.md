@@ -113,11 +113,11 @@ When ready to implement, run /opsx:apply（本仓自加：先按下文 Output �
 
 **Output**
 
-报告变更、各产物及下一步。**门禁提示（本仓自加）**按 `../openspec-technical-review/shared/gate-levels.md` 判断等级和升级信号。L1–L3 或命中信号的 MVP 先评审和签字。**写入分级行（本仓自加）**。L0 或豁免的 MVP 把分级与原因写入 `overview.md` 并继续 apply，已有有效分级保持原样。
+报告变更、产物与下一步。按 `../openspec-technical-review/shared/gate-levels.md` 在 What Changes 下写 `评审依据版本：1`，核实事实后用 `opsx check-plan <change> --pre-review` 提交唯一分级行，复查 `overview.md` 和受管时的 `.opsx/state.json`。明确免审才继续 apply；必评先 review 和签字。无判定不推荐开工。
 
 **Artifact Creation Guidelines**
 
-按 schema 指令和依赖产物写作。核对需求、设计与测试的对应关系。任务按 `shared/task-slicing.md` 切片。
+直接提案与 ff 在首次分级前按 `../openspec-explore/shared/first-principles.md` 双向核对规则、场景、机制必要性与验收任务，免审也须补齐阻断缺口。按 schema 指令和依赖产物写作。任务按 `shared/task-slicing.md` 切片。
 
 **Guardrails**
 - Create ALL artifacts needed for implementation (as defined by schema's `apply.requires`)

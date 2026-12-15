@@ -118,7 +118,7 @@ Archive a completed change in the experimental workflow.
 前置校验开始前保存 `review-write.mjs snapshot` 供最后复核使用。移动目录之前必须检查下列项，任一不通过时**拒绝归档**（不是告警后继续）：
 
 - **任务扫描**（在第 4 步询问之前执行，也在其他各项之前，只列出，不阻断归档）：在变更的 `tasks.md` 中运行 `grep -n '归档前' <changeRoot>/tasks.md | grep -v '归档前置'` 与 `grep -nE '未运行|没有运行' <changeRoot>/tasks.md`。有结果时，在本次归档的第一个询问（旧变更的「验证已通过」确认，或第 4 步规格同步的选择）的问题文字中，在其他内容之前逐行写出 `tasks.md:<行号>` 与原文（超过 10 行时只写前 10 行并写出总行数），并加选项 `停止归档`；本次归档没有询问时，移动之前单独询问一次，选项为 `继续归档` 与 `停止归档`。用户选 `停止归档` 时不移动；选其他选项时照常归档，归档摘要写出列出的行数与行号。没有结果时不写这一项，询问不变。
-- **技术评审签字**：若 `review-summary.md` 存在，必须有 `Technical Review Approved:` 签字行；缺签字或裁决为 BLOCKED 时拒绝。
+- **技术评审签字**：先核对 `pre-review` 与 `verify-approval`，仅认可有效免审、已核实批准或历史例外。若 `review-summary.md` 存在，必须有 `Technical Review Approved:` 签字行；缺签字或裁决为 BLOCKED 时拒绝。
 - **未闭环 Blocker**：`review-summary.md` 的「已确认风险详细清单」中未闭环 Blocker 必须为 0（闭合判定见 `../openspec-technical-review/shared/closed-loop-verification.md`）。
 - **代码质量评审（历史变更）**：若存在 `review/code-quality.md`，结论不得为「打回」，未闭环 Blocker 必须为 0。
 - **双轴评审与切片证据**：运行 `node <GATE> archive <changeRoot>`（`<GATE>` = `../openspec-technical-review/scripts/implementation-gate.mjs`），退出码非 0 即拒绝归档，并列出 `blockers`（任一轴未闭环 Blocker、MVP 与 L2/L3 缺少或不一致的评审报告、缺失 / 不完整 / 失败 / 过期的切片证据，以及 `verify 报告：` 开头的阻断项：verify 结论为 `FAIL`、`Critical-Count` 大于 0 或字段无法识别）；`notes` 中的不适用理由、待环境补测切片（负责人、补测计划）与 verify 旧报告的说明写入归档摘要，待环境补测不阻断。完整口径见 `../openspec-technical-review/shared/implementation-gate-check.md`「Archive」一节，历史变更不追溯。

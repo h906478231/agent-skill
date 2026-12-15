@@ -1,9 +1,11 @@
 /** 将评审输入的结构化数据转成固定 Markdown 结构，不读取工作区。 */
 import { parseTables, section } from '../verify-report-fields.mjs'
 
-export const TECHNICAL_ROLES = ['architecture', 'concurrency', 'performance', 'database', 'security']
+import { REVIEW_ROLES as TECHNICAL_ROLES } from './pre-review.mjs'
+import { digestText, planningVersion } from './opsx-state.mjs'
+export { TECHNICAL_ROLES }
 export const QUALITY_AXES = ['standards', 'spec-fidelity']
-const ROLE_PREFIX = { architecture: 'ARCH', concurrency: 'CONC', performance: 'PERF', database: 'DB', security: 'SEC', standards: 'STD', 'spec-fidelity': 'SPEC' }
+const ROLE_PREFIX = { business: 'BIZ', architecture: 'ARCH', concurrency: 'CONC', performance: 'PERF', database: 'DB', security: 'SEC', standards: 'STD', 'spec-fidelity': 'SPEC' }
 const SEVERITIES = ['Blocker', 'Major', 'Minor']
 const FINDING_COLUMNS = ['ID', '严重级别', '影响业务功能', '位置', '涉及代码模块', '一句话白话', '触发场景', '不修的后果', '建议修复', '闭环状态']
 const LEDGER_COLUMNS = ['ID', '严重级别', '首次轮次', '状态', '处理轮次', '闭环依据']
@@ -138,9 +140,21 @@ export function qualityHistory(body, role, updated, carried = false) {
   return previous
 }
 
+export function businessCoverage(value) {
+  const rows = objectArray(value, 'businessCoverage', Number.MAX_SAFE_INTEGER)
+  requireInput(rows.length, '业务复核必须提供覆盖依据')
+  return rows.map((row, index) => {
+    const required = ['rule', 'scenario', 'basis', 'conclusion']
+    if (row.expectedResult !== undefined || row.designResult !== undefined || row.calculation === true) {
+      required.push('expectedResult', 'designResult')
+    }
+    return required.map(field => checkedText(row[field], `businessCoverage[${index}].${field}`))
+  })
+}
+
 /** 技术评审保留原始台账轮次与处理记录，写入端复核台账变更。 */
 export function renderTechnicalReview(change, input, context) {
-  const { roles, rerun, findings, closures, round, tier, expected, baselineSequence, conditions } = input
+  const { roles, rerun, findings, closures, round, tier, expected, baselineSequence, conditions, pendingRoles = [] } = input
   const { priorRoles, registrations, pending, conditionReady } = context
   const reports = {}
   const dimensionRows = []
@@ -148,7 +162,7 @@ export function renderTechnicalReview(change, input, context) {
   for (const role of roles) {
     const prior = priorRoles[role]
     const updating = rerun.includes(role)
-    requireInput(updating || prior.present, `缺少沿用维度报告：${role}`)
+    requireInput(updating || pendingRoles.includes(role) || prior.present, `缺少沿用维度报告：${role}`)
     const open = updating ? findings.filter(item => item.role === role) : prior.open.map(row => {
       const [id, severity, feature, location, modules, summary, trigger, impact, recommendation] = row
       return { role, id, severity, feature, location, modules, summary, trigger, impact, recommendation,
@@ -156,8 +170,12 @@ export function renderTechnicalReview(change, input, context) {
     })
     all.push(...open)
     const active = open.filter(item => item.goalRelation.startsWith('目标 '))
+    if (pendingRoles.includes(role)) {
+      dimensionRows.push([role, '待执行', ...counts(active), '业务阻断，旧开放问题待复核'])
+      continue
+    }
     const verdict = openBlockers(active).length ? '打回' : conditions.some(item => item.role === role) || active.some(item => item.severity === 'Major') ? '有条件通过' : '通过'
-    dimensionRows.push([`[${role}](review/${role}.md)`, verdict, ...counts(active), updating ? '本轮重跑' : '沿用上轮'])
+    dimensionRows.push([`[${role}](review/${role}.md)`, verdict, ...counts(active), updating ? '本轮重跑' : input.previous ? `沿用上轮：${checkedText(input.reuseBasis?.[role], '沿用依据')}` : '沿用上轮'])
     if (!updating) continue
     const processed = closures.filter(item => item.role === role)
     const closed = prior.ledger.filter(row => row[3] !== 'open' && !open.some(item => item.id === row[0]))
@@ -185,6 +203,8 @@ export function renderTechnicalReview(change, input, context) {
     const ledger = open.filter(item => item.severity !== 'Minor').map(item => [item.id, item.severity, prior.ledger.find(row => row[0] === item.id)?.[2] ?? round, 'open', '', ''])
     reports[role] = report([
       `# ${role} 技术评审`,
+      role === 'business' ? `## 业务规则覆盖\n\n${table(['规则', '场景', '依据', '结论', '预期结果', '方案结果'],
+        input.businessCoverage.map(row => [...row, ...Array(6 - row.length).fill('')]))}` : '',
       `## Findings\n\n${table(FINDING_COLUMNS, open.map(findingRow))}${prior.retainedRows.length ? `\n${prior.retainedRows.join('\n')}` : ''}`,
       `## Finding 台账\n\n${table(LEDGER_COLUMNS, [...ledger, ...closed])}`,
       prior.records || records.length ? `## 处理记录\n\n${[prior.records.trim(), ...records].filter(Boolean).join('\n\n')}` : '',
@@ -195,9 +215,17 @@ export function renderTechnicalReview(change, input, context) {
   requireInput(all.length + closures.length <= MAX_FINDINGS, '含沿用维度的 findings 超过 100 条')
   const active = all.filter(item => item.goalRelation.startsWith('目标 '))
   const unlanded = active.some(item => item.severity === 'Major' && !conditions.some(condition => condition.finding === item.id && condition.role === item.role))
-  const verdict = openBlockers(active).length || unlanded || pending || !conditionReady ? 'BLOCKED' : 'READY_FOR_HUMAN_APPROVAL'
+  requireInput(!pendingRoles.length || input.resolving || openBlockers(active).some(f => f.role === 'business'), '待执行专项缺少本轮业务阻断依据')
+  const verdict = pendingRoles.length || openBlockers(active).length || unlanded || pending || !conditionReady ? 'BLOCKED' : 'READY_FOR_HUMAN_APPROVAL'
+  const scope = input.previous && {
+    previous: input.previous, round, tier, solution: input.solution, signals: input.signals, planningHash: planningVersion(expected), roles: [...roles].sort(), rerun, pendingRoles,
+    reports: Object.fromEntries(roles.filter(role => !pendingRoles.includes(role)).map(role => [role, reports[role] ? digestText(reports[role]) : expected.reports[`review/${role}.md`]])),
+  }
   const summary = report([
     `# 技术评审汇总（${change}）`,
+    ...(scope ? [`评审轮次：${round}\n评审依据版本：1\n<!-- opsx-review:${JSON.stringify(scope)} -->`] : []),
+    ...(scope ? [`未选专项依据：见 [overview.md](overview.md) 分级行的「依据」及所引场景（规划 ${scope.planningHash}，判定 ${scope.previous}）。`] : []),
+    ...(roles.includes('business') ? ['业务覆盖：已核对重要规则、场景及依据，见[业务报告](review/business.md)。'] : []),
     `## 各维度结论一览表\n\n${table(['维度', '结论', 'Blocker 数', 'Major 数', 'Minor 数', '本轮状态'], dimensionRows)}`,
     `## 已确认风险详细清单\n\n${table(FINDING_COLUMNS, all.map(findingRow))}`,
     ...(all.length ? [`## 问题卡片\n\n${cards(all)}`] : []),
