@@ -747,6 +747,167 @@ test('验证先固定快照及适用指纹，拒绝发布前变更并保留评�
   assert.deepEqual([read('verification.md'), read('.opsx/state.json')], [report, state])
 })
 
+// fix-v2-mvp-estimates-and-review-locations D2、D3：验证报告按同版规划省略、写不适用或写出 MVP 锁估算对比。
+const MVP_SECTION = '## MVP 锁估算对比'
+function mvpLock({ files = '8 个（含测试文件）', lines = '120 行（新增 + 删除，含测试文件）', eol = '\n' } = {}) {
+  return ['## MVP 锁', '', '- 确认：tigger / 2026-12-14，原话「先做最小方案」（会话）', `- 文件上限：${files}`, `- 行数上限：${lines}`,
+    '- 统计起点：abc1234', '- 保留行为：无', '- 调整记录：无', ''].join(eol)
+}
+function mvpTasks(estimate, { eol = '\n', between = '' } = {}) {
+  const head = ['# Tasks: publish-demo', '基线任务数：1（2026-12-14 首次 apply）']
+  if (between) head.push(between)
+  if (estimate) head.push(estimate)
+  return [...head, '', '- [x] T1.1 测试发布', ''].join(eol)
+}
+const estimateLine = (files, lines) => `写码前估算：文件 ${files} 个，行数 ${lines} 行（2026-12-14 首次 apply）`
+function mvpFixture(repo) {
+  const fixture = publicationFixture(repo)
+  const proposal = fixture.read('proposal.md')
+  const write = (file, body) => writeFileSync(path.join(fixture.root, file), body, 'utf8')
+  const plan = ({ lock = '', tasks = mvpTasks('') } = {}) => { write('proposal.md', `${proposal}\n${lock}`); write('tasks.md', tasks) }
+  const section = () => fixture.read('verification.md').split(MVP_SECTION)[1]?.split('\n## ')[0]
+  const unchanged = () => [fixture.read('verification.md'), fixture.read('.opsx/state.json')]
+  return { ...fixture, write, plan, section, unchanged }
+}
+
+test('验证发布按同版规划省略、写不适用或写出 MVP 锁估算对比', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, read, verifyInput, plan, section, unchanged } = mvpFixture(repo)
+  const context = (...extra) => JSON.parse(execFileSync(process.execPath, [REVIEW_WRITE_BIN, 'publication-context', root, ...extra], { encoding: 'utf8' }))
+  plan({ lock: '正文提到 MVP 锁。\n\n```md\n## MVP 锁\n\n- 文件上限：8 个\n```\n' })
+  const ordinary = context()
+  const { mvp, ...rest } = context('--verify')
+  assert.equal(ordinary.mvp, undefined)
+  assert.deepEqual(rest, ordinary)
+  assert.equal(mvp.present, false)
+  const plain = call('verify-publish', verifyInput({ issues: [] }))
+  assert.equal(plain.status, 0, plain.stderr)
+  assert.ok(!read('verification.md').includes(MVP_SECTION))
+  let before = unchanged()
+  assert.equal(call('verify-publish', verifyInput({ issues: [], mvpActual: { files: 1, lines: 1 } })).status, 1)
+  assert.deepEqual(unchanged(), before)
+
+  const notApplicable = '不适用：`tasks.md` 没有写码前估算行'
+  for (const tasks of [
+    mvpTasks(''),
+    mvpTasks('写码前估算：文件 7 个，行数 82 行'),
+    mvpTasks(estimateLine(7, 82), { between: '' }).replace('首次 apply）\n写码前', '首次 apply）\n\n写码前'),
+    mvpTasks('```text\n写码前估算：文件 7 个，行数 82 行（2026-12-14 首次 apply）\n```'),
+    `${mvpTasks('')}\n${estimateLine(7, 82)}\n`,
+  ]) {
+    plan({ lock: mvpLock(), tasks })
+    const res = call('verify-publish', verifyInput({ issues: [] }))
+    assert.equal(res.status, 0, res.stderr)
+    assert.equal(section().trim(), notApplicable)
+    assert.equal(read('verification.md').split(MVP_SECTION).length, 2)
+    assert.deepEqual(JSON.parse(res.stdout).verdict, 'PASS')
+    assert.match(read('verification.md'), /Verify-Verdict: PASS\n- Critical-Count: 0\n/)
+    before = unchanged()
+    assert.equal(call('verify-publish', verifyInput({ issues: [], mvpActual: { files: 7, lines: 103 } })).status, 1)
+    assert.deepEqual(unchanged(), before)
+  }
+
+  for (const eol of ['\n', '\r\n']) {
+    plan({ lock: mvpLock({ eol }), tasks: mvpTasks(estimateLine(7, 82), { eol }) })
+    before = unchanged()
+    assert.equal(call('verify-publish', verifyInput({ issues: [] })).status, 1)
+    assert.deepEqual(unchanged(), before)
+    const res = call('verify-publish', verifyInput({ issues: [], mvpActual: { files: 7, lines: 103 } }))
+    assert.equal(res.status, 0, res.stderr)
+    assert.equal(JSON.parse(res.stdout).verdict, 'PASS')
+    assert.deepEqual(section().trim().split('\n'), [
+      '- 估算：文件 7 个，行数 82 行', '- 实际：文件 7 个，行数 103 行', '- 差距：文件 0 个，行数 +21 行（+26%）', '- 锁上限：文件 8 个，行数 120 行',
+    ])
+    const report = read('verification.md')
+    assert.ok(report.indexOf(MVP_SECTION) < report.indexOf('## Final Assessment'))
+    assert.match(report, /Verify-Verdict: PASS\n- Critical-Count: 0\n\n- Review-Conditions-SHA256: [0-9a-f]{64}\n$/)
+    assert.ok(!read('.opsx/state.json').includes('估算'))
+  }
+})
+
+test('MVP 锁估算对比的数值边界、拒绝条件、版本变化与重放', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const { root, call, read, write, snapshot, gate, verifyInput, plan, section, unchanged } = mvpFixture(repo)
+  const lines = () => section().trim().split('\n')
+  const publish = (input, status = 0) => {
+    const res = call('verify-publish', verifyInput(input))
+    assert.equal(res.status, status, res.stderr)
+    return res
+  }
+
+  plan({ lock: mvpLock({ files: '8 个', lines: '60 行' }), tasks: mvpTasks(estimateLine(7, 52)) })
+  const failing = publish({ issues: [{ severity: 'CRITICAL', message: '已有失败' }], mvpActual: { files: 6, lines: 39 } })
+  assert.deepEqual(JSON.parse(failing.stdout), { ...JSON.parse(failing.stdout), verdict: 'FAIL', criticalCount: 1 })
+  assert.equal(lines()[2], '- 差距：文件 -1 个，行数 -13 行（-25%）')
+  assert.match(read('verification.md'), /Verify-Verdict: FAIL\n- Critical-Count: 1\n/)
+
+  for (const [limit, expected] of [['+15/−6（不含测试文件）', '21 行'], ['+15/-6', '21 行']]) {
+    plan({ lock: mvpLock({ files: '不限', lines: limit }), tasks: mvpTasks(estimateLine(1, 0)) })
+    publish({ issues: [], mvpActual: { files: 1, lines: 3 } })
+    assert.deepEqual(lines().slice(2), ['- 差距：文件 0 个，行数 +3 行（百分比不适用）', `- 锁上限：文件 不限，行数 ${expected}`])
+  }
+  for (const [estimate, actual, text] of [[40, 39, '-1 行（-3%）'], [1000, 1001, '+1 行（0%）'], [40, 40, '0 行（0%）']]) {
+    plan({ lock: mvpLock(), tasks: mvpTasks(estimateLine(2, estimate)) })
+    publish({ issues: [], mvpActual: { files: 2, lines: actual } })
+    assert.equal(lines()[2], `- 差距：文件 0 个，行数 ${text}`)
+  }
+
+  for (const lock of [
+    `${mvpLock()}\n${mvpLock()}`,
+    mvpLock({ files: '不限', lines: '不限' }),
+    mvpLock({ lines: '约 120 行' }),
+    mvpLock().replace('- 行数上限：120 行（新增 + 删除，含测试文件）\n', '- 行数上限：120 行\n- 行数上限：90 行\n'),
+  ]) {
+    plan({ lock, tasks: mvpTasks(estimateLine(7, 82)) })
+    const res = publish({ issues: [], mvpActual: { files: 7, lines: 103 } })
+    assert.equal(JSON.parse(res.stdout).verdict, 'PASS')
+    assert.deepEqual(lines().slice(2), ['- 差距：文件 0 个，行数 +21 行（+26%）', '- 锁上限：无法确定（锁重复或格式不符）'])
+    assert.ok(!section().includes('约'))
+  }
+
+  plan({ lock: mvpLock(), tasks: mvpTasks(estimateLine(7, 82)) })
+  publish({ issues: [], mvpActual: { files: 7, lines: 103 } })
+  const before = unchanged()
+  for (const mvpActual of [
+    { files: 7 }, { files: -1, lines: 3 }, { files: 1.5, lines: 3 }, { files: '7', lines: 3 },
+    { files: Number.MAX_SAFE_INTEGER + 1, lines: 3 }, { files: 7, lines: 103, estimate: 82 }, null, [7, 103],
+  ]) {
+    publish({ issues: [], mvpActual }, 1)
+    assert.deepEqual(unchanged(), before)
+  }
+
+  const stale = verifyInput({ issues: [], mvpActual: { files: 7, lines: 103 } })
+  const tasks = read('tasks.md')
+  write('tasks.md', tasks.replace('行数 82 行', '行数 83 行'))
+  assert.equal(snapshot().taskContent, stale.expected.taskContent)
+  assert.equal(call('verify-publish', stale).status, 1)
+  write('tasks.md', tasks)
+  const proposal = read('proposal.md')
+  write('proposal.md', proposal.replace('120 行（', '130 行（'))
+  assert.equal(call('verify-publish', stale).status, 1)
+  write('proposal.md', proposal)
+  write('../../../README.md', '实现变化\n')
+  assert.equal(call('verify-publish', stale).status, 1)
+  assert.deepEqual(unchanged(), before)
+
+  const request = verifyInput({ issues: [], mvpActual: { files: 7, lines: 110 } })
+  const fault = { ...repo.env, OPSX_FAULT_INJECT: 'before-state-commit' }
+  assert.equal(call('verify-publish', request, fault).status, 1)
+  assert.equal(read('.opsx/state.json'), before[1])
+  assert.equal(call('verify-publish', { ...request, mvpActual: { files: 7, lines: 111 } }).status, 1)
+  assert.equal(call('verify-publish', request).status, 0)
+  const done = unchanged()
+  assert.equal(call('verify-publish', request).status, 0)
+  assert.deepEqual(unchanged(), done)
+  assert.equal(read('verification.md').split(MVP_SECTION).length, 2)
+  assert.match(read('verification.md'), /\n- Fingerprint: git-tree:[0-9a-f]+\n- Verify-Verdict: PASS\n- Critical-Count: 0\n\n- Review-Conditions-SHA256: [0-9a-f]{64}\n$/)
+  assert.ok(!read('.opsx/state.json').includes('估算'))
+  assert.equal(JSON.parse(gate('facts').stdout).verification.verdict, 'PASS')
+  assert.ok(root)
+})
+
 test('定稿后可在首次批准前登记，并从切片基线区分连续两次代码修改', t => {
   const repo = createTempRepo()
   t.after(repo.cleanup)

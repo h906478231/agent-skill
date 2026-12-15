@@ -93,7 +93,10 @@ function specPaths(root, rel = 'specs') {
     return [path]
   }).sort()
 }
-/** 按评审规则排除首次实施基线及顶层勾选，不处理围栏内的示例。 */
+/**
+ * 按评审规则排除首次实施基线及顶层勾选，不处理围栏内的示例。
+ * 写码前估算行只在格式正确且紧接基线任务数行时排除；错位、格式错误或围栏内的估算文本仍计入任务内容摘要。
+ */
 function normalizedTasks(text) {
   const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? []
   let fence = null
@@ -120,6 +123,70 @@ function normalizedTasks(text) {
   }).join('')
 }
 const taskContent = text => text === null ? null : digest(normalizedTasks(text))
+
+const ESTIMATE_LINE = /^写码前估算：文件 (\d+) 个，行数 (\d+) 行（\d{4}-\d{2}-\d{2} 首次 apply）(?:\r?\n)?$/
+/** 按 normalizedTasks 的同一扫描规则找出被排除的写码前估算行，两处对同一行的判断一致。 */
+function firstApplyEstimate(text) {
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? []
+  let fence = null
+  let heading = false
+  let first = false
+  let afterBaseline = false
+  for (const line of lines) {
+    const followsBaseline = afterBaseline
+    afterBaseline = false
+    const estimate = followsBaseline && ESTIMATE_LINE.exec(line)
+    if (estimate) return { files: Number(estimate[1]), lines: Number(estimate[2]) }
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
+    if (fence) {
+      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = null
+      continue
+    }
+    if (marker) { fence = marker; continue }
+    if (!heading && /^# [^\n]/.test(line)) { heading = true; first = true; continue }
+    if (first && line.trim()) {
+      first = false
+      if (/^基线任务数：\d+（\d{4}-\d{2}-\d{2} 首次 apply）(?:\r?\n)?$/.test(line)) afterBaseline = true
+    }
+  }
+  return null
+}
+
+/** 锁上限只认顶格的两个字段；写法不符、重复或两项都不限时返回 null，由报告写「无法确定」。 */
+function lockLimits(lockLines) {
+  const fields = { files: [], lines: [] }
+  for (const i of unfencedIndices(lockLines)) {
+    const match = /^- (文件上限|行数上限)[:：]\s*(.*)$/.exec(lockLines[i].replace(/\r$/, ''))
+    if (match) fields[match[1] === '文件上限' ? 'files' : 'lines'].push(match[2].trim())
+  }
+  const read = (values, unit) => {
+    if (values.length !== 1) return undefined
+    const [value] = values
+    if (value.startsWith('不限')) return '不限'
+    const plain = new RegExp(`^(\\d+) ${unit}(?:[（(\\s]|$)`).exec(value)
+    const old = unit === '行' && /^\+(\d+)\/[−-](\d+)(?:[（(\s]|$)/.exec(value)
+    const number = plain ? Number(plain[1]) : old ? Number(old[1]) + Number(old[2]) : NaN
+    return Number.isSafeInteger(number) ? number : undefined
+  }
+  const limits = { files: read(fields.files, '个'), lines: read(fields.lines, '行') }
+  return Object.values(limits).includes(undefined) || Object.values(limits).every(value => value === '不限') ? null : limits
+}
+
+/** 验证专用：从同一份字节取 proposal 与 tasks 的原始摘要、锁是否存在、锁上限和写码前估算，不返回规划正文。 */
+function verifyPlanningFacts(root) {
+  const proposal = contents(root, 'proposal.md')
+  const tasks = contents(root, 'tasks.md')
+  const lines = (proposal?.toString('utf8') ?? '').split('\n')
+  const headings = [...unfencedIndices(lines)].filter(i => /^##\s/.test(lines[i]) && numberedHeader(lines[i]) === 'MVP 锁')
+  const lock = section(lines.join('\n'), h => h === 'MVP 锁')
+  const estimate = headings.length && tasks !== null ? firstApplyEstimate(tasks.toString('utf8')) : null
+  return {
+    planning: { 'proposal.md': proposal === null ? null : digest(proposal), 'tasks.md': tasks === null ? null : digest(tasks) },
+    present: headings.length > 0,
+    estimate,
+    limits: estimate && headings.length === 1 ? lockLimits(lock.lines.slice(lock.start + 1, lock.end)) : null,
+  }
+}
 
 /** 分析已排除任务进度的正文。区段和任务范围用于还原没有摘要索引的旧基线。 */
 function taskSections(lines) {
@@ -1563,7 +1630,11 @@ function main() {
   requireThat(raw && commands.includes(verb), `用法：node review-write.mjs <${commands.join('|')}> <changeRoot>（写入请求由 stdin 传入 JSON）`)
   const path = resolve(raw)
   if (verb === 'snapshot') return snapshot(path)
-  if (verb === 'publication-context') return publicationContext(path)
+  if (verb === 'publication-context') {
+    // 只认第三个参数恰为 --verify 的验证读取，其他调用保持原有输出与错误条件。
+    if (process.argv.length === 5 && extra === '--verify') return { ...publicationContext(path), mvp: verifyPlanningFacts(active(path).path) }
+    return publicationContext(path)
+  }
   if (verb === 'plan-check') {
     const preSign = extra === '--pre-sign'
     requireThat(process.argv.length === 4 || (process.argv.length === 5 && preSign), '用法：node review-write.mjs plan-check <changeRoot> [--pre-sign]')

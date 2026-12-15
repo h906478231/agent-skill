@@ -5,7 +5,7 @@
 > 确定性校验脚本（下文 `<GATE>`）= `<SKILL_DIR>/../openspec-technical-review/scripts/implementation-gate.mjs`（相对本 skill 目录解析；解析不到时 Glob 搜 `**/openspec-technical-review/scripts/implementation-gate.mjs`），运行需 Node.js ≥ 16。
 ## 两个轴的职责边界
 
-Standards 审工程质量、风险、可读性、复用与项目约定；项目启用 Sonar 时按 `sonar-scan.md` 分工。Spec Fidelity 对照需求、设计、Scenario、任务和 Seam 核对实现与可追溯证据。Verify 核对裁决与证据，并复用符合基线的规格覆盖结论。
+Standards 审工程质量、风险、可读性、复用与项目约定；项目启用 Sonar 时按 `sonar-scan.md` 分工。Spec Fidelity 对照需求、设计、Scenario、任务和 Seam 核对实现与可追溯证据。提案「涉及的位置」表的两类问题按 `roles/spec-fidelity.md` 第 7 项定位。Verify 核对裁决与证据，并复用符合基线的规格覆盖结论。
 
 ## 动作类别
 

@@ -30,7 +30,14 @@ The Standards Review SHALL assess project conventions, reuse, readability, dead 
 
 ### Requirement: Spec Fidelity Review SHALL only assess requirement and design fidelity
 
-The Spec Fidelity Review SHALL check the implementation against the proposal, design, specs, tasks, declared Seam, and scenarios. It SHALL identify missing requirements, uncovered scenarios, incomplete tasks, out-of-scope behavior, deviations from recorded design decisions, and locations that the proposal's 「涉及的位置」 table marks 「本次改」 but the diff does not change. When the table exists, the Spec Fidelity Review SHALL also report a location marked 「不改」 without a reason. When the proposal has no such table, the review SHALL NOT report its absence. The signed planning artifacts SHALL be the fixed reference of the review. The Spec Fidelity Review SHALL NOT require a planning artifact edit to close a finding. Each finding SHALL carry a root-cause category as defined by the capability `quality-finding-root-cause`.
+The Spec Fidelity Review SHALL check the implementation against the proposal, design, specs, tasks, declared Seam, and scenarios. It SHALL identify missing requirements, uncovered scenarios, incomplete tasks, out-of-scope behavior, and deviations from recorded design decisions. The signed planning artifacts SHALL be the fixed reference of the review. The Spec Fidelity Review SHALL NOT require a planning artifact edit to close a finding. Each finding SHALL carry the action category defined by `quality-finding-root-cause`.
+
+提案有「涉及的位置」表时，Spec Fidelity SHALL 对照固定基线的 diff 逐行核对。以下两类问题 SHALL 各按对应表行报告 `SPEC-` finding：
+
+- 标「本次改」的位置在 diff 中没有修改。
+- 标「不改」却没有写理由。省略理由与理由全为空白等同。
+
+两类 finding 的位置 SHALL 写 `proposal.md:<对应表行号>`。行号从文件第一行开始计数。位置 SHALL NOT 指向表内引用的文件。此例外不改变其他 finding 的定位、严重级别或动作类别判据。标「不改」且有非空理由时 SHALL NOT 因缺理由报告问题。该位置在固定基线 diff 中有修改时，SHALL 仍按偏离报告，位置指向实现行。没有该表时 SHALL NOT 因缺表报告问题。
 
 #### Scenario: A required scenario is not implemented
 - **WHEN** a spec scenario has no implementation or test evidence
@@ -38,17 +45,37 @@ The Spec Fidelity Review SHALL check the implementation against the proposal, de
 
 #### Scenario: Implementation deviates from a design decision
 - **WHEN** the code uses a different persistence, concurrency, or interface decision than `design.md`
-- **THEN** the Spec Fidelity Review records the deviation with the root-cause category B
+- **THEN** the Spec Fidelity Review records the deviation as `fix-code` (the action corresponding to historical category B)
 - **AND** the suggested fix changes the code to follow `design.md`, and the user can record risk accepted instead
 - **AND** the review does not require an edit of `design.md` before approval
 
 #### Scenario: 标「本次改」的位置没有修改
-- **WHEN** proposal 的「涉及的位置」表把 `dual-axis-review.md:256` 标为「本次改」，固定基线 diff 没有修改该文件
-- **THEN** Spec Fidelity 记录一条 `SPEC-` finding，位置指向表中的这一行
+- **WHEN** `proposal.md` 第 24 行把 `dual-axis-review.md:256` 标为「本次改」，固定基线 diff 没有修改该文件
+- **THEN** Spec Fidelity 记录一条 `SPEC-` finding，位置为 `proposal.md:24`，不是 `dual-axis-review.md:256`
+
+#### Scenario: 标「不改」却没有写理由
+- **WHEN** `proposal.md` 第 25 行引用 `src/query.ts:90`，建议只有「不改」
+- **THEN** Spec Fidelity 记录一条 `SPEC-` finding，位置为 `proposal.md:25`，不是 `src/query.ts:90`
+
+#### Scenario: 标「不改」的理由全为空白
+- **WHEN** `proposal.md` 第 26 行和第 27 行引用同一个文件，前者只有「不改：」，后者在冒号后只写空格和制表符
+- **THEN** Spec Fidelity 分别记录两条 `SPEC-` finding，位置为 `proposal.md:26` 和 `proposal.md:27`
+
+#### Scenario: 标「不改」且有理由
+- **WHEN** 建议为「不改：命令只委托 skill，规则在 skill 中维护」
+- **THEN** Spec Fidelity 不因此行报告问题
+
+#### Scenario: 标「本次改」的位置已经修改
+- **WHEN** 固定基线 diff 已包含该行承诺的修改
+- **THEN** Spec Fidelity 不因此行报告问题
 
 #### Scenario: 没有「涉及的位置」表
 - **WHEN** proposal 没有「涉及的位置」小节
 - **THEN** Spec Fidelity 不因缺表记录 finding
+
+#### Scenario: 普通缺失类问题仍指向需求
+- **WHEN** 规格场景没有实现或测试证据，问题与位置表无关
+- **THEN** 位置指向规格、设计或任务中的需求行，不改指提案表行
 
 ### Requirement: A configured Sonar scan SHALL cover the changed lines after the two axes
 
