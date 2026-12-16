@@ -12,13 +12,13 @@
  *
  * 用法：node progress.mjs [--json] [--gate <path>]（在项目目录中运行）
  *   --gate 缺省为相对本脚本的 ../../openspec-technical-review/scripts/implementation-gate.mjs。--gate 只选择候选，不授予信任：
- *   门禁的真实路径须为可信安装根下的约定位置（统一安装根 ~/.tigger/skills，或本机托管配置 trustedSkillRoots 登记的根），
+ *   门禁的真实路径须为可信安装根下的约定位置（统一安装根 ~/.tigger/skills，或 OPENSPEC_TRUST_CONFIG 所指配置的 trustedSkillRoots 登记的根），
  *   且不在项目检出中（add-change-pause design D2，评审 SEC-12）。
  *
  * 输出：默认 Markdown 表格，每个活跃变更一行，表格下方列出告警与变更状态备注，两个以上变更已开始实现且未暂缓时输出提示，
  *   最后一行写已归档变更数与最近一个；--json 输出 { root, active, implementing, archived, changeStateVersion }。
  * 退出码：0 已输出视图（单个变更读取失败也是 0，原因写入该条目的 error）；2 参数错误、openspec CLI 无法运行、
- *   找不到项目的 openspec/、找不到门禁脚本、门禁来源无法核验、本机托管配置无法解析，或门禁脚本不支持 facts。
+ *   找不到项目的 openspec/、找不到门禁脚本、门禁来源无法核验、信任配置无法解析，或门禁脚本不支持 facts。
  * 只读：不写变更目录，不运行写入 git 引用、索引与工作区的命令。facts 计算实现指纹时向 git 对象库写入不可达对象，
  *   与门禁脚本的其他子命令相同，由 git gc 回收。
  */
@@ -47,11 +47,11 @@ const GATE_RELATIVE = path.join('openspec-technical-review', 'scripts', 'impleme
 /** 本机统一安装根（ADR-0013）：按操作系统的用户主目录定位，不按本脚本的位置推导（add-change-pause design D2，评审 SEC-12）。 */
 const UNIFIED_SKILLS = ['.tigger', 'skills']
 
-/** 本机托管目录的缺省名与环境变量，与 openspec-autopilot 的 lib/home.mjs 相同；独立查询只读其中的 config.json。 */
-const AUTOPILOT_HOME_NAME = '.openspec-autopilot'
+/** 指向信任配置（JSON，只读 trustedSkillRoots）的环境变量；没有设置时只认统一安装根（retire-autopilot-keep-pause design D4）。 */
+const TRUST_CONFIG_ENV = 'OPENSPEC_TRUST_CONFIG'
 
 /** 门禁来源无法核验时的处理提示。 */
-const TRUST_HINT = '请把 skill 同步到 ~/.tigger/skills，或在本机托管配置（OPENSPEC_AUTOPILOT_HOME 或 ~/.openspec-autopilot 下的 config.json）的 trustedSkillRoots 中登记安装根'
+const TRUST_HINT = '请把 skill 同步到 ~/.tigger/skills，或在 OPENSPEC_TRUST_CONFIG 所指配置的 trustedSkillRoots 中登记安装根'
 
 /** 变更状态契约版本，与门禁 facts 的 changeStateVersion 相同（add-change-pause design D2）。 */
 const CHANGE_STATE_VERSION = 1
@@ -62,8 +62,8 @@ const CHANGE_STATE_KEYS = ['state', 'reason', 'updatedAt', 'error', 'digest']
 /** 门禁副本早于状态契约时条目的状态错误：两个副本只同步一个时，暂缓不能被识别。 */
 const STATE_CONTRACT_MISSING = '门禁脚本副本没有变更状态契约，同步 openspec-technical-review 副本'
 
-/** 暂缓条目的下一步（design D4）：先恢复推进；<AUTOPILOT> 表示已安装托管脚本的目录。 */
-const resumeCommand = name => `node <AUTOPILOT>/autopilot.mjs resume ${name}`
+/** 暂缓条目的下一步（retire-autopilot-keep-pause design D4）：先用 opsx 恢复推进。 */
+const resumeCommand = name => `opsx resume ${name}`
 
 /** 门禁脚本的用法文本中表示支持 facts 子命令的词：facts 之前的版本没有它（design D6 版本预检，评审 ARCH-02）。 */
 const FACTS_COMMAND = /\bfacts\b/
@@ -112,7 +112,7 @@ const STALE_MISSING_BLOCKER = '门禁脚本副本没有 archive.review.stale，�
 
 /**
  * 条目的 reviewStale（add-autopilot-loop 评审 ARCH-18）：双轴评审适用时取门禁的 archive.review.stale；不适用时为 false；
- * 适用而门禁没有给出布尔值（门禁副本早于该字段）时为 null。托管读这个字段判断两个副本是否同步，null 时拒绝运行。
+ * 适用而门禁没有给出布尔值（门禁副本早于该字段）时为 null，表示两个副本没有一起同步。
  */
 const reviewStaleOf = review => (!review.applicable ? false : typeof review.stale === 'boolean' ? review.stale : null)
 
@@ -292,34 +292,32 @@ function parseArgs(argv) {
 }
 
 /**
- * 读取本机托管配置中的可信安装根与项目检出。独立查询不要求配置项目或运行调度：配置文件不存在时两项都为空。
- * @returns {{ trustedSkillRoots: string[], projects: string[] }}
- * @throws {ViewError} 配置存在但不能读取、不是 JSON，或 trustedSkillRoots、projects 的格式无效。
+ * 读取 OPENSPEC_TRUST_CONFIG 所指信任配置中的可信安装根（retire-autopilot-keep-pause design D4）。
+ * 环境变量没有设置或为空时只认统一安装根，返回空数组。
+ * @returns {string[]} 登记的可信安装根（绝对路径）。
+ * @throws {ViewError} 配置不能读取、不是 JSON，或 trustedSkillRoots 不是绝对路径数组。
  */
-function autopilotConfig() {
-  const fromEnv = process.env.OPENSPEC_AUTOPILOT_HOME
-  const home = fromEnv && fromEnv.trim() ? path.resolve(fromEnv.trim()) : path.join(homedir(), AUTOPILOT_HOME_NAME)
-  const file = path.join(home, 'config.json')
+function trustedSkillRoots() {
+  const fromEnv = process.env[TRUST_CONFIG_ENV]
+  if (!fromEnv || !fromEnv.trim()) return []
+  const file = path.resolve(fromEnv.trim())
   let text
   try {
     text = readFileSync(file, 'utf8')
   } catch (error) {
-    if (error.code === 'ENOENT') return { trustedSkillRoots: [], projects: [] }
-    throw new ViewError(`本机托管配置无法读取：${file}（${error.code || error.message}）`)
+    throw new ViewError(`信任配置无法读取：${file}（${error.code || error.message}）`)
   }
   let value
   try {
     value = JSON.parse(text)
   } catch {
-    throw new ViewError(`本机托管配置不是合法 JSON：${file}`)
+    throw new ViewError(`信任配置不是合法 JSON：${file}`)
   }
   const roots = value?.trustedSkillRoots ?? []
-  const projects = value?.projects ?? []
-  if (!value || typeof value !== 'object' || !Array.isArray(roots) || roots.some(root => typeof root !== 'string' || !path.isAbsolute(root))
-      || !Array.isArray(projects) || projects.some(project => typeof project?.root !== 'string')) {
-    throw new ViewError(`本机托管配置的 trustedSkillRoots 或 projects 无效：${file}`)
+  if (!value || typeof value !== 'object' || !Array.isArray(roots) || roots.some(root => typeof root !== 'string' || !path.isAbsolute(root))) {
+    throw new ViewError(`信任配置的 trustedSkillRoots 无效：${file}`)
   }
-  return { trustedSkillRoots: roots, projects: projects.map(project => project.root) }
+  return roots
 }
 
 /** 解析真实路径；路径不存在时为 null（不存在的根或检出不能包含门禁）。 */
@@ -350,10 +348,10 @@ function verifyGateSource(gate, root) {
   if (!actual || !statSync(actual).isFile()) {
     throw new ViewError(`找不到门禁脚本：${gate}。用 Glob 搜 **/openspec-technical-review/scripts/implementation-gate.mjs，再用 --gate 传入`)
   }
-  const config = autopilotConfig()
+  const registered = trustedSkillRoots()
   const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', timeout: TIMEOUT_MS })
-  const checkouts = [root, top.status === 0 ? top.stdout.trim() : null, ...config.projects].filter(Boolean).map(realOrNull).filter(Boolean)
-  const roots = [path.join(homedir(), ...UNIFIED_SKILLS), ...config.trustedSkillRoots].map(realOrNull).filter(Boolean)
+  const checkouts = [root, top.status === 0 ? top.stdout.trim() : null].filter(Boolean).map(realOrNull).filter(Boolean)
+  const roots = [path.join(homedir(), ...UNIFIED_SKILLS), ...registered].map(realOrNull).filter(Boolean)
   const reason = checkouts.some(checkout => inside(actual, checkout)) ? '位于项目检出中'
     : roots.some(trusted => actual === path.join(trusted, GATE_RELATIVE)) ? null : '不在可信安装根的约定位置'
   if (reason) throw new ViewError(`门禁脚本 ${gate} 的安装来源无法核验（${reason}）。${TRUST_HINT}`)
@@ -419,7 +417,7 @@ function stateOf(facts) {
 function nextFor(name, changeState, ruleNext) {
   if (changeState.state === 'paused') return resumeCommand(name)
   if (changeState.state !== 'unknown') return ruleNext
-  // 状态未知时不推荐 apply 或托管：先修复状态，或同步早于契约的门禁副本。
+  // 状态未知时不推荐 apply：先修复状态，或同步早于契约的门禁副本。
   return changeState.error === STATE_CONTRACT_MISSING ? '同步 openspec-technical-review 副本后重新运行进度视图'
     : '修复变更状态（见状态备注）后重新运行进度视图'
 }

@@ -104,7 +104,6 @@ apply ─→ ◆ 卡点③：签字与规划输入版本校验（逐文件 SHA-2
 ## 旁路
 
 ```text
-签字后 ─→ autopilot：apply → quality → verify → archive 由调度脚本运行，提问与出口动作经飞书卡片决定
 随时   ─→ progress（进度）/ overview（总览）/ explain（解析 finding）/ video（讲解视频）
 约束   ─→ 同一检出中，同一时间只有一个变更处于 apply 到 archive 之间
 ```

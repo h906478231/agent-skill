@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,17 +28,12 @@ function createTempRepo(extraConfig = '') {
   writeFileSync(path.join(dir, 'README.md'), '# demo\n', 'utf8')
   execFileSync('git', ['add', '.'], { cwd: dir })
   execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: dir })
-  // 为临时测试环境构造本机托管配置，将仓库 skills 根加入 trustedSkillRoots 供 progress.mjs 核验。
-  const autopilotHome = path.join(dir, '.test-autopilot-home')
-  mkdirSync(autopilotHome, { recursive: true })
-  writeFileSync(
-    path.join(autopilotHome, 'config.json'),
-    JSON.stringify({ trustedSkillRoots: [SKILLS_ROOT], projects: [] }),
-    'utf8'
-  )
+  // 为临时测试环境构造信任配置，将仓库 skills 根加入 trustedSkillRoots 供 progress.mjs 核验。
+  const trustConfig = path.join(dir, '.test-trust-config.json')
+  writeFileSync(trustConfig, JSON.stringify({ trustedSkillRoots: [SKILLS_ROOT] }), 'utf8')
   return {
     dir,
-    env: { ...process.env, OPENSPEC_TELEMETRY: '0', OPENSPEC_AUTOPILOT_HOME: autopilotHome },
+    env: { ...process.env, OPENSPEC_TELEMETRY: '0', OPENSPEC_TRUST_CONFIG: trustConfig },
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   }
 }
@@ -2232,4 +2227,219 @@ test('Slice 03: opsx cleanup 默认只读扫描超期变更，opsx ci-check 支�
   } finally {
     repo.cleanup()
   }
+})
+
+/*
+ * retire-autopilot-keep-pause Slice 02：opsx pause / resume 与 cleanup --pause（Seam：opsx CLI，spec change-pause、unified-opsx-cli）。
+ * 读取后被修改、目录被替换与进度结果用复制的脚本树替换门禁或进度脚本模拟，其余场景使用真实门禁。
+ */
+
+/** 在临时仓库中创建只含 tasks.md 的活跃变更，返回变更目录的真实路径。 */
+function pauseChange(repo, name = 'demo', tasks = '# Tasks\n\n- [x] 1.1 已完成\n- [ ] 1.2 未完成\n') {
+  const root = path.join(repo.dir, 'openspec/changes', name)
+  mkdirSync(root, { recursive: true })
+  writeFileSync(path.join(root, 'tasks.md'), tasks, 'utf8')
+  return realpathSync(root)
+}
+
+/** 合法的状态文件正文。 */
+const stateBody = (state, reason, updatedAt = '2026-12-01T00:00:00.000Z') =>
+  `${JSON.stringify({ version: 1, state, reason, updatedAt }, null, 2)}\n`
+
+/** 复制 opsx 所在脚本目录；可把门禁换成输出 FAKE_STATE 的替身，或在同一树中放入输出 FAKE_PROGRESS 的进度替身。 */
+function opsxCopy(t, { gateShim = false, progressShim = false } = {}) {
+  const root = mkdtempSync(path.join(tmpdir(), 'opsx-copy-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const scripts = path.join(root, 'openspec-technical-review/scripts')
+  cpSync(path.join(SKILLS_ROOT, 'openspec-technical-review/scripts'), scripts, { recursive: true })
+  if (gateShim) writeFileSync(path.join(scripts, 'implementation-gate.mjs'), "process.stdout.write(process.env.FAKE_STATE || '')\n")
+  if (progressShim) {
+    const progress = path.join(root, 'openspec-change-progress/scripts/progress.mjs')
+    mkdirSync(path.dirname(progress), { recursive: true })
+    writeFileSync(progress, "if (process.env.FAKE_PROGRESS_FAIL) { process.stderr.write('进度视图失败'); process.exit(2) }\nprocess.stdout.write(process.env.FAKE_PROGRESS || '')\n")
+  }
+  const bin = path.join(scripts, 'opsx.mjs')
+  return (args, { cwd, env }) => spawnSync(process.execPath, [bin, ...args], { cwd, env, encoding: 'utf8' })
+}
+
+/** 门禁替身的 state 输出：目录身份取真实目录，可传 ino 覆盖以模拟同名新目录。 */
+function fakeState(changeRoot, changeState, { ino } = {}) {
+  const st = lstatSync(changeRoot, { bigint: true })
+  return JSON.stringify({ command: 'state', change: path.basename(changeRoot), changeStateVersion: 1,
+    changeDirectory: { path: changeRoot, dev: String(st.dev), ino: ino ?? String(st.ino) },
+    changeState: { state: 'enabled', reason: null, updatedAt: null, error: null, digest: null, ...changeState } })
+}
+
+const sha256 = body => createHash('sha256').update(body).digest('hex')
+
+test('Slice 02: opsx pause 暂缓历史变更、未配置托管也可用、重复不改写、不同原因更新、原因超限退出 2', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const root = pauseChange(repo)
+  const tasksBefore = readFileSync(path.join(root, 'tasks.md'), 'utf8')
+  // 未配置托管的仓库可以暂缓：HOME 指向空目录，没有 ~/.openspec-autopilot。
+  const emptyHome = mkdtempSync(path.join(tmpdir(), 'opsx-empty-home-'))
+  t.after(() => rmSync(emptyHome, { recursive: true, force: true }))
+  const env = { ...repo.env, HOME: emptyHome }
+  const first = runOpsx(['pause', 'demo', '--reason', '  等待接口方确认  '], { cwd: repo.dir, env })
+  assert.equal(first.status, 0, first.stderr)
+  assert.match(first.stdout, /暂缓不隔离工作区代码/)
+  const file = path.join(root, 'change-state.json')
+  const written = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(written.version, 1)
+  assert.equal(written.state, 'paused')
+  assert.equal(written.reason, '等待接口方确认')
+  assert.match(written.updatedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+  assert.equal(readFileSync(path.join(root, 'tasks.md'), 'utf8'), tasksBefore)
+  // 门禁读取写入的文件为 paused。
+  const facts = JSON.parse(execFileSync(process.execPath, [GATE_BIN, 'state', root, '--repo', repo.dir], { encoding: 'utf8' }))
+  assert.equal(facts.changeState.state, 'paused')
+  // 重复暂缓不产生文件变化。
+  const bytes = readFileSync(file)
+  const again = runOpsx(['pause', 'demo', '--reason', '等待接口方确认'], { cwd: repo.dir, env })
+  assert.equal(again.status, 0, again.stderr)
+  assert.deepEqual(readFileSync(file), bytes)
+  // 同状态不同原因更新原因与时间。
+  const other = runOpsx(['pause', 'demo', '--reason', '季度规划后再处理'], { cwd: repo.dir, env })
+  assert.equal(other.status, 0, other.stderr)
+  const updated = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(updated.state, 'paused')
+  assert.equal(updated.reason, '季度规划后再处理')
+  // 原因超限不写状态文件。
+  const current = readFileSync(file)
+  const tooLong = runOpsx(['pause', 'demo', '--reason', '长'.repeat(400)], { cwd: repo.dir, env })
+  assert.equal(tooLong.status, 2, tooLong.stderr)
+  assert.deepEqual(readFileSync(file), current)
+  // 缺少原因或变更不存在时退出 2。
+  assert.equal(runOpsx(['pause', 'demo'], { cwd: repo.dir, env }).status, 2)
+  assert.equal(runOpsx(['pause', 'missing', '--reason', 'x'], { cwd: repo.dir, env }).status, 2)
+})
+
+test('Slice 02: opsx pause 遇到状态未知、软链接与目录锁占用时不写入', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const root = pauseChange(repo)
+  const file = path.join(root, 'change-state.json')
+  // 状态未知时不覆盖。
+  writeFileSync(file, '{', 'utf8')
+  const broken = runOpsx(['pause', 'demo', '--reason', 'x'], { cwd: repo.dir, env: repo.env })
+  assert.equal(broken.status, 2, broken.stderr)
+  assert.match(broken.stderr, /修复状态文件/)
+  assert.equal(readFileSync(file, 'utf8'), '{')
+  // 状态文件是软链接：不写文件，不跟随链接。
+  rmSync(file)
+  const target = path.join(repo.dir, 'elsewhere.json')
+  writeFileSync(target, stateBody('enabled', '外部'), 'utf8')
+  symlinkSync(target, file)
+  const linked = runOpsx(['pause', 'demo', '--reason', 'x'], { cwd: repo.dir, env: repo.env })
+  assert.equal(linked.status, 2, linked.stderr)
+  assert.ok(lstatSync(file).isSymbolicLink())
+  assert.equal(readFileSync(target, 'utf8'), stateBody('enabled', '外部'))
+  rmSync(file)
+  // 变更目录锁被占用：退出 1，不写状态文件，不删除该锁。
+  mkdirSync(path.join(root, '.review-write.lock'))
+  const locked = runOpsx(['pause', 'demo', '--reason', 'x'], { cwd: repo.dir, env: repo.env })
+  assert.equal(locked.status, 1, locked.stderr)
+  assert.equal(existsSync(file), false)
+  assert.ok(existsSync(path.join(root, '.review-write.lock')))
+})
+
+test('Slice 02: opsx pause 在读取后文件被修改、缺失文件被创建、目录被替换或门禁没有状态契约时不写入', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const root = pauseChange(repo)
+  const file = path.join(root, 'change-state.json')
+  const run = opsxCopy(t, { gateShim: true })
+  const call = fake => run(['pause', 'demo', '--reason', '新原因'], { cwd: repo.dir, env: { ...repo.env, FAKE_STATE: fake } })
+  // 快照之后状态文件被修改：门禁读到旧内容的摘要，磁盘上已是另一个进程写入的内容。
+  const older = stateBody('enabled', '用户恢复推进')
+  const newer = stateBody('paused', '另一个进程')
+  writeFileSync(file, newer, 'utf8')
+  const changed = call(fakeState(root, { state: 'enabled', reason: '用户恢复推进', digest: sha256(older) }))
+  assert.equal(changed.status, 1, changed.stderr)
+  assert.match(changed.stderr, /状态文件在读取后已修改/)
+  assert.equal(readFileSync(file, 'utf8'), newer)
+  // 快照之后缺失的文件被创建：门禁读到缺文件，取得保护时文件已存在。
+  const created = call(fakeState(root, { digest: null }))
+  assert.equal(created.status, 1, created.stderr)
+  assert.equal(readFileSync(file, 'utf8'), newer)
+  // 同名新目录不能接受旧快照：读取到的目录实例与保护内目录不同。
+  rmSync(file)
+  const replaced = call(fakeState(root, { digest: null }, { ino: '1' }))
+  assert.equal(replaced.status, 1, replaced.stderr)
+  assert.equal(existsSync(file), false)
+  // 门禁副本没有状态契约。
+  const legacy = call(JSON.stringify({ command: 'state', change: 'demo' }))
+  assert.equal(legacy.status, 2, legacy.stderr)
+  assert.match(legacy.stderr, /同步 openspec-technical-review/)
+  assert.equal(existsSync(file), false)
+})
+
+test('Slice 02: opsx resume 写入 enabled 后显示当前进度，已继续推进时不创建文件，进度失败时退出 2 且不写回 paused', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  const root = pauseChange(repo)
+  const file = path.join(root, 'change-state.json')
+  const run = opsxCopy(t, { progressShim: true })
+  const progressOf = entry => JSON.stringify({ active: [{ change: 'demo', error: null, ...entry }] })
+  const call = (extra = {}) => run(['resume', 'demo'], { cwd: repo.dir, env: { ...repo.env, ...extra } })
+  // 恢复后仍需处理证据过期：输出 R7 的卡点与下一步，不修改证据。
+  writeFileSync(file, stateBody('paused', '等待确认'), 'utf8')
+  const r7 = call({ FAKE_PROGRESS: progressOf({ stage: 'apply', rule: 'R7', blockers: ['切片证据过期'], next: '/opsx:apply demo' }) })
+  assert.equal(r7.status, 0, r7.stderr)
+  assert.match(r7.stdout, /已恢复 demo 的推进意愿。阶段：apply（R7）；卡点：切片证据过期；下一步：\/opsx:apply demo/)
+  const resumed = JSON.parse(readFileSync(file, 'utf8'))
+  assert.equal(resumed.state, 'enabled')
+  assert.equal(resumed.reason, '用户恢复推进')
+  assert.equal(existsSync(path.join(root, 'evidence')), false)
+  // 恢复后评审仍被阻断：输出 R3，不把恢复作为门禁通过。
+  writeFileSync(file, stateBody('paused', '等待确认'), 'utf8')
+  const r3 = call({ FAKE_PROGRESS: progressOf({ stage: 'review', rule: 'R3', blockers: ['技术评审 BLOCKED'], next: '/opsx:update demo' }) })
+  assert.equal(r3.status, 0, r3.stderr)
+  assert.match(r3.stdout, /（R3）/)
+  // 已继续推进的变更重复恢复：缺少状态文件时不创建。
+  rmSync(file)
+  const idle = call({ FAKE_PROGRESS: progressOf({ stage: 'apply', rule: 'R6', blockers: [], next: '/opsx:apply demo' }) })
+  assert.equal(idle.status, 0, idle.stderr)
+  assert.match(idle.stdout, /demo 已是继续推进状态/)
+  assert.equal(existsSync(file), false)
+  // 恢复后读取进度失败：退出 2，状态已恢复，不写回 paused。
+  writeFileSync(file, stateBody('paused', '等待确认'), 'utf8')
+  const failed = call({ FAKE_PROGRESS_FAIL: '1' })
+  assert.equal(failed.status, 2, failed.stderr)
+  assert.match(failed.stderr, /已恢复 demo 的推进意愿，但读取当前进度失败/)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).state, 'enabled')
+})
+
+test('Slice 02: pause 与 resume 是 opsx 子命令；cleanup --pause 暂缓全部超期变更，单个失败时继续并退出 1', t => {
+  const repo = createTempRepo()
+  t.after(repo.cleanup)
+  // Pause and resume are opsx subcommands：使用真实门禁与进度视图。
+  const root = pauseChange(repo, 'demo-change')
+  const paused = runOpsx(['pause', 'demo-change', '--reason', '等待接口方确认'], { cwd: repo.dir, env: repo.env })
+  assert.equal(paused.status, 0, paused.stderr)
+  assert.equal(JSON.parse(readFileSync(path.join(root, 'change-state.json'), 'utf8')).state, 'paused')
+  const resumed = runOpsx(['resume', 'demo-change'], { cwd: repo.dir, env: repo.env })
+  assert.equal(resumed.status, 0, resumed.stderr)
+  assert.match(resumed.stdout, /下一步：/)
+  assert.equal(JSON.parse(readFileSync(path.join(root, 'change-state.json'), 'utf8')).state, 'enabled')
+  rmSync(root, { recursive: true, force: true })
+  // Cleanup pauses every stale change in process。
+  const roots = ['stale-a', 'stale-b'].map(name => pauseChange(repo, name))
+  const target = path.join(repo.dir, 'outside.json')
+  writeFileSync(target, stateBody('enabled', '外部'), 'utf8')
+  symlinkSync(target, path.join(roots[1], 'change-state.json'))
+  const oldTime = new Date(Date.now() - 20 * 86400 * 1000)
+  for (const dir of roots) {
+    for (const rel of ['tasks.md', '']) utimesSync(path.join(dir, rel), oldTime, oldTime)
+    if (dir === roots[1]) execFileSync('touch', ['-h', '-t', '202611010000', path.join(dir, 'change-state.json')])
+  }
+  const cleaned = runOpsx(['cleanup', '--days', '14', '--pause', '季度规划后再处理'], { cwd: repo.dir, env: repo.env })
+  assert.equal(cleaned.status, 1, cleaned.stderr)
+  assert.match(cleaned.stderr, /暂缓 stale-b 失败/)
+  const a = JSON.parse(readFileSync(path.join(roots[0], 'change-state.json'), 'utf8'))
+  assert.equal(a.state, 'paused')
+  assert.equal(a.reason, '季度规划后再处理')
+  assert.ok(lstatSync(path.join(roots[1], 'change-state.json')).isSymbolicLink())
+  assert.equal(readFileSync(target, 'utf8'), stateBody('enabled', '外部'))
 })

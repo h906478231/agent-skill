@@ -14,7 +14,7 @@ import { snapshot } from './lib/fs-snapshot.mjs'
  */
 const progress = fileURLToPath(new URL('../skills/openspec-change-progress/scripts/progress.mjs', import.meta.url))
 const gate = fileURLToPath(new URL('../skills/openspec-technical-review/scripts/implementation-gate.mjs', import.meta.url))
-/** 本仓的 skill 目录：用例在临时托管配置中登记它，进度视图才认可本仓的门禁（add-change-pause design D2，评审 SEC-12）。 */
+/** 本仓的 skill 目录：用例在临时信任配置中登记它，进度视图才认可本仓的门禁（retire-autopilot-keep-pause design D4）。 */
 const repoSkills = fileURLToPath(new URL('../skills/', import.meta.url))
 /** 门禁在可信安装根下的约定位置。 */
 const GATE_RELATIVE = 'openspec-technical-review/scripts/implementation-gate.mjs'
@@ -31,7 +31,7 @@ function requireOpenspec() {
 
 /**
  * 创建带一次提交的临时 git 仓库；openspec 为 false 时不创建 openspec/ 目录。
- * 同时创建临时托管目录与临时可信根：配置登记本仓 skill 目录和临时可信根，门禁替身写在临时可信根中，不在项目检出中。
+ * 同时创建临时信任配置与临时可信根：配置登记本仓 skill 目录和临时可信根，门禁替身写在临时可信根中，不在项目检出中。
  */
 function project({ openspec = true } = {}) {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'progress-view-')))
@@ -39,7 +39,7 @@ function project({ openspec = true } = {}) {
   const trusted = realpathSync(mkdtempSync(join(tmpdir(), 'progress-trusted-')))
   const configure = fields => writeFileSync(join(home, 'config.json'), JSON.stringify(fields))
   configure({ trustedSkillRoots: [repoSkills, trusted] })
-  const baseEnv = { ...CLI_ENV, OPENSPEC_AUTOPILOT_HOME: home }
+  const baseEnv = { ...CLI_ENV, OPENSPEC_TRUST_CONFIG: join(home, 'config.json') }
   const write = (rel, text) => {
     mkdirSync(dirname(join(repo, rel)), { recursive: true })
     writeFileSync(join(repo, rel), text)
@@ -643,14 +643,14 @@ test('变更暂缓：暂缓的历史变更保留阶段、任务和 implementing�
   assert.equal(ddd.changeState.state, 'paused')
   assert.equal(ddd.changeState.reason, '暂缓|保留\n已有工作')
   assert.equal(ddd.changeDirectory.path, join(p.repo, 'openspec/changes/ddd'))
-  assert.equal(ddd.next, 'node <AUTOPILOT>/autopilot.mjs resume ddd')
+  assert.equal(ddd.next, 'opsx resume ddd')
   const alpha = json.active.find(item => item.change === 'alpha')
   assert.equal(alpha.changeState.state, 'enabled')
   assert.equal(alpha.next, '/opsx:apply alpha')
   const table = p.run()
   assert.equal(table.code, 0, table.err)
   const lines = table.out.split('\n')
-  assert.ok(lines.some(line => line.startsWith('| ddd |') && line.includes('| paused |') && line.includes('autopilot.mjs resume ddd')), table.out)
+  assert.ok(lines.some(line => line.startsWith('| ddd |') && line.includes('| paused |') && line.includes('opsx resume ddd')), table.out)
   assert.ok(table.out.includes('- ddd：暂缓。原因：暂缓\\|保留\\n已有工作；时间：2026-11-23T08:00:00.000Z'), table.out)
   assert.ok(!table.out.includes('提示：'), table.out)
   assert.deepEqual(snapshot(join(p.repo, 'openspec')), before)
@@ -752,25 +752,36 @@ test('变更暂缓：进度脚本与缺省门禁同在未登记的副本中、�
   assert.equal(existsSync(marker), false)
 })
 
-test('变更暂缓：统一安装根中的门禁不需要登记；托管配置无法解析时退出 2', t => {
+test('变更暂缓：统一安装根中的门禁不需要登记；信任配置无法解析时退出 2；托管配置不再授予信任', t => {
   const p = project()
   t.after(p.cleanup)
   change(p, 'alpha', { tier: 'L0' })
   const user = realpathSync(mkdtempSync(join(tmpdir(), 'progress-user-')))
-  const empty = realpathSync(mkdtempSync(join(tmpdir(), 'progress-empty-home-')))
-  t.after(() => { for (const dir of [user, empty]) rmSync(dir, { recursive: true, force: true }) })
+  t.after(() => rmSync(user, { recursive: true, force: true }))
   const installed = join(user, '.tigger/skills', GATE_RELATIVE)
   cpSync(dirname(dirname(gate)), dirname(dirname(installed)), { recursive: true })
-  const env = { HOME: user, OPENSPEC_AUTOPILOT_HOME: empty }
+  // 统一安装根中的门禁不需要登记（change-progress-view「统一安装根中的门禁不需要登记」）。
+  const env = { HOME: user, OPENSPEC_TRUST_CONFIG: '' }
   const ok = p.run(['--json', '--gate', installed], env)
   assert.equal(ok.code, 0, ok.err)
   assert.equal(ok.json().active[0].changeState.state, 'enabled')
   const repoGate = p.run(['--json', '--gate', gate], env)
   assert.equal(repoGate.code, 2, repoGate.err)
+  // 环境变量登记的可信根（change-progress-view「环境变量登记的可信根」）：缺省环境登记了本仓 skill 目录。
+  assert.equal(p.run(['--json', '--gate', gate]).code, 0)
+  // 托管配置不再授予信任（change-progress-view「托管配置不再授予信任」）。
+  const legacy = join(user, '.openspec-autopilot')
+  mkdirSync(legacy, { recursive: true })
+  writeFileSync(join(legacy, 'config.json'), JSON.stringify({ trustedSkillRoots: [repoSkills] }))
+  const ignored = p.run(['--json', '--gate', gate], { ...env, OPENSPEC_AUTOPILOT_HOME: legacy })
+  assert.equal(ignored.code, 2, ignored.err)
+  assert.match(ignored.err, /OPENSPEC_TRUST_CONFIG/)
+  // 信任配置无法解析（change-progress-view「信任配置无法解析」）。
   writeFileSync(join(p.home, 'config.json'), '{')
   const broken = p.run(['--json'])
   assert.equal(broken.code, 2, broken.err)
-  assert.match(broken.err, /托管配置/)
+  assert.match(broken.err, /信任配置不是合法 JSON/)
+  assert.ok(broken.err.includes(join(p.home, 'config.json')), broken.err)
 })
 
 test('变更暂缓：项目根不是检出根时条目状态未知，下一步提示修复', t => {

@@ -963,19 +963,17 @@ test('hygiene：允许清单内的产物不报 warning，清单外的文件各�
   assert.notEqual(warnings.find(item => item.file === 'p0-optimization-report.md').reason, 'round copy')
 })
 
-test('hygiene：托管文件（decisions/autopilot.json 与 decisions/D-0001.json）不报 warning', t => {
-  // spec autopilot-entry「Autopilot files pass hygiene」。
+test('hygiene：decisions 目录中的旧托管文件报 warning（retire-autopilot-keep-pause design D5）', t => {
   const f = fixture(t)
   f.write('openspec/changes/demo/decisions/autopilot.json', '{"status":"active"}\n')
   f.write('openspec/changes/demo/decisions/D-0001.json', '{"id":"D-0001","status":"pending"}\n')
   const result = f.run('hygiene', f.changeRoot)
   assert.equal(result.code, 0, result.out)
-  const reported = result.json().warnings.filter(item => item.file.startsWith('decisions/'))
-  assert.deepEqual(reported, [], JSON.stringify(reported))
+  const reported = result.json().warnings.filter(item => item.file.startsWith('decisions/')).map(item => item.file).sort()
+  assert.deepEqual(reported, ['decisions/D-0001.json', 'decisions/autopilot.json'])
 })
 
 test('hygiene：decisions 目录中其他文件报一条 warning', t => {
-  // spec autopilot-entry「Other file under decisions is reported」。
   const f = fixture(t)
   f.write('openspec/changes/demo/decisions/notes.md', 'x\n')
   const result = f.run('hygiene', f.changeRoot)

@@ -3,11 +3,11 @@
  * OpenSpec 统一 CLI 入口（opsx）。
  *
  * 所属：skill openspec-technical-review。零第三方运行时依赖（Node.js >= 16.15）。
- * 子命令：init / status / check-plan / approve / slice-done / finish / cleanup / ci-check。
+ * 子命令：init / status / check-plan / approve / slice-done / finish / cleanup / ci-check / pause / resume。
  * 退出码：0 成功；1 门禁阻断；2 参数或环境错误。
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
 import {
   closeSync,
   existsSync,
@@ -54,7 +54,6 @@ const GATE_BIN = path.join(SCRIPTS_DIR, 'implementation-gate.mjs')
 const PROGRESS_BIN = path.join(SKILLS_ROOT, 'openspec-change-progress/scripts/progress.mjs')
 const STE_LINT_BIN = path.join(SKILLS_ROOT, 'openspec-ste/scripts/ste-lint.mjs')
 const CHANGE_MODEL_BIN = path.join(SKILLS_ROOT, 'openspec-change-overview/scripts/change-model.mjs')
-const AUTOPILOT_BIN = path.join(SKILLS_ROOT, 'openspec-autopilot/scripts/autopilot.mjs')
 
 /** 禁用 openspec 遥测，避免离线环境阻塞。 */
 const CLI_ENV = { ...process.env, OPENSPEC_TELEMETRY: '0' }
@@ -1283,6 +1282,108 @@ function latestMtimeMs(dir) {
   return latest
 }
 
+/** 变更状态文件与契约（读取规则只在门禁 readChangeState，retire-autopilot-keep-pause design D2）。 */
+const CHANGE_STATE_FILE = 'change-state.json'
+const CHANGE_STATE_VERSION = 1
+const STATE_REASON_BYTES = 1024
+const STATE_FILE_BYTES = 16 * 1024
+const RESUME_REASON = '用户恢复推进'
+
+/** 原因删除首尾空白后为 1 至 1,024 个 UTF-8 字节，超限不截短。 */
+function stateReason(reason) {
+  const text = typeof reason === 'string' ? reason.trim() : ''
+  if (!text || Buffer.byteLength(text, 'utf8') > STATE_REASON_BYTES) {
+    throw new OpsxError('请填写非敏感原因，去除首尾空白后为 1 至 1,024 个 UTF-8 字节', EXIT.ERROR)
+  }
+  return text
+}
+
+/** 用门禁 state 只读状态，不计算实现指纹；契约缺失或状态未知时不写入。 */
+function readChangeStateFacts(repoRoot, changeRoot) {
+  const res = spawnSync(process.execPath, [GATE_BIN, 'state', changeRoot, '--repo', repoRoot], { cwd: repoRoot, env: CLI_ENV, encoding: 'utf8' })
+  let parsed = null
+  try { parsed = JSON.parse(res.stdout) } catch { /* 下方统一报错 */ }
+  if (res.status !== 0 || !parsed || parsed.changeStateVersion !== CHANGE_STATE_VERSION || !parsed.changeState) {
+    const detail = (res.stderr || '').trim()
+    throw new OpsxError(`门禁脚本没有给出变更状态契约 1，请同步 openspec-technical-review${detail ? `（${detail}）` : ''}`, EXIT.ERROR)
+  }
+  if (parsed.changeState.state === 'unknown') {
+    throw new OpsxError(`变更状态无法核验，请先修复状态文件：${parsed.changeState.error}`, EXIT.ERROR)
+  }
+  return parsed
+}
+
+/**
+ * 暂缓与恢复共用的写入（retire-autopilot-keep-pause design D2）。
+ * 在变更目录的写入保护内核对目录实例与状态摘要，通过后原子替换；不检查其他变更或托管占用。
+ * @returns {'unchanged'|'written'}
+ */
+function setChangeState(repoRoot, changeName, nextState, reason) {
+  const changeRoot = resolveActiveChangeRoot(repoRoot, changeName)
+  const text = stateReason(reason)
+  const body = `${JSON.stringify({ version: CHANGE_STATE_VERSION, state: nextState, reason: text, updatedAt: new Date().toISOString() }, null, 2)}\n`
+  if (Buffer.byteLength(body, 'utf8') > STATE_FILE_BYTES) throw new OpsxError('状态文件超过 16 KiB', EXIT.ERROR)
+  const facts = readChangeStateFacts(repoRoot, changeRoot)
+  const current = facts.changeState
+  if (current.state === nextState && (nextState === 'enabled' || current.reason === text)) return 'unchanged'
+  return withLock(changeRoot, () => {
+    const dir = facts.changeDirectory
+    const st = lstatSync(changeRoot, { bigint: true })
+    if (!dir || String(st.dev) !== String(dir.dev) || String(st.ino) !== String(dir.ino)) {
+      throw new OpsxError('变更目录在读取状态后已改变，请重试', EXIT.BLOCKED)
+    }
+    const file = path.join(changeRoot, CHANGE_STATE_FILE)
+    let raw = null
+    try {
+      if (!lstatSync(file).isFile()) throw new OpsxError(`状态文件不是普通文件：${file}`, EXIT.ERROR)
+      raw = readFileSync(file)
+    } catch (err) {
+      if (err instanceof OpsxError) throw err
+      if (err.code !== 'ENOENT') throw new OpsxError(`状态文件不可读：${err.message}`, EXIT.ERROR)
+    }
+    const digest = raw === null ? null : createHash('sha256').update(raw).digest('hex')
+    if (digest !== (current.digest ?? null)) throw new OpsxError('状态文件在读取后已修改，请重试', EXIT.BLOCKED)
+    atomicWriteFile(file, body)
+    return 'written'
+  })
+}
+
+/** 封装 `opsx pause <change> --reason <原因> [--repo <dir>]`。 */
+function cmdPause(argv) {
+  const { positionals, flags } = parseArgs(argv, new Set(['--reason', '--repo']))
+  if (positionals.length !== 1 || flags['--reason'] === undefined) {
+    throw new OpsxError('用法：opsx pause <change> --reason <非敏感原因> [--repo <dir>]', EXIT.ERROR)
+  }
+  const [changeName] = positionals
+  const result = setChangeState(resolveRepoRoot(flags['--repo']), changeName, 'paused', flags['--reason'])
+  process.stdout.write(result === 'unchanged'
+    ? `${changeName} 已是暂缓状态，原因相同，未改写。\n`
+    : `已暂缓 ${changeName}。暂缓不隔离工作区代码。\n`)
+  return EXIT.OK
+}
+
+/** 封装 `opsx resume <change> [--repo <dir>]`：恢复后显示当前进度，不启动阶段。 */
+function cmdResume(argv) {
+  const { positionals, flags } = parseArgs(argv, new Set(['--repo']))
+  if (positionals.length !== 1) throw new OpsxError('用法：opsx resume <change> [--repo <dir>]', EXIT.ERROR)
+  const [changeName] = positionals
+  const repoRoot = resolveRepoRoot(flags['--repo'])
+  const result = setChangeState(repoRoot, changeName, 'enabled', RESUME_REASON)
+  const message = result === 'unchanged' ? `${changeName} 已是继续推进状态` : `已恢复 ${changeName} 的推进意愿`
+  const prog = spawnSync(process.execPath, [PROGRESS_BIN, '--json'], { cwd: repoRoot, env: CLI_ENV, encoding: 'utf8' })
+  let entry = null
+  if (prog.status === 0) {
+    try { entry = (JSON.parse(prog.stdout).active || []).find(item => item.change === changeName) || null } catch { /* 下方统一报错 */ }
+  }
+  if (!entry || entry.error) {
+    const reason = entry?.error || (prog.status !== 0 ? (prog.stderr || prog.stdout || '').trim() : '进度中没有该变更')
+    throw new OpsxError(`${message}，但读取当前进度失败：${reason}`, EXIT.ERROR)
+  }
+  const blockers = entry.blockers?.length ? entry.blockers.join('、') : '无'
+  process.stdout.write(`${message}。阶段：${entry.stage}（${entry.rule}）；卡点：${blockers}；下一步：${entry.next}\n`)
+  return EXIT.OK
+}
+
 /** 封装 `opsx cleanup [--days <N>] [--pause "<reason>"] [--repo <dir>]`。 */
 function cmdCleanup(argv) {
   const { positionals, flags } = parseArgs(argv, new Set(['--days', '--pause', '--repo']))
@@ -1344,14 +1445,12 @@ function cmdCleanup(argv) {
     if (!pauseReason.trim()) throw new OpsxError('--pause 理由不能为空', EXIT.ERROR)
     let failed = false
     for (const row of stale) {
-      const res = spawnSync(process.execPath, [AUTOPILOT_BIN, 'pause', row.change, '--reason', pauseReason], {
-        cwd: repoRoot,
-        env: CLI_ENV,
-        encoding: 'utf8',
-      })
-      if (res.status !== 0) {
+      // 与 opsx pause 共用同一写入，一个变更失败不影响其余变更（retire-autopilot-keep-pause design D3）。
+      try {
+        setChangeState(repoRoot, row.change, 'paused', pauseReason)
+      } catch (err) {
         failed = true
-        process.stderr.write(`暂缓 ${row.change} 失败：${(res.stderr || res.stdout || '').trim()}\n`)
+        process.stderr.write(`暂缓 ${row.change} 失败：${err.message}\n`)
       }
     }
     return failed ? EXIT.BLOCKED : EXIT.OK
@@ -1419,7 +1518,7 @@ function main() {
   const [subcommand, ...rest] = process.argv.slice(2)
   if (!subcommand || subcommand === '--help' || subcommand === '-h') {
     process.stdout.write(
-      '用法：opsx <init|status|check-plan|approve|review-publish|quality-publish|verify-publish|diff-check|slice-done|finish|cleanup|ci-check> [args...]\n'
+      '用法：opsx <init|status|check-plan|approve|review-publish|quality-publish|verify-publish|diff-check|slice-done|finish|cleanup|ci-check|pause|resume> [args...]\n'
     )
     return EXIT.OK
   }
@@ -1436,6 +1535,8 @@ function main() {
     case 'finish': return cmdFinish(rest)
     case 'cleanup': return cmdCleanup(rest)
     case 'ci-check': return cmdCiCheck(rest)
+    case 'pause': return cmdPause(rest)
+    case 'resume': return cmdResume(rest)
     default:
       throw new OpsxError(`未知子命令：${subcommand}`, EXIT.ERROR)
   }

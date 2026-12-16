@@ -108,28 +108,12 @@ _Avoid_: 代填字段、决策字段
 只能由用户写的字段：签字行 `Technical Review Approved:`、`tasks.md` 的变更终点区块（含「判定人」）、待环境补测登记的「确认人」与分镜签署行 `Storyboard Approved:`。agent 不写入、不修改，AskUserQuestion 的回复不能代替用户写入（见 ADR-0009）。与留痕字段无关。
 _Avoid_: 签名字段、手写字段
 
-**Autopilot（托管）**:
-用户在会话中完成 review 与签字后（或分级不需要编码前评审时），用 `/opsx:autopilot` 把一个变更交给本机调度脚本，由它按进度规则依次运行 apply、quality、verify、archive，并在归档后执行出口动作。签字仍由用户在会话中手写（见 ADR-0011）。
-_Avoid_: 自动驾驶、交接循环
-
-**Autopilot Decision（托管决策）**:
-托管中需要用户决定的一件事，写成变更目录 `decisions/D-<四位数字>.json`：提问决策、会话告警、出口决策与出口告警。状态为 `pending`、`answered`、`used`、`void`，按预期状态比较后写入；文件随变更归档，保存提问原文与回复。
-_Avoid_: 决策请求、决策记录
-
-**Decision Card（决策卡片）**:
-托管决策在飞书中的卡片：问题与选项原样复制，用户点选或填写后由桥接脚本核对并写入回复。只认配置中本人的 `operator_id`；卡片变成「已记录」才算点选成功。
-_Avoid_: 审批卡片
-
-**Exit Action（出口动作）**:
-托管中变更归档后由调度脚本执行的对外写入：提交与合并、推送。每一项由 agent 只读起草，调度脚本核对计划，用户在决策卡片上确认后执行并回读。
-_Avoid_: 收尾动作、外发动作
-
 **Fact Research（事实预调研）**:
 explore 之前，由一个只读子 agent 针对一个主题查明代码现状、既有约定与外部事实的步骤，结果按五段契约写入变更根目录的 `research.md`，只写事实与出处，不写推荐方案。与 explore 不同，它不与用户讨论（见 ADR-0012）。`research.md` 与 `discussion-log.md` 分开，后者只记讨论与决策（见 ADR-0014）。
 _Avoid_: 预调研、先行调研
 
 **In-flow Agent（流程内 agent）**:
-用户启动、在仓库中执行 OpenSpec 阶段的 agent，包括主会话、它派出的子 agent 与托管的阶段会话，与使用哪个工具或模型无关。评审约束它的检查时，默认假设它会出错、会走捷径，不会有意伪造。
+用户启动、在仓库中执行 OpenSpec 阶段的 agent，包括主会话与它派出的子 agent，与使用哪个工具或模型无关。评审约束它的检查时，默认假设它会出错、会走捷径，不会有意伪造。
 _Avoid_: 本机 agent
 
 **External Input（外部输入）**:
@@ -176,7 +160,7 @@ _Avoid_: 运行前提、评审前提
 _Avoid_: 范围外问题
 
 **Finding Card（问题卡片）**:
-技术评审与质量评审汇总中为每条开放问题写的转述：Blocker 与 Major 写现在卡住什么、在哪一步、会看到什么、什么时候碰到、你可以怎么选，Minor 写 1 行。固定句子见 `skills/openspec-technical-review/shared/finding-card.md`。它不替代原始报告的 finding，两者不一致时以原始报告为准。与托管的决策卡片无关。
+技术评审与质量评审汇总中为每条开放问题写的转述：Blocker 与 Major 写现在卡住什么、在哪一步、会看到什么、什么时候碰到、你可以怎么选，Minor 写 1 行。固定句子见 `skills/openspec-technical-review/shared/finding-card.md`。它不替代原始报告的 finding，两者不一致时以原始报告为准。
 _Avoid_: finding 卡片、白话卡片、风险卡片
 
 **Sign-off Card（手写操作卡）**:

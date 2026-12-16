@@ -69,4 +69,4 @@
 - 第 1、2 轮开放 Blocker 的回复模板，每条 Blocker 写一行，例如：`ARCH-03 risk accepted，理由：<预拟理由>，复查触发阈值：<预拟阈值>`；判为误报时写 `ARCH-03 误报，理由：<预拟理由>`。
 ## 非评审弹窗选项后果表
 
-选项名称与执行结果由当前步骤定义。标签以选项原名开头，后接下一步。推荐项写「推荐」及理由。问题最后逐项写出本例后果。托管按选项原名回填。旧规划档位看 `apply-gate-check.md`，运行假设看 `../../openspec-explore/shared/operating-assumptions.md`，切片看 `../../openspec-propose/shared/task-slicing.md`，归档与同步看 `../../openspec-archive-change/SKILL.md`。受管规划和等价代码的确认使用 CLI 终端。
+选项名称与执行结果由当前步骤定义。标签以选项原名开头，后接下一步。推荐项写「推荐」及理由。问题最后逐项写出本例后果。旧规划档位看 `apply-gate-check.md`，运行假设看 `../../openspec-explore/shared/operating-assumptions.md`，切片看 `../../openspec-propose/shared/task-slicing.md`，归档与同步看 `../../openspec-archive-change/SKILL.md`。受管规划和等价代码的确认使用 CLI 终端。
