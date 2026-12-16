@@ -1,113 +1,119 @@
 # OpenSpec 工作流速览
 
-> 本文是流程速览。规则以各 skill 的事实源文件为准：
-> `skills/openspec-technical-review/shared/phases.md`、`gate-policy.md`、`gate-levels.md`，
-> `skills/openspec-apply-change/shared/post-implementation-changes.md` 与
-> `skills/openspec-code-quality/shared/dual-axis-review.md`。
->
-> **【A】** 表示 `add-review-assumptions` 的待实现规则，不适用于当前流程。
+**先按任务目的分类，确定要分析和验收什么；再按实际影响分级，确定编码前谁来评审。** 缺陷（Bug）、需求、优化共用一套流程。分类不是独立命令，也不直接决定 L0～L3。
 
-## 变更状态（截至 2026-11-25）
+图中 `propose` 等命令省略 `/opsx:` 前缀。`pre-review` 和 `admit` 是内部检查，不需要用户单独运行。接续已有变更时，先用 `/opsx:progress` 查看当前阶段和下一步。
 
-| 变更 | 状态 | 对本文的影响 |
-|---|---|---|
-| `add-technical-review-convergence` | 已归档 | 定稿轮、签字后规划修改登记及收敛检查已生效 |
-| `classify-quality-findings-by-root-cause` | 已归档 | 质量评审按根因类别询问；规划修改走 `/opsx:update` |
-| `add-review-assumptions` | 已通过技术评审并签字，待实现 | 【A】标记保留，归档后再更新速览 |
-
----
-
-## ① 规划
+## ① 从任务分类到规划
 
 ```text
-（有未决决策）grill ─→ 共识写入 discussion-log + CONTEXT.md + docs/adr/
-│ 决策要先查事实：research / explore 查清 → 回到 grill
-│ L0/L1 可跳过 grill；没有未决项 → 直接 propose
-│
-└─ explore ─→ proposal.md（第一性原理）─→ design.md（方案四维对比 + 测试 Seam）
-   │ 【A】L2/L3：design 写「运行假设」三行
-   │      使用者（谁、几个人、签字人是不是作者）
-   │      威胁模型（默认写「按 ADR-0016」；要防有意伪造时写出要防的检查）
-   │      规模上限（每类对象的数字上限，或写「无数量对象」；没有全局默认值）
-   │
-   └─ propose / ff ─→ specs + tasks.md（垂直切片 + 阻塞 DAG）─→ ◆ 卡点①：STE + 变更模型
-      │
-      └─ 分级 ─→ L0/L1 有依据且无审查对象可免审；MVP 不改变判定
-                 重要业务规则先独立复核，再派信号映射及其他有对象的专项
-                 已有汇总不改免审；受管终端批准，非受管手写签字
+收到任务 → 先读用户原话、已有事实和已确认的决定
+  │
+  ├─ 缺陷（Bug）→ 应该怎样，实际怎样？
+  │    依次对照业务规则、原设计、实际结果，定位根因和直接影响
+  │    ├─ 实现偏离正确设计 → 恢复既定行为，核对直接调用方
+  │    ├─ 设计偏离已确认规则 → 先更正设计和规格场景，再查实现
+  │    └─ 规则缺失或冲突 → 列出不同结果，请用户决定；此前不选方案、不分级
+  │
+  ├─ 需求 → 哪些行为要变，哪些必须保留？
+  │    列出新增、修改、删除和保留的规则，核对条件组合、关联流程、存量与在途数据
+  │
+  └─ 优化 → 改善哪个指标，哪些结果不能变？
+       明确衡量方法、输入负载和可变部分，核对上下游、失败行为、兼容与数据时效
+  ↓
+明确预期（混合任务合并各类检查，已有共识不重复问）
+  ├─ 缺事实 → 用 explore 查证受影响的路径；需要先收集证据时用 research
+  ├─ 缺业务决定 → 用 grill 只问未决项，或直接请用户确认
+  └─ 依据充分 → 直接进入规划，不要求依次运行上述命令
+  ↓
+选方案前，用正常、拒绝、异常、组合和临界场景核对业务规则与不变量
+  ↓
+新建：propose / ff（卡点①）｜修改已有规划：update（卡点②）
+  ├─ proposal.md → 目标、范围、保留行为与第一性原理分析
+  ├─ design.md   → 方案对比、选择理由；L2/L3 写运行假设与测试 Seam 决策
+  ├─ specs/      → 增量规则、场景及可观察的预期结果
+  └─ tasks.md    → 实施与验收任务；L2/L3 按垂直切片列出依赖
+  ↓
+分级前双向核对（直接提案和免审路径也要做）
+  ├─ 正向：每条规则 → 规格场景 → 设计如何保证 → 实施与验收任务
+  └─ 反向：每项任务或机制 → 对应目标、规则或必要技术约束
+  ↓
+缺依据、有冲突或无法验收 → 返回补查、确认或补规划；否则进入分级
 ```
 
-## ② 技术评审
+缺陷修复要增加机制时，先说明**只做最小修复，哪个场景仍会失败**。例如，查询漏了筛选条件，应恢复筛选并验证列表和导出，不因此新增缓存。混合任务中的缺陷部分也要做这项检查。
+
+## ② 从分级到编码前批准
 
 ```text
-review ─→ 【A】前置：L2/L3时，缺运行假设或缺任一行 → 中止，用 update 补写
-│ 【A】评审 agent 先读运行假设：
-│      流程内 agent → 按「会出错、会走捷径，不会有意伪造」评审
-│      外部输入 / 对外发送的内容 → 按攻击者评审
-│ 【A】Blocker / Major 的触发场景以代码开头，数量不超过规模上限：
-│      [T1] 正常使用 ｜ [T2] 出错 ｜ [T3] 走捷径 ｜ [T4] 外部输入
-│      写不出代码或超出上限 → 写入「假设外观察」：不计数、不影响裁决、不询问用户
-│
-├─ BLOCKED ─→ 改 design（在「评审意见闭环记录」登记每条 Blocker）─→ review
-│ │ 【A】重审范围：第 1 轮审全文；之后只审闭环记录列出的节
-│ │      范围外的新发现：带 T 代码的 Blocker 进 findings，其余写入「建议」
-│ │      放宽运行假设 → 全量重审，重跑全部纳入维度；措辞或用户选择的收窄 → 不重走
-│ │ 第 3 轮起仍为 BLOCKED：冻结方案，只能收窄范围 / 移到后续变更 / risk accepted
-│ │ 收窄范围只关闭对应位置和涉及代码模块均已从保留规划中移除的 Blocker
-│ │ 误报 / risk accepted → 具名留痕，不重走
-│ │ 【A】撤销接受或驳回 → 追加撤销记录（保留原记录），闭环状态改回 open
-│ │      explain 解析这类 finding 时写出重新打开的代价（每种处理要重走的维度）
-│
-└─ READY（定稿轮）─→ 每条 Major 选一种处理（Minor 可以按维度一次选）：
-   │ 写成任务 / 接受 / 移到后续变更 → 不重新评审
-   │ 改变技术决策 → 只重审受影响的维度（不作为推荐项）
-   │ 【A】定稿后重审：只审登记表列出的「文件:行号」
-   │
-   └─ 签字 ─→ 改规划时，每次登记一种档位
-        措辞 / 条件落点 / 范围收窄 → apply 时确认规划档位 → 放行
-        方案变更 → 重审受影响的维度
-        【A】放宽运行假设 → 记为方案变更，全量重审
-        【A】运行假设的措辞或用户选择的收窄 → 记为措辞或范围收窄，不重走
-        规划已改而没有登记 → apply 停止
+按本次新增或修改的行为分级（不看方案名，MVP 与完整方案同判）
+  ├─ L0 → 无业务或关键技术行为变化、无审查对象，有依据免审
+  ├─ L1 → 有对象就评对应专项；无对象且能说明范围、保留行为和验证方法才免审
+  └─ L2 / L3 → 必评，至少一个角色；核对运行假设，L3 建议第二人复核
+  ↓
+主会话核实事实和场景 → 选角色、说明未选理由 → 提交 overview.md 分级行
+  ↓
+pre-review 只读校验分级、角色和规划版本
+  ├─ invalid  判定无效 → 停止，核对差异并用 update 补齐或恢复记录后重判
+  ├─ legacy   历史变更 → 按旧记录核对，不自动免审
+  ├─ exempt   明确免审 → 跳过 review 和签字，进入 ③ 的 apply 前置检查
+  └─ required 必评 → review（已有汇总先核对版本与重审范围）
+       ├─ 仅重要业务规则 → 未参与设计的业务角色独立复核
+       ├─ 仅技术影响 → 并行评审所选专项
+       └─ 两者都有 → 先独立业务复核；无业务阻断后，再并行评审所选专项
+       ↓
+     汇总 review-summary.md（业务阻断时列出待执行专项，不提前分发）
+       ├─ BLOCKED → 处理阻断项和待处理条件；需改规划时走 update，按影响重审
+       └─ READY_FOR_HUMAN_APPROVAL → 等待负责人批准 → 进入 ③
 ```
 
-## ③ 实现与收口
+- **谁来审**：涉及权益、资格、数据归属、关键状态等重要规则时，必须独立业务复核。架构、并发、性能、数据库、安全五个专项按影响选择，不能漏掉升级信号对应的专项。仅业务复核也要报告和批准。
+- **评审边界**：L2/L3 的[运行假设](../skills/openspec-explore/shared/operating-assumptions.md)须写明用户、威胁模型和规模上限，缺项先用 `update` 补齐。按正常使用、出错、走捷径、外部输入核对触发场景；假设外观察不计入裁决。
+- **如何记录**：`propose` / `ff` 首次判定，`update` 实质修改后重判。用 `opsx check-plan <变更名> --pre-review` 提交判定，不必生成完整总览。已有评审汇总不得改走免审。旧判定过期不能只换规划哈希。
+- **如何处理问题**：先处理实质 Blocker，再由用户决定开放 Major 的处理方式。第 3 轮评审结果起冻结方案，仍阻断时只选收窄范围、移到后续变更或接受风险。业务阻断解除后，核对同版依据和原判定，只补齐本轮待执行专项。
+- **何时重审**：定稿后修改规划须登记。措辞、条件落点、范围收窄不重审；方案变更重审受影响的维度。放宽运行假设或改动跨维度基础时全量重审。受管变更修改已批准的规划后，即使不重审也须重新批准。
+- **谁来批准**：可提交人工批准不等于已批准。受管变更由负责人在终端运行 `opsx approve <变更名>`；非受管变更由负责人在 `review-summary.md` 手写签字。
+
+## ③ 从实施到按原任务目的验收
 
 ```text
-apply ─→ ◆ 卡点③：签字与规划输入版本校验（逐文件 SHA-256 + 登记表）→ STE → 变更模型
-│ 按切片实现 + TDD；证据先于勾选（evidence 绑定实现指纹）
-│ 勾选后再改代码 → 在 tasks.md「实现后修改登记」登记一种档位：
-│   非行为 / 仅测试 → 不开新一轮 ｜ 等价（用户确认）→ 只重跑 Standards ｜ 行为 → 新增任务，两轴增量重跑
-│
-└─ quality ─→ Standards ∥ Spec Fidelity → code-review-summary（有 open 的 Blocker 即 BLOCKED）
-   │ 【A】两个角色都引用 ADR-0016：约束流程内 agent 的检查按「出错 / 走捷径」评审，其他判据不变
-   │ 逐条询问开放的 Blocker、Major（PASSED 时也问）。普通 Minor 不问，也不阻断归档
-   │ 任一轴在结论中列为条件的 Minor 按收尾规则询问。回答前后，本条均不阻断归档
-   │ 按双轴评审规则的「动作类别」提供选项；update-design 走规划更新
-   │ 代码修复新增任务；规划修改只提示运行 update，quality 不改已有规划
-   │ 未处理的 Sonar 行单独询问：修复 / 误报 / 接受
-   │
-   └─ verify ─→ 三维校验 + 条件核对 + 证据新鲜度 + 双轴裁决核对 + ◆ 卡点④
-      │ 核对签字后每个登记行的档位，不符合判据记 CRITICAL
-      │ 收窄范围关闭的 Blocker：核对位置和涉及代码模块均已从保留的 design / specs / tasks 移除
-      │
-      └─ archive ─→ 前置阻断 → specs 同步 → changes/archive/ → recap.md
+apply（卡点③）→ 复查 pre-review、规划版本及适用的批准、登记和评审条件
+  │  免审也须在首次写入前通过 admit；缺汇总不等于免审
+  ↓
+按切片实施 → 先写失败测试，再实现 → 执行验证 → 记录切片证据 → 勾选任务
+  ↓
+是否执行 quality？（与编码前是否免审分开判断）
+  ├─ MVP 或 L2/L3 → 必须执行
+  └─ 非 MVP 的 L0/L1 → 推荐执行；未启用可直接进入 verify，已有报告仍须核对
+  ↓
+quality → 固定同一代码基线，两轴独立并行
+  │  工程规范（Standards）｜规格忠实度（Spec Fidelity）
+  ├─ 需修代码 → 补任务（已有技术评审时走 update）→ apply → 按修改档位复评
+  ├─ 需改规划 → update → 按影响重审和批准，不在 quality 中直接改规划
+  └─ 通过且报告仍有效 → verify
+  ↓
+verify（卡点④）→ 按原始场景逐项比对输入、预期和实际证据，免审也要验证回归
+  ├─ 缺陷 → 同一输入复现原偏差，核对修复结果和直接调用方是否回归
+  ├─ 需求 → 逐条验收新增、修改、删除和保留的规则，覆盖生效前、当时和之后
+  └─ 优化 → 同数据、同负载、同口径对比指标和保留行为；查询加速但漏行不通过
+  ↓
+核对完备性、正确性、一致性、评审条件、切片证据和双轴裁决 → verification.md
+  ├─ FAIL → 返回对应阶段修复，按需复评，再 verify
+  └─ PASS → archive 前置校验 → 确认主规格同步选择 → 最后复核并移动到归档目录
+              └─ 按选择同步主规格 → 自动生成 recap.md → 按需交接云舟任务和工作树
 ```
 
-## 受管变更速查
+- **四个卡点**：`propose` / `ff`、`update`、`apply`、`verify` 均先做 STE 检查，再做变更模型检查。`verify` 把阻断项记为 CRITICAL，未通过不得归档。
+- **双轴评审**：任一轴有未闭环 Blocker 或来自 Major 的未处理条件即阻断。开放 Blocker、Major 和列为条件的 Minor 需询问用户；Minor 不阻断归档。配置了 Sonar 时，另查本次修改行。
+- **实现后修改登记**：非行为、仅测试不另开一轮；等价修改经用户确认后重跑 Standards；行为修改新增任务，更新证据并增量重跑两轴。
+- **主规格同步**：`tracked` 模式归档前仅预览和确认，移动成功后才按选择同步。中断可续办，不重复移动。`local` 模式不写主规格。完成清单生成失败不回退归档。
 
-- 技术评审把固定输入与 findings 交 `opsx review-publish`；达到批准状态后由负责人运行 `opsx approve <变更名>`。
-- 规划与代码基线后差异走 `opsx diff-check`。规划修改需要新批准，等价代码需要终端确认，行为修改需要任务与重新验证。
-- 两个独立评审者共用固定指纹，结果交 `opsx quality-publish`。完成验证与条件核对后用 `opsx verify-publish`。
-- 旧变更兼容旧报告、签字和登记；变更终点、待环境补测与分镜的手写操作卡仍适用。
+## 受管变更与辅助命令
 
-## 旁路
+- 受管变更用 `opsx review-publish`、`opsx quality-publish`、`opsx verify-publish` 发布对应结果，用 `opsx diff-check` 登记规划或实现修改。旧变更沿用原报告、签字和登记规则。
+- 同一检出同一时间只实现一个变更（从 `apply` 到 `archive`）。`opsx pause <变更名> --reason <原因>` 暂缓，`opsx resume <变更名>` 恢复。暂缓不隔离代码，也不免除批准或验证。
+- 按需使用 `/opsx:overview` 查看变更总览、`/opsx:explain` 解析评审问题、`/opsx:video` 制作讲解视频、`/opsx:sync` 独立同步主规格、`/opsx:recap` 查看或补生成完成清单。
 
-```text
-随时   ─→ progress（进度）/ overview（总览）/ explain（解析 finding）/ video（讲解视频）
-约束   ─→ 同一检出中，同一时间只有一个变更处于 apply 到 archive 之间
-```
+规则来源：[阶段与交接](../skills/openspec-technical-review/shared/phases.md) · [任务分类](../skills/openspec-explore/shared/first-principles.md) · [评审分级](../skills/openspec-technical-review/shared/gate-levels.md) · [裁决与重审](../skills/openspec-technical-review/shared/gate-policy.md) · [实施准入](../skills/openspec-technical-review/shared/apply-gate-check.md) · [实现后修改](../skills/openspec-apply-change/shared/post-implementation-changes.md) · [双轴评审](../skills/openspec-code-quality/shared/dual-axis-review.md) · [场景验收与归档](../skills/openspec-technical-review/shared/phase6-verification.md)
 
----
-
-最后更新：2026-11-25
+最后更新：2026-12-16
