@@ -38,7 +38,7 @@ The view SHALL check the rules in this order and SHALL use the first rule that m
 
 The entry SHALL contain the rule ID in `rule`. For R10 the entry SHALL contain `archive.blockers` in `blockers`, including the blockers of the verify verdict. When `preReview.decision` is `legacy`, `tier` is `null` and `tasks.done` is greater than 0, the entry SHALL contain a note that the change has no tier line and is handled as a historical change. `archive.warnings` SHALL be copied to `warnings` and SHALL NOT change the rule. The entry SHALL contain `reviewStale`: `archive.review.stale` when the review applies and that value is `true` or `false`, `false` when the review does not apply, and `null` when the review applies and the gate does not report a boolean `stale`. When `reviewStale` is `null` and R8 matches, the blockers SHALL contain a blocker that asks the user to sync the copy of `openspec-technical-review`.
 
-上表 SHALL 先计算原有的阶段、规则和阶段建议。通过文件契约检查的 `paused` 状态 SHALL 不改变阶段、规则、任务、卡点或门禁事实，但最终输出的 `next` SHALL 改为 `node <AUTOPILOT>/autopilot.mjs resume <name>`，其中 `<AUTOPILOT>` 表示已安装托管脚本的目录。若状态为 `unknown`，`next` SHALL 指向修复状态文件，不得推荐 apply 或托管。字段缺失也 SHALL 作为未知状态处理。状态只覆盖下一步的显示，不改变 R1–R11 的匹配顺序。
+上表 SHALL 先计算原有的阶段、规则和阶段建议。通过文件契约检查的 `paused` 状态 SHALL 不改变阶段、规则、任务、卡点或门禁事实，但最终输出的 `next` SHALL 改为 `opsx resume <name>`。若状态为 `unknown`，`next` SHALL 指向修复状态文件，不得推荐 apply。字段缺失也 SHALL 作为未知状态处理。状态只覆盖下一步的显示，不改变 R1–R11 的匹配顺序。
 
 #### Scenario: Planning artifacts are not complete
 - **WHEN** a change has `proposal.md` and no `tasks.md`
@@ -144,6 +144,11 @@ The entry SHALL contain the rule ID in `rule`. For R10 the entry SHALL contain `
 - **WHEN** 受管汇总声称通过，独立业务报告缺失或发布凭据不符
 - **THEN** 命中 R2，列明恢复原因，不能签字或开工
 
+#### Scenario: 暂缓条目的下一步是 opsx resume
+- **WHEN** 变更通过文件契约检查，状态为 `paused`，规则为 R6
+- **THEN** 条目的 `next` 为 `opsx resume <name>`
+- **AND** 阶段、规则、任务与卡点与未暂缓时相同
+
 ### Requirement: The progress view SHALL list archived changes without running the gate
 
 The view SHALL list each directory in `<planningHome.changesDir>/archive/` in `archived` with `name` and `date`. `planningHome` SHALL come from the `openspec status` output of an active change; when there is no active change, the view SHALL use `<root>/openspec/changes/archive/`. For a directory name `YYYY-MM-DD-<name>`, `date` SHALL be `YYYY-MM-DD` and `name` SHALL be `<name>`. For other directory names, `name` SHALL be the directory name and `date` SHALL be `null`. The view SHALL NOT run `implementation-gate.mjs` for archived changes.
@@ -201,7 +206,7 @@ When `openspec status` or `facts` fails or does not finish in 60 seconds for one
 
 状态读取错误 SHALL 不影响其他可读条目的阶段推导。若该条目的其他事实可读，SHALL 保留其阶段与任务，显示状态错误，进度视图仍退出 0。状态文件 SHALL 不被进度视图创建或修改。
 
-独立入口 SHALL 在执行门禁之前核验门禁候选的真实路径。可信安装根 SHALL 只有本机统一安装根 `~/.tigger/skills` 和本机托管配置 `trustedSkillRoots` 中登记的根。进度脚本自身的位置 SHALL 不作为信任依据。托管配置不存在时 SHALL 只认可统一安装根；配置存在但不能解析时 SHALL 退出 2。`--gate` 只选择路径，不授予信任。候选脚本 SHALL 为可信根下对应的普通脚本，不得位于当前或登记项目的检出中。来源无法核实时 SHALL 退出 2，不运行脚本或回退。进度视图 SHALL 以 `openspec list` 给出的项目根传 `--repo` 读取 `facts`。
+独立入口 SHALL 在执行门禁之前核验门禁候选的真实路径。可信安装根 SHALL 只有本机统一安装根 `~/.tigger/skills` 和环境变量 `OPENSPEC_TRUST_CONFIG` 所指 JSON 文件的 `trustedSkillRoots` 中登记的根。进度脚本自身的位置 SHALL 不作为信任依据。环境变量没有设置或为空时 SHALL 只认可统一安装根。所指文件不能读取、不是 JSON，或 `trustedSkillRoots` 不是绝对路径数组时 SHALL 退出 2。进度视图 SHALL 不读取 `~/.openspec-autopilot` 与 `OPENSPEC_AUTOPILOT_HOME`。`--gate` 只选择路径，不授予信任。候选脚本 SHALL 为可信根下对应的普通脚本，不得位于当前项目的检出中。来源无法核实时 SHALL 退出 2，不运行脚本或回退。进度视图 SHALL 以 `openspec list` 给出的项目根传 `--repo` 读取 `facts`。
 
 默认表格 SHALL 将原因作为普通文本显示，转义换行、控制字符和表格分隔符。机器输出中的原因为数据，不是命令或推进依据。
 
@@ -219,7 +224,7 @@ When `openspec status` or `facts` fails or does not finish in 60 seconds for one
 - **THEN** 进度视图退出 2，不运行该门禁
 
 #### Scenario: 统一安装根中的门禁不需要登记
-- **WHEN** 门禁位于 `~/.tigger/skills` 下的对应位置，本机没有托管配置
+- **WHEN** 门禁位于 `~/.tigger/skills` 下的对应位置，没有设置 `OPENSPEC_TRUST_CONFIG`
 - **THEN** 进度视图正常输出
 
 #### Scenario: 项目根不是检出根
@@ -230,6 +235,18 @@ When `openspec status` or `facts` fails or does not finish in 60 seconds for one
 - **WHEN** DDD 的状态文件损坏，另一个变更状态符合文件契约
 - **THEN** DDD 仍显示原阶段与状态错误，另一个变更照常显示
 - **AND** 进度视图退出 0，不写文件
+
+#### Scenario: 环境变量登记的可信根
+- **WHEN** `OPENSPEC_TRUST_CONFIG` 指向的文件在 `trustedSkillRoots` 中登记了一个副本根，门禁位于该根的对应位置，且不在当前项目的检出中
+- **THEN** 进度视图正常输出
+
+#### Scenario: 信任配置无法解析
+- **WHEN** `OPENSPEC_TRUST_CONFIG` 指向的文件不是合法 JSON
+- **THEN** 进度视图退出 2，提示中写出该文件路径，不运行门禁
+
+#### Scenario: 托管配置不再授予信任
+- **WHEN** `~/.openspec-autopilot/config.json` 的 `trustedSkillRoots` 登记了一个副本根，没有设置 `OPENSPEC_TRUST_CONFIG`，门禁只在该副本根中
+- **THEN** 进度视图退出 2，提示同步到 `~/.tigger/skills` 或设置 `OPENSPEC_TRUST_CONFIG`
 
 ### Requirement: 进度视图 SHALL 显示每个变更做什么
 

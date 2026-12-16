@@ -7,7 +7,7 @@
 
 ### Requirement: opsx CLI SHALL reside under skills and expose unified subcommands
 
-`skills/openspec-technical-review/scripts/opsx.mjs` SHALL provide a zero-dependency Node.js CLI wrapping `openspec` and internal gate scripts with subcommands `init`, `status`, `check-plan`, `approve`, `slice-done`, `finish`, `cleanup` and `ci-check`. It SHALL validate `<change>` and `<sliceId>` against `/^[A-Za-z0-9][A-Za-z0-9._-]*$/` with real-directory confinement under `openspec/changes/`, validate `--task` against `/^[A-Za-z0-9._-]+$/`, invoke `openspec` and internal scripts via `execFileSync` argument arrays without `shell: true`, enforce non-symlink regular file and 64 KiB maximum size on `.opsx/state.json`, write `opsx_managed: true` into `.openspec.yaml` on `init`, and register `/^\.opsx\/state\.json$/` in `implementation-gate.mjs` `ARTIFACT_ALLOWLIST`. It SHALL exit with code 0 on success, code 1 on gate blocks, and code 2 on argument or environment errors.
+`skills/openspec-technical-review/scripts/opsx.mjs` SHALL provide a zero-dependency Node.js CLI wrapping `openspec` and internal gate scripts with subcommands `init`, `status`, `check-plan`, `approve`, `slice-done`, `finish`, `cleanup`, `ci-check`, `pause` and `resume`. `pause` and `resume` SHALL follow spec `change-pause`. It SHALL validate `<change>` and `<sliceId>` against `/^[A-Za-z0-9][A-Za-z0-9._-]*$/` with real-directory confinement under `openspec/changes/`, validate `--task` against `/^[A-Za-z0-9._-]+$/`, invoke `openspec` and internal scripts via `execFileSync` argument arrays without `shell: true`, enforce non-symlink regular file and 64 KiB maximum size on `.opsx/state.json`, write `opsx_managed: true` into `.openspec.yaml` on `init`, and register `/^\.opsx\/state\.json$/` in `implementation-gate.mjs` `ARTIFACT_ALLOWLIST`. It SHALL exit with code 0 on success, code 1 on gate blocks, and code 2 on argument or environment errors.
 
 新判定的 `check-plan` SHALL 保留必选区块、STE 和变更模型检查。没有 `--pre-review` 时只读核对已有判定，不得从设计中的 MVP 字样、信号缺失或旧等级推断免审。缺判定、冲突或过期时返回 1，说明原因，不推荐直接实施。历史记录按兼容规则读取。
 
@@ -45,6 +45,11 @@
 #### Scenario: 非受管变更提交明确判定
 - **WHEN** 无受管标记和状态，提交与当前规划相符的新版必评行
 - **THEN** 只写分级行，保留总览其余正文，不创建 `.opsx/state.json`
+
+#### Scenario: Pause and resume are opsx subcommands
+- **WHEN** a caller runs `opsx pause demo-change --reason "等待接口方确认"` and then `opsx resume demo-change`
+- **THEN** the first command writes `paused` with that reason into `openspec/changes/demo-change/change-state.json`, and the second writes `enabled`
+- **AND** neither command runs a script under `openspec-autopilot`
 
 ### Requirement: opsx approve SHALL prevent non-interactive agent forgery
 
@@ -105,7 +110,7 @@
 
 ### Requirement: opsx finish, cleanup and ci-check SHALL close the change lifecycle
 
-`opsx finish <change>` SHALL verify implementation gates and `verification.md`, read `specs_mode` from `<planningHome>/openspec/config.yaml` (defaulting to `tracked`): when `specs_mode` is `local` (or `tracked` with no delta specs under `specs/`), it SHALL invoke `review-write.mjs archive` with `sync: { choice: "not-needed" }` to move the change under `<planningHome>/openspec/changes/archive/YYYY-MM-DD-<change>/` and print `/opsx:recap <change>` guidance; when `specs_mode` is `tracked` and delta specs exist, it SHALL fail closed with exit code 1 without modifying files and instruct the caller to use `/opsx:archive <change>`. `opsx cleanup` SHALL list active changes untouched for at least `--days` days (default 14) and support `--pause <reason>` for batch pausing. `opsx ci-check [--base <rev>]` SHALL default to `origin/HEAD` as the comparison base, validate any active or newly archived `.opsx/state.json` touched in `<base>...HEAD`, and exit with code 2 with a clear error message when the comparison base ref is missing.
+`opsx finish <change>` SHALL verify implementation gates and `verification.md`, read `specs_mode` from `<planningHome>/openspec/config.yaml` (defaulting to `tracked`): when `specs_mode` is `local` (or `tracked` with no delta specs under `specs/`), it SHALL invoke `review-write.mjs archive` with `sync: { choice: "not-needed" }` to move the change under `<planningHome>/openspec/changes/archive/YYYY-MM-DD-<change>/` and print `/opsx:recap <change>` guidance; when `specs_mode` is `tracked` and delta specs exist, it SHALL fail closed with exit code 1 without modifying files and instruct the caller to use `/opsx:archive <change>`. `opsx cleanup` SHALL list active changes untouched for at least `--days` days (default 14) and support `--pause <reason>` for batch pausing. With `--pause`, it SHALL apply the write of `opsx pause` to each listed change in the same process, continue after a failed change, write the name and reason of each failure, and exit with code 1 when any change fails. `opsx ci-check [--base <rev>]` SHALL default to `origin/HEAD` as the comparison base, validate any active or newly archived `.opsx/state.json` touched in `<base>...HEAD`, and exit with code 2 with a clear error message when the comparison base ref is missing.
 
 #### Scenario: Finish archives completed change in local specs mode
 - **WHEN** `specs_mode: local` is set, all gates pass, and `opsx finish demo-change` runs
@@ -122,6 +127,11 @@
 #### Scenario: ci-check reports missing base ref with exit code 2
 - **WHEN** `opsx ci-check` runs in a repository where the default `origin/HEAD` or supplied `--base <rev>` ref does not exist
 - **THEN** `opsx` prints a clear message naming the missing ref and exits with code 2
+
+#### Scenario: Cleanup pauses every stale change in process
+- **WHEN** `opsx cleanup --days 14 --pause "季度规划后再处理"` runs with two stale active changes, and one of them has a `change-state.json` that is a symlink
+- **THEN** the other change has `paused` with that reason, and the symlinked file is not changed
+- **AND** `opsx` writes the name of the failed change and exits with code 1
 
 ### Requirement: 生命周期入口 SHALL 复用编码前判定与批准事实
 
