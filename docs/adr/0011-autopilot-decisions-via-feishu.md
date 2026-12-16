@@ -1,6 +1,6 @@
 # ADR-0011: 托管期间的用户决策只经飞书卡片进入，对外写入由调度脚本在决策后执行
 
-- 状态：已接受
+- 状态：已被 [ADR-0020](0020-retire-autopilot-keep-pause.md) 取代（2026-12-15）
 - 日期：2026-11-16
 - 决策者：agent-skills 团队（用户 2026-11-06 至 2026-11-16 在 `add-autopilot-loop` 的五轮技术评审中确认）
 - 关联变更：`openspec/changes/add-autopilot-loop`（design D14）

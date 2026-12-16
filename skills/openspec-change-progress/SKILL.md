@@ -23,14 +23,14 @@ node <PROGRESS> [--json] [--gate <path>]   # 在项目目录中运行
 ```
 
 - 门禁脚本的缺省候选是 `../openspec-technical-review/scripts/implementation-gate.mjs`（相对本 skill 目录解析，`progress.mjs` 按同一位置查找）。缺省路径不存在（退出码 2，信息写出该路径）时，用 Glob 搜 `**/openspec-technical-review/scripts/implementation-gate.mjs`，再用 `--gate` 传入。
-- **门禁来源**：缺省候选与 `--gate` 都只选择候选，不授予信任；本脚本自身的位置也不是信任依据。运行门禁之前，候选的真实路径须为某个可信安装根中约定位置的普通文件（与缺省候选相对其安装根的位置相同），且不在本项目检出（含 git 检出根）与托管配置 `projects` 所列的检出中。可信安装根只有两种：统一安装根 `~/.tigger/skills`，以及本机托管配置（`OPENSPEC_AUTOPILOT_HOME` 或 `~/.openspec-autopilot` 下的 `config.json`）中 `trustedSkillRoots` 登记的根。托管配置不存在时只认可统一安装根。直接在仓库副本中运行、门禁也在该仓库中时同样退出码 2。核验失败时不运行门禁，按提示把 skill 同步到统一安装根，或在托管配置中登记安装根；同步与登记前先问用户。
+- **门禁来源**：缺省候选与 `--gate` 都只选择候选，不授予信任；本脚本自身的位置也不是信任依据。运行门禁之前，候选的真实路径须为某个可信安装根中约定位置的普通文件（与缺省候选相对其安装根的位置相同），且不在本项目检出（含 git 检出根）中。可信安装根只有两种：统一安装根 `~/.tigger/skills`，以及环境变量 `OPENSPEC_TRUST_CONFIG` 所指 JSON 文件中 `trustedSkillRoots` 登记的根。没有设置该环境变量时只认可统一安装根。直接在仓库副本中运行、门禁也在该仓库中时同样退出码 2。核验失败时不运行门禁，按提示把 skill 同步到统一安装根，或在信任配置中登记安装根；同步与登记前先问用户。
 - 门禁脚本的用法文本中没有 `facts` 时退出码 2，提示同步 `openspec-technical-review`。已安装的 skill 是各自独立的副本，只同步本 skill、不同步门禁脚本时会出现这种情况。同步副本前先问用户。
 - 读取 `facts` 时以 `openspec list` 给出的项目根传 `--repo`。该项目根不是所在 git 检出的根时，条目状态为 `unknown`。
 
 | 退出码 | 含义 |
 |---|---|
 | `0` | 已输出视图。单个变更读取失败也是 `0`，原因写在该条目的 `error`；单个变更状态无法核验也是 `0`，原因写在该条目的 `changeState.error` |
-| `2` | 参数错误、openspec CLI 无法运行、找不到项目的 `openspec/`、找不到门禁脚本、门禁来源无法核验、托管配置无法读取或解析（含 `trustedSkillRoots` 不是绝对路径数组），或门禁脚本不支持 `facts`。原样告诉用户原因 |
+| `2` | 参数错误、openspec CLI 无法运行、找不到项目的 `openspec/`、找不到门禁脚本、门禁来源无法核验、信任配置无法读取或解析（含 `trustedSkillRoots` 不是绝对路径数组），或门禁脚本不支持 `facts`。原样告诉用户原因 |
 
 每个活跃变更约 1 秒（`openspec status` 与门禁 `facts` 各一次），按需运行一次，不轮询。
 ## 何时运行
@@ -55,7 +55,7 @@ node <PROGRESS> [--json] [--gate <path>]   # 在项目目录中运行
 | `reviewStale` | 双轴评审适用时为门禁 `archive.review.stale`（评审后实现有变化，R8 据此在裁决为 `PASSED` 时也回到 quality）；不适用时为 `false`；门禁副本没有给出该字段时为 `null`，R8 成立，卡点提示同步 `openspec-technical-review` 副本 |
 | `notes` | 说明。例如没有分级行、已有勾选的变更按历史变更处理，以及门禁的「不适用」理由 |
 | `openQuestions` | `{ pending, total }`：`design.md`「## Open Questions」中的条目数与没写「结论」的条目数。**只展示，不参与推导，不作为卡点**；由用户或 agent 看过条目后判断是否阻断 |
-| `next` | 下一步命令或人工动作。暂缓时为 `node <AUTOPILOT>/autopilot.mjs resume <变更名>`；状态无法核验时提示修复状态或同步 `openspec-technical-review` 副本，不推荐 apply |
+| `next` | 下一步命令或人工动作。暂缓时为 `opsx resume <变更名>`；状态无法核验时提示修复状态或同步 `openspec-technical-review` 副本，不推荐 apply |
 | `changeState` | `{ state, reason, updatedAt, error, digest }`，从门禁 `facts` 原样复制。`state` 为 `enabled`、`paused` 或 `unknown`。暂缓只覆盖 `next`，阶段、规则、任务与卡点不变；门禁副本没有状态契约时为 `unknown`，`error` 提示同步副本 |
 | `changeDirectory` | `{ path, dev, ino }`：门禁核实的变更目录与目录实例（十进制字符串）；目录无法核实时为 `null` |
 | `error` | 读取失败的原因；此时 `stage`、`rule`、`next`、`changeState`、`changeDirectory` 为 `null`，其他变更照常推导 |

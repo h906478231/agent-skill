@@ -1641,8 +1641,7 @@ const ARTIFACT_ALLOWLIST = [
   /^video\/(storyboard\.md|explainer\.srt)$/, /^video\/media\/.+$/, // openspec-explainer-video
   /^recap\.md$/, // openspec-change-recap（归档后生成，只在变更的归档目录根下）
   /^deployment\.md$/, // openspec-apply-change（验收部署文档，只在变更根目录下）
-  /^decisions\/(autopilot|D-\d{4})\.json$/, // openspec-autopilot（托管记录与托管决策）
-  /^change-state\.json$/, // openspec-autopilot（仅在变更根目录记录推进意愿）
+  /^change-state\.json$/, // opsx pause/resume（仅在变更根目录记录推进意愿）
   /^\.opsx\/state\.json$/, // opsx 统一 CLI 受管状态文件
 ]
 
@@ -2089,7 +2088,7 @@ function collectFacts(repo, changeRoot, head, state) {
 /** `trace` 的字段或语义发生不兼容变更时递增。 */
 const TRACE_VERSION = 1
 
-/** 诊断只包含资料类别与失败类别，避免把不可信路径或系统错误带入托管告警。 */
+/** 诊断只包含资料类别与失败类别，避免把不可信路径或系统错误带入告警。 */
 function traceInputCategory(relative) {
   const [root] = relative.toLowerCase().split('/')
   if (root === 'tasks.md') return '任务'
