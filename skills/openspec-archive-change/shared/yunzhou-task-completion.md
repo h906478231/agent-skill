@@ -1,12 +1,12 @@
 # 归档后完成云舟任务（唯一事实源）
 
 > archive 成功、并且变更关联了云舟任务时执行。`skills/openspec-archive-change/SKILL.md` 用 skill 内相对路径 `shared/yunzhou-task-completion.md` 引用本文件，`claude/commands/opsx/archive.md` 以 skill 名定位引用，不各写一份。
-> 完成任务是对外部系统的写入：每次都要用户确认，不在自动化工作流中执行。
+> 完成任务是对外部系统的写入：每次都要用户确认，不自动完成任务。
 ## 何时执行
 
 - 归档已经成功，变更目录已移到归档目录。归档被拒绝或失败时不执行。
 - 变更关联了云舟任务，判据满足一条即可：
-  1. 变更名为 `yunzhou-<taskId>`（云舟自动化工作流 `workflow/devops-automation-loop-yunzhou.workflow.js` 的命名）；
+  1. 变更名为 `yunzhou-<taskId>`。
   2. `proposal.md`（归档后在归档目录中）有一行 `云舟任务：<taskId>`。propose 与 ff 在变更来自云舟任务时把它写在第一行（`../../openspec-propose/SKILL.md`「云舟任务关联」）；已有变更缺少这一行时，可以手动补写。
 - 两条都不满足时跳过本步：不询问，也不提示。
 ## 步骤
@@ -26,4 +26,3 @@
 - 只修改完成状态，不修改任务描述、负责人、通知人、子任务与 Todo。
 - 本步骤不发布评论。评论分别用 skill `flows-solution-comment`（需求方案评论）、`flows-defect-investigation-comment`（缺陷排查评论）与 `flows-role-comment`（研发说明、协作说明与 commit 登记）。
 - 用户的确认只适用于当前这一个任务；同一会话归档多个变更时，逐个询问。
-- 云舟自动化工作流不执行本步骤：工作流到 verify 与本地 commit 为止，不归档，也不关闭任务。

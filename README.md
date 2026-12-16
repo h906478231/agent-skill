@@ -8,14 +8,12 @@
 skills/          跨 agent 通用能力（46 个），SKILL.md 标准格式
 optional/        按需安装的 skill
 claude/          Claude Code 专用资产（command / subagent），其他 agent 不支持
-plugins/         Claude Code 插件（browser-bookmarks：收藏网页管理），市场清单在 `.claude-plugin/marketplace.json`
-workflow/        云舟编排脚本（`.workflow.js`）与研发流程文档
-mcp-servers/     云舟平台 MCP 集成服务器
-scripts/         打包、引用校验、配置向导
+workflow/        DDD 可视化脚本与 OpenSpec 研发流程文档
+scripts/         打包、安装、引用校验与测试
 docs/            接入与使用文档
 ```
 
-`npx skills` 默认发现 `skills/` 中的通用能力，也可能列出 `plugins/` 中的插件 skill。按需安装时指定 `optional/` 下的 skill 目录。`claude/` 中的命令与子 agent 需手动链接或复制。
+`npx skills` 默认发现 `skills/` 中的通用能力。按需安装时指定 `optional/` 下的 skill 目录。`claude/` 中的命令与子 agent 需手动链接或复制。
 
 ## 快速开始
 
@@ -195,12 +193,11 @@ npx skills remove --skill ddd-aggregate
 
 ## 研发流程
 
-云舟编排的必要判定直接内置于 workflow 与 `skills/openspec-technical-review/shared/phases.md`：按未决项选择 grill/explore，已有共识直接复用，阶段通过需证据，Git 与外部操作单独授权，不额外加载编排 skill。可执行脚本见 `workflow/devops-automation-loop-yunzhou.workflow.js`，参数与用法见 `docs/yunzhou-automation-loop-readme.md`。opencode / Codex / Cursor 等非 Claude Code 环境统一通过 `npx skills` 安装到各自的 skills 目录使用；本仓不再提供 agent 级编排文件（早期的 YAML 形态已废弃）。
+按 `skills/openspec-technical-review/shared/phases.md` 选择阶段：有未决事项用 grill，事实待查用 explore，已有共识直接复用。需要从云舟任务开始时，使用 `/opsx:research --task <taskId>` 读取任务。Git 与外部写入需单独授权。
 
 `workflow/OpenSpec-AI-研发流程.md` —— OpenSpec + 技术评审门禁的完整研发流程：分级规则、门禁裁决、闭环留痕、签字责任、**门禁产物的 git 归属与生命周期**、门禁强制力边界与部署方法。
 
-规则的事实源划分：**面向人的策略**（分级 / 签字责任 / 强制力边界 / git 生命周期）只写在 `workflow/OpenSpec-AI-研发流程.md`；**面向 agent 的执行规则**（分级判定 / finding 字段 / 闭环验证 / 裁决判定 / apply 签字校验）只写在 `skills/openspec-technical-review/shared/`。其余文件一律引用，不复制 —— 改规则时只改事实源那一处。唯一例外是 `workflow/devops-automation-loop-yunzhou.workflow.js`：workflow 运行时无法读取外部文件，所需的判定口令必须内联在脚本里。
-
+规则的事实源划分：**面向人的策略**（分级 / 签字责任 / 强制力边界 / git 生命周期）只写在 `workflow/OpenSpec-AI-研发流程.md`；**面向 agent 的执行规则**（分级判定 / finding 字段 / 闭环验证 / 裁决判定 / apply 签字校验）只写在 `skills/openspec-technical-review/shared/`。其余文件一律引用，不复制 —— 改规则时只改事实源那一处。
 门禁 hook 需在 `~/.claude/settings.json` 注册后才生效，注册方法见该文档「门禁启用与部署」。
 
 ## claude/ 专用资产

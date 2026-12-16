@@ -416,16 +416,26 @@ test('MVP 锁：用户没有提出也没有勾选保留行为时写「无」', a
   assert.match(lock, /agent 不自行修改上限与保留行为，不自行增加保留行为/)
 })
 
-// add-progress-summary-column：propose 的 3 个副本在 proposal 产物规则中写一句话摘要行，进度视图的「做什么」列读这一行。
+test('各入口不再加载已废弃的独立编排 skill', async () => {
+  const removedSkill = 'openspec-orchestration'
+  const skills = await readdir(new URL('../skills/', import.meta.url))
+  assert.ok(!skills.includes(removedSkill))
+  const entries = [
+    ...(await listFiles('workflow')).filter(f => f.endsWith('.workflow.js')),
+    ...(await listFiles('claude/commands/opsx')).filter(f => f.endsWith('.md')),
+    ...(await listFiles('claude/agents')).filter(f => f.endsWith('.md')),
+    ...(await listFiles('skills')).filter(f => /^skills\/[^/]+\/SKILL\.md$/.test(f)),
+  ]
+  for (const file of entries) {
+    assert.ok(!(await read(file)).includes(removedSkill), `${file} 不应引用已废弃的编排 skill`)
+  }
+})
 
-test('签字操作说明：流程文档与集成指南均说明签字行从行首写起', async () => {
+test('签字操作说明：流程文档说明签字行从行首写起，取最后一行', async () => {
   const processDoc = await read(PROCESS_DOC)
   const format = processDoc.split('**签字格式**：')[1]?.split('\n---')[0]
   assert.ok(format, `${PROCESS_DOC} 缺少签字格式`)
   for (const word of ['行首', '最后一行']) assert.ok(format.includes(word), `${PROCESS_DOC} 的签字格式缺少：${word}`)
-  const guideFile = 'docs/devops-openspec-integration-guide.md'
-  const troubleshooting = (await read(guideFile)).split('### 问题：人工签字后重新运行仍提示未通过')[1]?.split('\n### ')[0]
-  assert.ok(troubleshooting?.includes('签字行没有从行首写起'), `${guideFile} 缺少签字行位置的排错原因`)
 })
 
 test('工作流读取判定且所有专项共享同版规格和最小修复要求', async () => {

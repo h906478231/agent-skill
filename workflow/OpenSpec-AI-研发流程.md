@@ -1,6 +1,6 @@
 # OpenSpec + AI Agent 研发流程
 
-> **编排更新**：必要判定直接内置于 workflow 与 `skills/openspec-technical-review/shared/phases.md`，不额外加载编排 skill。下文 grill → explore 的线性示例仅展示能力关系，不是必跑顺序；L2/L3 检查决策充分性，已有有效共识不重复访谈。事实待查用 explore，无阻断未知直接 propose/update。使用与恢复说明见 [云舟自动化循环规范](devops-automation-loop-yunzhou.md)。
+> **阶段选择**：下文 grill → explore 的线性示例不是必跑顺序。L2/L3 检查决策充分性，已有有效共识不重复访谈。事实待查用 explore，无阻断未知直接 propose/update。阶段规则见 `skills/openspec-technical-review/shared/phases.md`。
 
 > **📖 文档说明**  
 > 本文档是面向**人类阅读**的完整汇总版本，包含流程说明、部署指南、FAQ 等。  

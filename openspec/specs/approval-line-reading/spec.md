@@ -79,7 +79,7 @@ The file SHALL also export single lines that mention the signature marker but ar
 
 `skills/openspec-technical-review/shared/gate-policy.md`「机器可读裁决行」and `skills/openspec-technical-review/shared/apply-gate-check.md` SHALL state the reading rule of the requirement above: the key at the start of the line, and the last matching line. The commands in `apply-gate-check.md` SHALL list all matching lines and SHALL NOT use `grep -m1`.
 
-`skills/openspec-technical-review/SKILL.md` Step 2 item 16 and the summary prompt of `skills/openspec-technical-review/technical-review-gate.workflow.js` SHALL state the rule for the writer of the summary: the human confirmation section is the last section, and a quote of the verdict line or the signature line in the body does not start at the start of a line. `workflow/OpenSpec-AI-研发流程.md`「签字格式」and the signature item in `docs/devops-openspec-integration-guide.md` SHALL state that the signature line starts at the start of a line. `scripts/test-doc-consistency.mjs` SHALL assert these texts.
+`skills/openspec-technical-review/SKILL.md` Step 2 item 16 and the summary prompt of `skills/openspec-technical-review/technical-review-gate.workflow.js` SHALL state the rule for the writer of the summary: the human confirmation section is the last section, and a quote of the verdict line or the signature line in the body does not start at the start of a line. The 「签字格式」 section of `workflow/OpenSpec-AI-研发流程.md` SHALL state that the signature key starts the line and the last matching line applies. `scripts/test-doc-consistency.mjs` SHALL assert these texts.
 
 #### Scenario: Apply gate check lists all matching lines
 - **WHEN** `apply-gate-check.md` is read
