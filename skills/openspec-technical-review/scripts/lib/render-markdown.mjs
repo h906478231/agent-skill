@@ -294,10 +294,51 @@ export function normalizeQualityEvidence(input = {}) {
   }))
 }
 
-function qualitySections(prior, evidence = {}) {
+// 回复定位标识同一次决定；重发旧回复不得越过后来的撤回或重开。
+function qualityDecisions(prior, pending, axis) {
+  const existing = section(prior ?? '', '处理记录') ?? ''
+  const history = new Map(), last = new Map()
+  const key = (id, origin) => JSON.stringify([id, origin])
+  for (const line of existing.split('\n')) {
+    const fields = line.split(' | ')
+    const id = /^\| ((?:STD|SPEC)-\d+)$/.exec(fields[0])?.[1]
+    if (!id) continue
+    history.set(key(id, fields[3]), line)
+    last.set(id, line)
+  }
+  const result = []
+  const append = row => {
+    const identity = key(row[0], cell(row[3]))
+    const line = `| ${row.map(cell).join(' | ')} |`
+    if (history.has(identity)) {
+      requireInput(history.get(identity) === line, `${row[0]} 回复来源与历史决定冲突，请核对本次回复`)
+      return
+    }
+    history.set(identity, line)
+    result.push(row)
+  }
+  for (const item of axis) {
+    const old = last.get(item.id)
+    const hash = digestText(`| ${findingRow(item).map(cell).join(' | ')} |`)
+    if (old?.startsWith(`| ${item.id} | 修复 |`) && (item.status !== 'open' || !old.endsWith(`；发现 SHA-256：${hash} |`))) {
+      // 这是核验状态，不是代替用户做决定。即便后来恢复相同正文也不能恢复旧授权。
+      append([item.id, '依据失效', '—', `报告核对：${digestText(old)}`, '发现已关闭或原文不再匹配'])
+    }
+  }
+  for (const row of pending ?? []) {
+    const item = axis.find(item => item.id === row[0])
+    if (row[1] !== '修复' || !/；任务 SHA-256：[a-f0-9]{64}$/.test(row[4])) { append(row); continue }
+    requireInput(item?.status === 'open', `${row[0]} 须为本轴开放发现`)
+    const hash = digestText(`| ${findingRow(item).map(cell).join(' | ')} |`)
+    append([...row.slice(0, 4), `${row[4]}；发现 SHA-256：${hash}`])
+  }
+  return result
+}
+
+function qualitySections(prior, evidence = {}, axis) {
   const sections = []
   for (const [key, [heading, columns]] of Object.entries(QUALITY_SECTIONS)) {
-    const pending = evidence[key]
+    const pending = key === 'decisions' ? qualityDecisions(prior, evidence[key], axis) : evidence[key]
     const existing = prior?.split(`\n## ${heading}\n`)[1]?.split(/\n## /)[0].trim()
     const append = !['coverage', 'deviations'].includes(key)
     if (!append && pending?.length === 0) {
@@ -328,7 +369,7 @@ export function renderQualityReview(change, findings, baseline, { prior, evidenc
       `## Finding 台账\n\n${table(LEDGER_COLUMNS, axis.map(item => [item.id, item.severity, item.firstRound, item.status, item.closedRound, item.closure]))}`,
       ...(role === 'spec-fidelity' && axis.some(item => item.actionCategory) ? [`## 动作类别记录\n\n${axis.filter(item => item.actionCategory).map(item => `- ${item.id}：[分类 ${ACTION_LABELS[item.actionCategory]}]`).join('\n')}`] : []),
       ...(open.length ? [`## 问题卡片\n\n${cards(open)}`] : []),
-      ...qualitySections(prior?.[role], evidence?.[role]),
+      ...qualitySections(prior?.[role], evidence?.[role], axis),
       '## 结论',
       `${role} 结论：${verdict}`,
       baseline.trimEnd(),

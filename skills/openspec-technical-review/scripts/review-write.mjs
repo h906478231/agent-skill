@@ -6,8 +6,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, openSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 
+import { readActionCategory } from './lib/render-markdown.mjs'
 import { GIT_TREE_FINGERPRINT as FINGERPRINT, readVerifyFields, SLICE_HEADING } from './verify-report-fields.mjs'
-import { preReview, REVIEW_ROLES as ROLES, requiredRoles, reviewScope } from './lib/pre-review.mjs'
+import { matchesApproval, planningChain, verifiedBaseline, preReview, REVIEW_ROLES as ROLES, requiredRoles, reviewScope } from './lib/pre-review.mjs'
 import { numberedHeader, unfencedIndices, section, cells, tableRows, unfencedBody, planSections, PLAN_FILES, planNumber, readPlanVersion, planDifferences, planRegistrations, verifiedPlan } from './lib/planning.mjs'
 import { contents, hash, text, specPaths, taskContent, normalizedTasks, planningSnapshot } from './lib/planning.mjs'
 import { changedPlanning, digestText, OpsxStateError, PLANNING_TIERS, planningVersion, prepareOpsxState, publicationMarker, readOpsxState, reportCommitted, reviewReceipt, unsignedReview } from './lib/opsx-state.mjs'
@@ -122,7 +123,7 @@ function verifyPlanningFacts(root) {
   }
 }
 
-/** 分析已排除任务进度的正文。区段和任务范围用于还原没有摘要索引的旧基线。 */
+/** 先读取原文，不能把预勾选的新增任务当作已有进度。 */
 function taskSections(lines) {
   const outside = new Set(unfencedIndices(lines))
   const sections = []
@@ -136,7 +137,7 @@ function taskSections(lines) {
       task = null
       continue
     }
-    const id = outside.has(i) && /^- \[ \] ([A-Za-z0-9][A-Za-z0-9._-]*)(?:\s|$)/.exec(line)?.[1]
+    const id = outside.has(i) && /^- \[[ xX]\] ([A-Za-z0-9][A-Za-z0-9._-]*)(?:\s|$)/.exec(line)?.[1]
     if (id) {
       task = { id, start: i, end: i + 1 }
       current.tasks.push(task)
@@ -153,7 +154,7 @@ function taskSections(lines) {
 
 function isNewTaskSlice({ heading, structure }) {
   const slice = SLICE_HEADING.exec(heading)
-  if (!slice) return false
+  if (!slice || !slice[2].trim()) return false
   const fields = new Map()
   for (const line of structure) {
     const field = /^\s*(Blocked by|Seam|Evidence|Environment)\s*[:：]\s*(\S.*)$/.exec(line)
@@ -163,17 +164,49 @@ function isNewTaskSlice({ heading, structure }) {
   return fields.has('Blocked by') && fields.has('Seam') && fields.get('Evidence') === `evidence/slice-${slice[1]}.md`
 }
 
-/** 只在移除已关联的新增任务或新切片能还原原摘要时放行，兼容已有批准版本。 */
-function matchesNamedTaskAddition(body, expected, references, priorTasks) {
-  const lines = normalizedTasks(body ?? '').match(/[^\n]*\n|[^\n]+$/g) ?? []
-  const sections = taskSections(lines)
-  const ranges = sections.flatMap(section => section.tasks.filter(task => references.has(task.id)))
-  const ids = sections.flatMap(section => section.tasks.map(task => task.id))
-  if (ranges.length !== references.size || new Set(ids).size !== ids.length) return false
-  const withNewSlices = sections.flatMap(section => {
-    const matching = section.tasks.filter(task => references.has(task.id))
-    return matching.length && matching.length === section.tasks.length && isNewTaskSlice(section) ? [section] : matching
-  })
+/** 每条决定按列出的顺序计算摘要；新切片头只归入该切片的第一个任务。 */
+function namedTaskRanges(lines, decisions, replay) {
+  const references = new Set(decisions.flatMap(item => item.tasks))
+  const byId = new Map()
+  const slices = new Map()
+  for (const part of taskSections(lines)) {
+    for (const task of part.tasks) {
+      requireThat(!byId.has(task.id), `任务编号重复：${task.id}`)
+      byId.set(task.id, task)
+    }
+    const first = part.tasks[0]
+    if (first && part.tasks.every(task => references.has(task.id)) && isNewTaskSlice(part) &&
+        lines.slice(first.start, part.end).every(line => !line.trim() || /^(?:- \[| {2,}|\t)/.test(line))) {
+      slices.set(first.id, part.start)
+    }
+  }
+  const block = (start, end) => lines.slice(start, end).join('').replace(/\r\n/g, '\n').replace(/\n+$/, '')
+  const ranges = []
+  for (const { id, location, tasks, taskHash } of decisions) {
+    const path = location.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const atLocation = new RegExp(`(?<![\\w./-])${path}(?![\\w])`)
+    const blocks = tasks.map(key => {
+      const task = byId.get(key)
+      requireThat(task && (/^- \[ \] /.test(lines[task.start]) || (replay && /^- \[x\] /.test(lines[task.start]))),
+        `${id} 缺少未勾选的顶层任务 ${key}`)
+      const body = block(task.start, task.end).replace(/^- \[x\] /, '- [ ] ')
+      requireThat(!/^\s+[-+*]\s+\[[ xX]\]/m.test(body) && new RegExp(`\\b${id}\\b`).test(body) &&
+        atLocation.test(body), `${key} 须对应 ${id} 与发现位置，且不得另含子任务`)
+      return { task, body }
+    })
+    const withHeader = digest(blocks.map(entry => entry.body).join('\n')) !== taskHash
+    const actual = blocks.map(({ task, body }) => {
+      const start = withHeader && slices.has(task.id) ? slices.get(task.id) : task.start
+      ranges.push({ start, end: task.end })
+      return start === task.start ? body : lines.slice(start, task.start).join('').replace(/\r\n/g, '\n') + body
+    })
+    requireThat(digest(actual.join('\n')) === taskHash, `${id} 的任务原文或新增切片头与处理记录不符`)
+  }
+  return ranges.sort((a, b) => a.start - b.start)
+}
+
+/** 仅剥离已核对原文的范围；还原时才按原规则忽略进度。 */
+function matchesNamedTaskAddition(lines, expected, removed, priorTasks) {
   const retainedText = (removed, before, after) => {
     const chunks = []
     let cursor = 0
@@ -196,7 +229,7 @@ function matchesNamedTaskAddition(body, expected, references, priorTasks) {
     }
     if (index === removed.length) {
       const candidate = prefix + lines.slice(cursor).join('')
-      return priorTasks === undefined ? digest(candidate) === expected : priorTasks === candidate
+      return priorTasks === undefined ? taskContent(candidate) === expected : priorTasks === normalizedTasks(candidate)
     }
     const { start, end } = removed[index]
     let first = start
@@ -207,27 +240,20 @@ function matchesNamedTaskAddition(body, expected, references, priorTasks) {
     for (let a = first; a <= start && search.remaining > 0; a++) {
       if (search.remaining-- <= 0) break
       const next = prefix + lines.slice(cursor, a).join('')
-      if (priorTasks !== undefined && !priorTasks.startsWith(next)) continue
+      if (priorTasks !== undefined && !priorTasks.startsWith(normalizedTasks(next))) continue
       for (let b = last; b >= end && search.remaining > 0; b--) {
         if (canRestore(removed, b, index + 1, next, search)) return true
       }
     }
     return false
   }
-  const candidates = same(ranges.map(({ start, end }) => [start, end]), withNewSlices.map(({ start, end }) => [start, end]))
-    ? [ranges] : [withNewSlices, ranges]
   // 优先核对同批使用相同排版的候选，避免在大批常规新增时先遍历混合排版。
-  const common = candidates.flatMap(removed => [[false, false], [true, false], [false, true], [true, true]]
-    .map(([before, after]) => retainedText(removed, before, after)))
-  if ([...new Set(common)].some(candidate => digest(candidate) === expected)) return true
-  let exhausted = false
-  const matched = candidates.some(removed => {
-    const search = { remaining: 65536, seen: priorTasks === undefined ? null : new Set() }
-    const found = canRestore(removed, 0, 0, '', search)
-    exhausted ||= search.remaining <= 0
-    return found
-  })
-  requireThat(matched || !exhausted, '无法在搜索上限内核对各处分隔空行，请用 --tasks-before 提供原已核对的任务文件')
+  for (const [before, after] of [[false, false], [true, false], [false, true], [true, true]]) {
+    if (taskContent(retainedText(removed, before, after)) === expected) return true
+  }
+  const search = { remaining: 65536, seen: priorTasks === undefined ? null : new Set() }
+  const matched = canRestore(removed, 0, 0, '', search)
+  requireThat(matched || search.remaining > 0, '无法在搜索上限内核对各处分隔空行，请用 --tasks-before 提供原已核对的任务文件')
   return matched
 }
 function snapshot(path) {
@@ -477,7 +503,7 @@ function roleList(roles) {
 function publicationContext(path) {
   const root = active(path).path
   const body = text(root, SUMMARY)
-  const registrations = section(body, h => h === '定稿与签字后修改').body.replace(/^定稿轮：R\d+[ \t]*\n?/m, '')
+  const registrations = section(body, h => h === '定稿与签字后修改').body.replace(/^定稿轮：R\d+[ \t]*\n?/m, '').trim()
   const pending = section(body, h => h === PENDING).body
   const state = readManagedState(root)
   const finalized = /^定稿轮：(R[1-9]\d*)[ \t]*$/m.exec(body ?? '')?.[1]
@@ -511,18 +537,17 @@ function publicationContext(path) {
   }))
   const committed = state && finalized && verdict(body) === READY && reportCommitted(unsignedReview(body), state.technicalReview)
   return { priorRoles, baselineSequence: last, finalized, reviewedPlanning: committed ? reviewedPlanning : null,
-    registrations: registrations && `## 定稿与签字后修改\n${registrations}`,
+    registrations: registrations && `## 定稿与签字后修改\n\n${registrations}`,
     pending: pendingRows(body).length ? `## ${PENDING}\n${pending}` : '', conditions }
 }
 
 /** 受管变更从状态生成规划登记镜像，供负责人核对，门禁只读状态。 */
-function planningMirror(root, updates) {
-  const summary = text(root, SUMMARY)
+function planningMirror(root, updates, summary = text(root, SUMMARY)) {
   requireThat(summary !== null, '找不到技术评审汇总')
   const part = section(summary, h => h === '定稿与签字后修改')
   const block = [
-    '## 定稿与签字后修改', '', '| 序号 | 日期 | 轮次 | 文件或行号 | 关联条件 | 档位 | 依据 |', '|---|---|---|---|---|---|---|',
-    ...updates.map(row => `| ${row.sequence} | ${row.date} | ${row.round} | ${row.files.map(file => file.replace(/\|/g, '\\|').replace(/\r\n?|\n/g, '<br>')).join('、')} | ${row.condition ?? '—'} | ${PLANNING_TIERS[row.tier]} | ${row.basis ?? 'opsx diff-check'} |`),
+    '## 定稿与签字后修改', ...part.body.split('\n').filter(line => /^定稿轮：R\d+\s*$/.test(line)), '', '| 序号 | 日期 | 轮次 | 文件或行号 | 关联条件 | 档位 | 依据 |', '|---|---|---|---|---|---|---|',
+    ...updates.map(row => `| ${row.sequence} | ${row.date} | ${row.round} | ${row.files.map(file => file.replace(/\|/g, '\\|').replace(/\r\n?|\n/g, '<br>')).join('、')}${row.batchHash ? `；批次 ${row.batchHash}；任务 ${row.taskContentHash}` : ''} | ${row.condition ?? '—'} | ${PLANNING_TIERS[row.tier]} | ${row.basis ?? 'opsx diff-check'} |`),
     '',
   ]
   if (part.start !== -1) part.lines.splice(part.start, part.end - part.start, ...block)
@@ -534,37 +559,137 @@ function planningMirror(root, updates) {
   return { summary: part.lines.join('\n') }
 }
 
-/** 具名修复只能引用同一 finding 的处理记录及本次实际写入的任务。 */
-function planningLanding(root, { id, source, files, baselineTaskContent, tasksBefore }) {
-  const match = /^(review\/(standards|spec-fidelity)\.md):([1-9]\d*)$/.exec(source ?? '')
-  requireThat(match && same(files, ['tasks.md']) && HASH.test(baselineTaskContent), '具名修复须提供处理记录行号，规划差异限于关联任务')
-  const [, file, axis, line] = match
-  const prefix = axis === 'standards' ? /^STD-\d+$/ : /^SPEC-\d+$/
-  const body = text(root, file)
-  requireThat(body && prefix.test(id ?? '') && reportCommitted(body, readManagedState(root)?.qualityReview?.reports?.[file]),
-    '缺少可核对的具名修复报告')
-  const records = section(body, h => h === '处理记录')
-  const index = Number(line) - 1
-  requireThat(index > records.start && index < records.end && /^\s*\|.*\|\s*$/.test(records.lines[index] ?? ''), '依据必须指向处理记录表中的具名修复行')
-  const [finding, action, decider, origin, basis] = cells(records.lines[index])
-  const choices = /(?:新增关联任务|新增任务)\s*[:：]?\s*((?:`?[A-Za-z0-9][A-Za-z0-9._-]*`?)(?:\s*[、，,]\s*`?[A-Za-z0-9][A-Za-z0-9._-]*`?)*)/u
-  const legacyChoice = /(?:关联任务|落入任务)\s*[:：]?\s*((?:`?[A-Za-z0-9][A-Za-z0-9._-]*`?)(?:\s*[、，,]\s*`?[A-Za-z0-9][A-Za-z0-9._-]*`?)*)/u
-  const idList = (choices.exec(basis ?? '') ?? legacyChoice.exec(basis ?? ''))?.[1]
-  const references = new Set(idList?.match(/[A-Za-z0-9][A-Za-z0-9._-]*/g) ?? [])
-  requireThat(finding === id && action === '修复' && /\S+\s+\d{4}-\d{2}-\d{2}$/.test(decider ?? '') && origin,
-    '具名修复缺少同 ID 的负责人、日期、决定来源或关联任务')
-  const tasks = text(root, 'tasks.md')
+/** 保留实际行号；处理记录可能由多次发布的多张正式表组成。 */
+function landingRows(body, title, columns) {
+  const part = section(body, heading => heading === title)
+  const rows = []
+  let inTable = false
+  for (let i = part.start + 1; i < part.end; i++) {
+    const line = part.lines[i]
+    if (!line.trim()) { inTable = false; continue }
+    requireThat(/^\|.*\|$/.test(line), `${title} 有无法核对的行`)
+    const values = cells(line)
+    if (!inTable) {
+      const divider = cells(part.lines[++i] ?? '')
+      requireThat(same(values, columns) && divider.length === columns.length && divider.every(value => /^:?-{2,}:?$/.test(value)),
+        `${title} 缺少正式表头`)
+      inTable = true
+    } else {
+      requireThat(values.length === columns.length, `${title} 行列数不符`)
+      rows.push({ values, line: i + 1, raw: line })
+    }
+  }
+  return rows
+}
+
+function landingReport(root, file, publication) {
+  const bytes = contents(root, file)
+  requireThat(bytes && publication.reports?.[file]?.digest === digest(bytes), `具名修复的报告已变化或未提交：${file}`)
+  const raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n/g, '\n')
+  const receipt = reviewReceipt(raw)
+  requireThat(receipt && raw.startsWith(`${publicationMarker(receipt)}\n`) && raw.match(/^<!-- opsx-publication:/gm)?.length === 1,
+    `具名修复缺少唯一的发布标记：${file}`)
+  const body = unfencedBody(raw)
+  for (const heading of ['Findings', LEDGER, '处理记录', '动作类别记录']) {
+    const count = body.split('\n').filter(line => /^##\s/.test(line) && numberedHeader(line) === heading).length
+    requireThat(count === 1 || (heading === '动作类别记录' && !count), `具名修复报告缺少或重复章节：${heading}`)
+  }
+  return {
+    findings: landingRows(body, 'Findings', ['ID', '严重级别', '影响业务功能', '位置', '涉及代码模块', '一句话白话', '触发场景', '不修的后果', '建议修复', '闭环状态']),
+    ledger: landingRows(body, LEDGER, ['ID', '严重级别', '首次轮次', '状态', '处理轮次', '闭环依据']),
+    decisions: landingRows(body, '处理记录', ['ID', '处理方式', '决定人与日期', '来源', '理由与依据']),
+    categories: section(body, heading => heading === '动作类别记录').body.split('\n'),
+  }
+}
+
+function landingDecision(report, publication, id, axis, line) {
+  const indexed = publication.findings.filter(item => item.id === id)
+  const findings = report.findings.filter(row => row.values[0] === id)
+  const ledger = report.ledger.filter(row => row.values[0] === id)
+  const current = indexed[0]
+  requireThat(indexed.length === 1 && current.role === axis && current.status === 'open' && findings.length === 1 && ledger.length === 1,
+    `${id} 缺少同轴唯一的开放发现、台账或索引`)
+  const row = findings[0].values
+  const history = ledger[0].values
+  requireThat(row[9] === 'open' && history[3] === 'open' && !history[4] && !history[5] && /^R[1-9]\d*$/.test(history[2]) &&
+    row[1] === history[1] && row[1] === current.severity && ['Blocker', 'Major', 'Minor'].includes(row[1]) && row.every(Boolean),
+    `${id} 的开放发现与台账或索引不一致`)
+  const location = /[^\s`:：|]+:[1-9]\d*/.exec(row[3])?.[0]
+  requireThat(location, `${id} 缺少可核对的发现位置`)
+  const categories = report.categories.filter(value => new RegExp(`^- ${id}[：:]`).test(value))
+  const action = axis === 'standards' ? 'fix-code' : readActionCategory(row[8])
+  if (axis === 'standards') {
+    requireThat(!current.actionCategory && !categories.length && (!/^\[(分类|根因)/.test(row[8]) || readActionCategory(row[8]) === action),
+      `${id} 不是 Standards 实现修复`)
+  } else {
+    requireThat(['fix-code', 'add-task'].includes(action) && current.actionCategory === action &&
+      categories.length <= 1 && (!categories.length || readActionCategory(categories[0].replace(/^- SPEC-\d+[：:]\s*/, '')) === action) &&
+      !/^\[[^\]]+\]\s*\[(?:分类|根因)/.test(row[8]), `${id} 动作类别不符或不是代码修复、补任务`)
+  }
+  const records = report.decisions.filter(entry => entry.values[0] === id)
+  const last = records[records.length - 1]
+  requireThat(last?.line === line && last.values[1] === '修复', `${id} 依据必须指向处理记录表中的当前修复决定`)
+  const [, , decider, origin, basis] = last.values
+  const [, actor, date] = /^(\S.*?)\s+(\d{4}-\d\d-\d\d)$/.exec(decider) ?? []
+  requireThat(actor && !/^(?:[-—_]+|待确认|未知)$/.test(actor) && !actor.includes('<br>') &&
+    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date) &&
+    /^(?:整表确认|AskUserQuestion)，交互会话：\s*\S/.test(origin) && !origin.includes('<br>') &&
+    !records.slice(0, -1).some(entry => entry.values[3] === origin),
+    `${id} 具名修复缺少负责人、日期或可定位的回复来源`)
+  const proof = /新增关联任务 ([A-Za-z0-9][\w.-]*(?:、[A-Za-z0-9][\w.-]*)*)；任务 SHA-256：([0-9a-f]{64})；发现 SHA-256：([0-9a-f]{64})$/.exec(basis)
+  requireThat(proof && !/(?:新增关联任务\s+[A-Za-z0-9]|(?:任务|发现) SHA-256：)/.test(basis.slice(0, proof.index)) &&
+    proof[3] === digest(findings[0].raw), `${id} 关联任务或发现原文摘要不符`)
+  return { id, axis, line, action, taskHash: proof[2], tasks: proof[1].split('、'), location }
+}
+
+function planningLanding(root, request) {
+  const { id, source, files, baselineTaskContent, tasksBefore, replay } = request
+  const single = !hasOwn(request, 'items')
+  const input = single ? [{ condition: id, basis: source }] : request.items
+  requireThat(Object.keys(request).every(key => ['files', 'baselineTaskContent', 'tasksBefore', 'replay', ...(single ? ['id', 'source'] : ['items'])].includes(key)) &&
+    Array.isArray(input) && input.length >= 1 && input.length <= 100 && (replay === undefined || replay === true) &&
+    Array.isArray(files) && same(files, ['tasks.md']) && typeof baselineTaskContent === 'string' && HASH.test(baselineTaskContent),
+    '具名修复须提供 1 至 100 条处理记录，规划差异限于关联任务')
+  const publication = readManagedState(root)?.qualityReview
+  requireThat(Array.isArray(publication?.findings), '缺少可核对的质量评审索引')
+  const reports = new Map()
+  const reportHashes = {}
+  const ids = new Set()
+  const decisions = input.map(item => {
+    requireThat(item && typeof item.condition === 'string' && typeof item.basis === 'string' && Object.keys(item).length === 2,
+      '每条具名修复只接受 condition 和 basis')
+    const { condition, basis } = item
+    const match = /^(review\/(standards|spec-fidelity)\.md):([1-9]\d*)$/.exec(basis)
+    requireThat(match && !ids.has(condition), `具名修复依据无效或 ID 重复：${condition}`)
+    ids.add(condition)
+    const [, file, axis, line] = match
+    requireThat((axis === 'standards' ? /^STD-\d{1,8}$/ : /^SPEC-\d{1,8}$/).test(condition), `问题编号与报告轴不符：${condition}`)
+    if (!reports.has(file)) {
+      reports.set(file, landingReport(root, file, publication))
+      reportHashes[file] = publication.reports[file].digest
+    }
+    return landingDecision(reports.get(file), publication, condition, axis, Number(line))
+  })
+  const references = decisions.flatMap(item => item.tasks)
+  requireThat(new Set(references).size === references.length, '具名修复不得重复引用关联任务')
   let priorTasks
   if (tasksBefore !== undefined) {
     const previous = lstatSync(tasksBefore)
     requireThat(previous.isFile() && previous.size <= 512 * 1024, '--tasks-before 须为不超过 512 KiB 的非符号链接普通文件')
     const raw = readFileSync(tasksBefore)
     requireThat(raw.length <= 512 * 1024, '--tasks-before 文件超过 512 KiB')
-    priorTasks = normalizedTasks(raw.toString('utf8'))
+    priorTasks = normalizedTasks(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(raw))
     requireThat(digest(priorTasks) === baselineTaskContent, '--tasks-before 与原任务摘要不一致')
   }
-  requireThat(matchesNamedTaskAddition(tasks, baselineTaskContent, references, priorTasks), '具名修复关联的任务须为本次新增，且无其他未关联规划修改')
-  return { ok: true, file, reportHash: digestText(body), taskContent: taskContent(tasks) }
+  const tasks = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(contents(root, 'tasks.md'))
+  const lines = tasks.match(/[^\n]*\n|[^\n]+$/g) ?? []
+  const ranges = namedTaskRanges(lines, decisions, replay)
+  requireThat(replay || matchesNamedTaskAddition(lines, baselineTaskContent, ranges, priorTasks),
+    '具名修复关联的任务须为本次新增，且无其他未关联规划修改')
+  const items = decisions.map(({ id, axis, line, action, taskHash }) => ({ id, axis, line, action, taskHash }))
+  const file = rolePath(items[0].axis)
+  return { ok: true, ...(single && { file, reportHash: reportHashes[file] }), taskContent: taskContent(tasks),
+    allPureFixCode: items.every(item => item.action === 'fix-code'), reportHashes, items }
 }
 
 const isOpenGoalBlocker = row => row.cells[1] === 'Blocker' && (!row.cells[9] || row.cells[9] === 'open') &&
@@ -1206,7 +1331,7 @@ function planCheck(path, { preSign = false } = {}) {
     for (const _ of unfencedIndices(summary.split('\n'), fences));
     requireThat(!fences.open, '评审汇总有未结束的代码块，无法确认正式记录范围')
     checkReviewed(root, summary, { skipSigned: preSign })
-    if (preSign && (/^定稿轮：R\d+\s*$/m.test(summary) || conditionSection(summary).start !== -1)) {
+    if ((preSign || fact.managed) && (/^定稿轮：R\d+\s*$/m.test(summary) || conditionSection(summary).start !== -1)) {
       checkConditionAdmission(root, summary)
     }
     const input = planSections(section(summary, h => h.endsWith('评审输入版本')).body).top
@@ -1222,14 +1347,13 @@ function planCheck(path, { preSign = false } = {}) {
     if (base !== null) result.inputs = { summary: digest(summaryBytes), planning }
     const managed = readManagedState(root)
     if (managed) {
-      const updates = managed.planningUpdates ?? []
       result.changedFiles = planDifferences(record, current)
-      const version = planningVersion({ planning, taskContent: current.tasks })
-      const selected = updates.filter(row => row.sequence > (base ?? 0))
-      const latest = updates[updates.length - 1]
-      requireThat(!selected.some(row => row.requiresReReview), '存在方案变更登记，请按当前规划重走受影响维度')
-      requireThat(!result.changedFiles.length || latest?.version === version, '规划已修改，请先运行 opsx diff-check')
-      const pending = selected.filter(row => row.status === 'pending-approval')
+      const now = { planning, taskContent: current.tasks }
+      const chain = base === null ? null : planningChain(summary, managed)
+      requireThat(chain ? chain.version === planningVersion(now) : !result.changedFiles.length,
+        '规划已修改，请先运行 opsx diff-check')
+      const pending = (chain?.rows ?? managed.planningUpdates ?? []).filter(row => row.status === 'pending-approval')
+      if (!preSign && !pending.length) checkManagedApproval(managed, summary, fact, now, chain)
       if (pending.length) {
         result.rowsToConfirm = pending.map(row => [String(row.sequence), row.date, row.round, row.files.join('、'), row.condition ?? '—', PLANNING_TIERS[row.tier], row.basis ?? row.status])
         result.verdict = 'NEED_CONFIRM'
@@ -1269,6 +1393,33 @@ function planCheck(path, { preSign = false } = {}) {
 
 const readManagedState = readOpsxState
 
+/** 所有准入入口共用终端凭据与已核验版本；待批准不等于已经批准。 */
+function checkManagedApproval(state, summary, decision, current, chain) {
+  const approval = state.approval
+  requireThat(approval?.method === 'tty' && typeof approval.approver === 'string' && approval.approver.trim() &&
+    typeof approval.approvedAt === 'string' && approval.approvedAt.trim() && approval.planningHashes &&
+    typeof approval.planningHashes === 'object' && !Array.isArray(approval.planningHashes),
+    '.opsx/state.json 缺少有效的终端签署记录（approval），禁止仅凭 Markdown 签字行放行')
+  if (decision.decision === 'required') requireThat(approval.previous === decision.previous, '当前判定未经批准')
+  const receipt = reviewReceipt(summary)
+  requireThat(!receipt || receipt === approval.reviewReceipt, '当前评审版本未由负责人批准')
+  const updates = state.planningUpdates ?? []
+  requireThat(!updates.some(row => row.status === 'pending-approval'), '规划版本待重新批准，请由负责人运行 opsx approve')
+  let baseline = { planning: approval.planningHashes, taskContent: approval.taskContentHash }
+  if (updates.length && (receipt || updates.some(row => row.status === 'auto-verified'))) {
+    const registered = chain ?? planningChain(summary, state)
+    requireThat(receipt && registered.version === planningVersion(current), '当前规划版本与登记不符')
+    baseline = verifiedBaseline(registered, approval)
+    if (registered.rows.some(row => row.status === 'auto-verified')) {
+      requireThat(Number.isFinite(Date.parse(approval.approvedAt)) && HASH.test(approval.taskContentHash) &&
+        matchesApproval(summary, approval), '自动核验缺少原批准依据')
+    }
+  }
+  const diffs = changedPlanning(baseline, current)
+  requireThat(!diffs.length, `规划版本待重新批准（${diffs.join('、')}），请由负责人运行 opsx approve`)
+  return approval
+}
+
 /**
  * 核对受管变更（存在 `.opsx/state.json` 或 `.openspec.yaml` 含 `opsx_managed: true`）的批准状态。
  * 供 `verify-approval` 子命令、`checkAdmission`、`archiveChange`、hook 与 `implementation-gate.mjs` 共用。
@@ -1285,22 +1436,7 @@ function verifyApproval(path) {
     if (decision.decision === 'required' || /^定稿轮：R\d+\s*$/m.test(summary)) checkConditionAdmission(root, summary)
     if (!decision.managed) return { ...result, ok: true }
     const state = readManagedState(root)
-    const approval = state.approval
-    requireThat(
-      approval && typeof approval === 'object' && !Array.isArray(approval) &&
-      typeof approval.approver === 'string' && approval.approver.trim() &&
-      typeof approval.approvedAt === 'string' && approval.approvedAt.trim() &&
-      approval.method === 'tty' &&
-      approval.planningHashes && typeof approval.planningHashes === 'object',
-      '.opsx/state.json 缺少有效的终端签署记录（approval），禁止仅凭 Markdown 签字行放行'
-    )
-    const current = planningSnapshot(root)
-    const diffs = changedPlanning({ planning: approval.planningHashes, taskContent: approval.taskContentHash }, current)
-    requireThat(!diffs.length && !(state.planningUpdates ?? []).some(row => row.status === 'pending-approval'),
-      `规划版本待重新批准（${diffs.join('、')}），请由负责人运行 opsx approve`)
-    if (decision.decision === 'required') requireThat(approval.previous === decision.previous, '当前判定未经批准')
-    const receipt = reviewReceipt(summary)
-    requireThat(!receipt || receipt === approval.reviewReceipt, '当前评审版本未由负责人批准')
+    const approval = checkManagedApproval(state, summary, decision, planningSnapshot(root))
     return { command: 'verify-approval', ok: true, managed: true, gateEnabled: true, approver: approval.approver }
   } catch (error) {
     process.exitCode = 1
@@ -1540,7 +1676,17 @@ function main() {
     return verifyApproval(path)
   }
   const request = JSON.parse(readFileSync(0, 'utf8'))
-  if (verb === 'planning-mirror') return planningMirror(active(path).path, request.updates)
+  if (verb === 'planning-mirror') {
+    const root = active(path).path
+    if (request.original !== undefined) {
+      const summary = request.original
+      if (request.named) requireThat(reviewReceipt(summary), '具名修复需要已提交的技术评审')
+      requireThat(/^定稿轮：R[1-9]\d*[ \t]*$/m.test(summary), '技术评审尚未定稿，不能登记规划差异')
+      checkReviewed(root, summary, { skipSigned: !request.approved })
+      if (request.named) checkConditionAdmission(root, summary)
+    }
+    return planningMirror(root, request.updates, request.original)
+  }
   if (verb === 'planning-landing') return planningLanding(active(path).path, request)
   if (verb === 'sync' || verb === 'resume-sync') return syncMain(path, verb, request)
   const { path: root } = active(path)

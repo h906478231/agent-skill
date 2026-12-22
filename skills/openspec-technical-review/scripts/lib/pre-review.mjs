@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { digestText, planningVersion, readOpsxState, reportCommitted, unsignedReview } from './opsx-state.mjs'
-import { hash, planningSnapshot, text, planNumber, planRegistrations, planSections, section, verifiedPlan } from './planning.mjs'
+import { digestText, planningVersion, readOpsxState, reportCommitted, reviewReceipt, unsignedReview } from './opsx-state.mjs'
+import { hash, planningSnapshot, text, planNumber, planRegistrations, planSections, readPlanVersion, section, verifiedPlan } from './planning.mjs'
 
 export const SPECIALTIES = ['architecture', 'concurrency', 'performance', 'database', 'security']
 export const REVIEW_ROLES = [...SPECIALTIES, 'business']
@@ -63,17 +63,18 @@ export function decisionRecord(line, planningHash) {
 /** 只有从评审基线到当前版本的非方案登记才允许沿用；角色与信号必须保持一致。 */
 function needsReview(summary, scope, parsed, fact, state) {
   if (JSON.stringify(scope.roles) !== JSON.stringify(requiredRoles(parsed))) return true
-  if (scope.previous === fact.previous && scope.planningHash === fact.planningHash) return false
-  if (scope.planningHash === fact.planningHash || parsed.tier !== scope.tier ||
+  // 非受管的旧汇总只记录角色与两个版本，原版未变时不要求新版字段。
+  if (!state && scope.planningHash === fact.planningHash) return scope.previous !== fact.previous
+  if (parsed.tier !== scope.tier ||
       scope.solution !== parsed.solution || JSON.stringify(scope.signals) !== JSON.stringify(parsed.signals)) return true
+  if (state) {
+    const chain = planningChain(summary, state, { allowDesign: true })
+    if (chain.rows.some(row => row.requiresReReview || row.tier === 'design-change')) return true
+    return chain.version !== fact.planningHash || (!chain.rows.length && scope.previous !== fact.previous)
+  }
   const input = planSections(section(summary, h => h.endsWith('评审输入版本')).body).top
   const base = planNumber(input, '登记基线序号', '评审输入版本')
   if (!Number.isSafeInteger(base)) return true
-  if (state) {
-    const rows = (state.planningUpdates ?? []).filter(row => row.sequence > base)
-    return !rows.length || rows[rows.length - 1].version !== fact.planningHash || rows.some((row, i) =>
-      row.sequence !== base + i + 1 || row.requiresReReview || !['condition-landing', 'scope-narrowing', 'wording'].includes(row.tier))
-  }
   const { top, verified } = planSections(section(summary, h => h === '定稿与签字后修改').body)
   const { rows, last } = planRegistrations(top)
   if (!verified || last <= base || (base && !rows.some(row => Number(row[0]) === base))) return true
@@ -83,17 +84,17 @@ function needsReview(summary, scope, parsed, fact, state) {
 }
 
 /** 所有入口读同一份判定。即使首次分级或旧记录过期，也返回写入所需的版本。 */
-export function preReview(root, snapshot, { forPublication = false } = {}) {
+export function preReview(root, snapshot, { forPublication = false, summary: priorSummary } = {}) {
   const fact = { decision: 'invalid', reason: '', tier: null, solution: null, business: null, roles: null,
     signals: null, managed: false, previous: null, planningHash: null, needsReview: false }
   try {
     const snap = snapshot ?? planningSnapshot(root)
-    if (Object.values(snap.planning).every(Boolean) && Object.keys(snap.planning).some(p => p.endsWith('/spec.md'))) {
+    if (Object.values({ ...snap.planning, 'tasks.md': snap.taskContent }).every(Boolean) && Object.keys(snap.planning).some(p => p.endsWith('/spec.md'))) {
       fact.planningHash = planningVersion(snap)
     }
     const overview = text(root, 'overview.md') ?? ''
     const lines = overview.split(/\r?\n/), records = lines.filter(l => tierLine.test(l))
-    const summary = text(root, 'review-summary.md'), proposal = text(root, 'proposal.md') ?? ''
+    const summary = priorSummary ?? text(root, 'review-summary.md'), proposal = text(root, 'proposal.md') ?? ''
     fact.managed = existsSync(join(root, '.opsx/state.json')) || /^opsx_managed:[ \t]*true[ \t]*$/m.test(text(root, '.openspec.yaml') ?? '')
     const state = readOpsxState(root)
     fact.managed ||= Boolean(state)
@@ -111,9 +112,20 @@ export function preReview(root, snapshot, { forPublication = false } = {}) {
     check(proposal.split(/\r?\n/).filter(l => marker.test(l)).length === 1 && /^评审依据版本：1[ \t]*$/m.test(proposal), '缺少或无法识别提案评审依据版本')
     check(fact.planningHash, '规划不完整')
     check(records.length === 1, '分级行缺失或重复，请重新判定')
-    const parsed = parseDecision(records[0], fact.planningHash)
+    let anchor = fact.planningHash
+    if (!forPublication && record && summary && record.planningHash !== anchor) {
+      const scope = reviewScope(summary)
+      if (scope && reviewReceipt(summary) && reportCommitted(unsignedReview(summary), state.technicalReview)) {
+        const chain = planningChain(summary, state)
+        if (chain.rows.length && chain.version === anchor &&
+            (record.planningHash === chain.start || chain.rows.some(row => row.version === record.planningHash))) {
+          anchor = record.planningHash
+        }
+      }
+    }
+    const parsed = parseDecision(records[0], anchor)
     if (state) {
-      const wanted = decisionRecord(records[0], fact.planningHash)
+      const wanted = decisionRecord(records[0], anchor)
       check(state.tier === parsed.tier && Object.entries(wanted).every(([k,v]) => record?.[k] === v), '分级行与受管状态不符，请恢复')
     }
     if (parsed.decision === 'exempt') {
@@ -123,7 +135,7 @@ export function preReview(root, snapshot, { forPublication = false } = {}) {
       if (!forPublication && summary !== null) {
         const scope = reviewScope(summary)
         if (scope) {
-          check(reportCommitted(unsignedReview(summary), state?.technicalReview), '评审发布未提交')
+          check((!state?.technicalReview?.digest || reviewReceipt(summary)) && reportCommitted(unsignedReview(summary), state?.technicalReview), '评审发布未提交')
           check(!state || state.technicalReview?.previous === scope.previous, '评审发布与受管记录不符')
           fact.pendingRoles = scope.pendingRoles
           check(Array.isArray(scope.pendingRoles) && Array.isArray(scope.roles), '缺少评审执行范围')
@@ -143,4 +155,95 @@ export function preReview(root, snapshot, { forPublication = false } = {}) {
   } catch (error) {
     return { ...fact, decision: 'invalid', reason: error.message }
   }
+}
+
+const sha = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+
+/** 批次只依赖提交时的证据，后续换版的质量报告不能改写历史。 */
+export function batchHash({ previousVersion, version, items, reportHashes }) {
+  return digestText(JSON.stringify([previousVersion, version, items.map(({ id, axis, line, action, taskHash }) =>
+    [id, axis, line, action, taskHash]), Object.entries(reportHashes).sort()]))
+}
+
+function checkBatch(row, mirror) {
+  const { items, reportHashes } = row
+  check(row.tier === 'condition-landing' && row.files?.length === 1 && row.files[0] === 'tasks.md' &&
+    sha(row.taskContentHash) && sha(row.baselineTaskContent) && sha(row.previousVersion) &&
+    Array.isArray(items) && items.length && items.length <= 100 && reportHashes && items.every((item, i) =>
+      (item.axis === 'standards' ? /^STD-\d+$/.test(item.id) && item.action === 'fix-code' :
+        item.axis === 'spec-fidelity' && /^SPEC-\d+$/.test(item.id) && ['fix-code', 'add-task'].includes(item.action)) &&
+      (!i || items[i - 1].id < item.id) && Number.isSafeInteger(item.line) && item.line > 0 && sha(item.taskHash) &&
+      sha(reportHashes[`review/${item.axis}.md`])) && row.batchHash === batchHash(row), '具名修复批次依据不完整')
+  check(row.condition === items.map(item => item.id).join('、') &&
+    row.basis === items.map(item => `review/${item.axis}.md:${item.line}`).join('、') &&
+    mirror?.[1] === row.date && mirror[2] === row.round && mirror[4] === row.condition && mirror[6] === row.basis &&
+    mirror[3] === `tasks.md；批次 ${row.batchHash}；任务 ${row.taskContentHash}` && mirror[5] === '条件落点',
+    '具名修复与评审汇总登记不一致')
+  if (row.status === 'auto-verified') check(row.autoVerifiedReason === 'quality-fix-code-only' &&
+    items.every(item => item.action === 'fix-code'), '自动核验仅适用于纯代码修复')
+}
+
+/** 以本轮评审输入为起点。旧登记缺前版时只允许有人工批准凭据的版本。 */
+export function planningChain(summary, state, { allowDesign = false } = {}) {
+  const input = planSections(section(summary, h => h.endsWith('评审输入版本')).body).top
+  const base = planNumber(input, '登记基线序号', '评审输入版本')
+  const original = readPlanVersion(input, '评审输入版本')
+  const reviewed = { planning: Object.fromEntries(original.files), taskContent: original.tasks }
+  const start = planningVersion(reviewed)
+  const scope = reviewScope(summary)
+  const updates = state.planningUpdates ?? []
+  check(Number.isSafeInteger(base) && base <= updates.length && (!scope || scope.planningHash === start) &&
+    updates.every((row, index) => row.sequence === index + 1), '评审输入或登记序号不连续')
+  const rows = updates.slice(base)
+  const mirrors = planRegistrations(planSections(section(summary, h => h === '定稿与签字后修改').body).top).rows
+  check(mirrors.filter(row => Number(row[0]) > base).length === rows.length, '登记与评审汇总行数不符')
+  let version = start, task = reviewed.taskContent
+  for (const row of rows) {
+    check(sha(row.version) && row.version !== version &&
+      ((!row.requiresReReview && ['condition-landing', 'wording', 'scope-narrowing'].includes(row.tier)) ||
+        (allowDesign && row.tier === 'design-change' && row.requiresReReview)) &&
+      ['pending-approval', 'approved', 'auto-verified'].includes(row.status), '存在方案变更或登记无效，请按当前规划重走受影响维度')
+    if (row.previousVersion === undefined && row.status === 'approved') {
+      const approvals = [...(state.approvalHistory ?? []), state.approval]
+      check(approvals.some(a => a?.method === 'tty' && planningVersion(approvalSnapshot(a)) === row.version), '旧登记缺少可核对的版本')
+    } else check(row.previousVersion === version, '登记前后版本不连续')
+    if (row.status === 'auto-verified' || row.items || row.batchHash) {
+      checkBatch(row, mirrors.find(m => m[0] === String(row.sequence)))
+      check(!task || row.baselineTaskContent === task, '具名修复前版任务不连续')
+    }
+    task = row.taskContentHash
+    version = row.version
+  }
+  return { reviewed, start, rows, version }
+}
+
+const approvalSnapshot = approval => ({ planning: approval.planningHashes, taskContent: approval.taskContentHash })
+
+/** 汇总的提交摘要不含签字值，因此使用原批准时还须核实最后一行。 */
+export function matchesApproval(summary, approval) {
+  const line = summary.split('\n').filter(line => /^[-*>\s]*Technical Review Approved:/.test(line)).pop()
+  const [, actor, date] = /^Technical Review Approved: (.+) (\d{4}-\d\d-\d\d)$/.exec(line) ?? []
+  return Boolean(actor && actor === approval?.approver && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date))
+}
+
+/** 最后一次人工批准之后，只可沿用逐条重算通过的纯修复。 */
+export function verifiedBaseline(chain, approval, { stopAtPending = false } = {}) {
+  const baseline = approval ? approvalSnapshot(approval) : chain.reviewed
+  const anchor = planningVersion(baseline)
+  let lastApproved = -1
+  for (let i = chain.rows.length - 1; i >= 0; i--) {
+    if (chain.rows[i].status === 'approved') { lastApproved = i; break }
+  }
+  check(lastApproved >= 0 ? chain.rows[lastApproved].version === anchor : anchor === chain.start, '不能定位唯一的批准版本')
+  const index = lastApproved + 1
+  check(!(stopAtPending ? chain.rows.slice(0, index) : chain.rows).some(row => row.status === 'pending-approval'), '存在待批准的规划登记')
+  let current = baseline
+  for (const row of chain.rows.slice(index)) {
+    if (stopAtPending && row.status === 'pending-approval') break
+    check(approval && row.status === 'auto-verified' && row.baselineTaskContent === current.taskContent &&
+      row.previousVersion === planningVersion(current), '批准后的登记不是连续纯修复')
+    current = { planning: { ...baseline.planning, 'tasks.md': null }, taskContent: row.taskContentHash }
+    check(row.version === planningVersion(current), '自动核验的任务版本不一致')
+  }
+  return current
 }

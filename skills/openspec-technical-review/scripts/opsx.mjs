@@ -26,8 +26,8 @@ import {
 import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { text as planningText } from './lib/planning.mjs'
-import { preReview, parseDecision, decisionRecord, requiredRoles, reviewScope } from './lib/pre-review.mjs'
+import { text as planningText, hash as fileHash, section, cells } from './lib/planning.mjs'
+import { batchHash, matchesApproval, planningChain, verifiedBaseline, preReview, parseDecision, decisionRecord, requiredRoles, reviewScope } from './lib/pre-review.mjs'
 import { changedPlanning, digestText, PLANNING_TIERS, planningVersion, prepareOpsxState, publicationMarker, readOpsxState, reviewReceipt, unsignedReview } from './lib/opsx-state.mjs'
 import { businessCoverage, findingIndex, normalizeConditions, normalizeFindings, normalizeQualityEvidence, normalizeTechnicalClosures, normalizeVerification, QUALITY_AXES, qualityHistory, renderQualityReview, renderTechnicalReview, renderVerification, TECHNICAL_ROLES } from './lib/render-markdown.mjs'
 
@@ -355,14 +355,19 @@ function cmdQualityPublish(argv) {
     const retained = validatedPublication(() => QUALITY_AXES.flatMap(role => qualityHistory(prior[role], role, findings, carried && role === 'spec-fidelity')))
     const all = [...findings, ...retained]
     if (all.length > 100) throw new OpsxError('含历史台账的 findings 超过 100 条', EXIT.BLOCKED)
-    const candidate = renderQualityReview(change, all, baseline, { carried, evidence, prior })
+    // 旧报告可保留开放问题，但不能在沿用时补造具名修复所需的原提交摘要。
+    const carriedSpec = carried && reviewReceipt(prior['spec-fidelity'])
+    if (state && carriedSpec && state.qualityReview?.reports?.['review/spec-fidelity.md']?.digest !== digestText(prior['spec-fidelity'])) {
+      throw new OpsxError('沿用的规格轴缺少原发布依据', EXIT.BLOCKED)
+    }
+    const candidate = validatedPublication(() => renderQualityReview(change, all, baseline, { carried, evidence, prior }))
     const receipt = publicationMarker(digestText(JSON.stringify([baseline, all])))
     const reports = Object.entries({ ...candidate.reports, 'code-review-summary': candidate.summary }).map(([name, body]) =>
       [`review/${name}.md`, state ? `${receipt}\n${body}` : body])
     const commit = state && prepareOpsxState(root, { ...state, qualityReview: {
       verdict: candidate.verdict, counts: candidate.counts, fingerprint,
       findings: findingIndex(all), reports: Object.fromEntries([
-        ...(carried ? [['review/spec-fidelity.md', { digest: digestText(prior['spec-fidelity']) }]] : []),
+        ...(carriedSpec ? [['review/spec-fidelity.md', state.qualityReview.reports['review/spec-fidelity.md']]] : []),
         ...reports.map(([file, body]) => [file, { digest: digestText(body) }]),
       ]),
     } })
@@ -889,65 +894,110 @@ function getFingerprint(changeRoot, repoRoot) {
   return fp
 }
 
-/** 规划差异只在分发前快照和锁内快照一致时写入，旧批准保留作审计。 */
-function recordPlanningDiff(changeRoot, state, before, files, flags, baseline) {
+function requireDiff(ok, message) {
+  if (!ok) throw new OpsxError(message, EXIT.BLOCKED)
+}
+
+/** 汇总已替换而状态未提交时，只认能唯一还原旧提交的最后一行。 */
+function committedSummary(summary, state, named) {
+  const committed = body => digestText(unsignedReview(body)) === state.technicalReview?.digest
+  if (committed(summary) || (!named && !reviewReceipt(summary) && !state.technicalReview?.digest)) return { original: summary }
+  const part = section(summary, title => title === '定稿与签字后修改')
+  const sequence = (state.planningUpdates?.length ?? 0) + 1
+  const i = part.lines.findIndex((line, i) => i > part.start && i < part.end && line.startsWith(`| ${sequence} | `))
+  requireDiff(part.start >= 0 && i > 0, '评审发布未提交，请先恢复原请求')
+  const [, date, round] = cells(part.lines[i])
+  const candidates = [part.lines.filter((_, j) => j !== i).join('\n')]
+  if (sequence === 1) candidates.push(part.lines.filter((_, j) => j < part.start || j >= part.end).join('\n'))
+  const matches = candidates.filter(committed)
+  requireDiff(matches.length === 1 && /^\d{4}-\d\d-\d\d$/.test(date) && /^R\d+$/.test(round), '无法还原原评审汇总')
+  return { original: matches[0], interrupted: { date, round } }
+}
+
+function namedLinkage(proof) {
+  const items = proof.items.sort((a, b) => a.id < b.id ? -1 : 1)
+  return { items, reportHashes: proof.reportHashes,
+    condition: items.map(item => item.id).join('、'),
+    basis: items.map(item => `review/${item.axis}.md:${item.line}`).join('、') }
+}
+
+/** 规划、批准、原始状态与引用报告在写入保护内再次逐字节核对。 */
+function recordPlanningDiff(root, state, before, files, flags, baseline, context) {
+  const { original, interrupted, replay, stateHash, items, named, previousVersion, activeApproval = state.approval } = context
   const tier = flags['--tier'] ?? 'design-change'
-  if (!Object.keys(PLANNING_TIERS).includes(tier)) throw new OpsxError('规划差异的档位须为 wording、condition-landing、scope-narrowing 或 design-change', EXIT.BLOCKED)
+  requireDiff(Object.keys(PLANNING_TIERS).includes(tier), '规划差异的档位须为 wording、condition-landing、scope-narrowing 或 design-change')
   const version = planningVersion(before)
-  const id = flags['--condition']
-  const source = flags['--basis']
-  let linkage = {}
-  let landingProof = null
-  if (tier === 'condition-landing') {
-    const condition = reviewWrite('publication-context', changeRoot).conditions.find(item => item.id === id)
-    if (condition && condition.location && condition.status === '已写入') {
-      const target = condition.location.split(':')[0]
-      const destination = target.endsWith('.md') ? target : 'tasks.md'
-      if (files.length !== 1 || files[0] !== destination) throw new OpsxError('条件落点须与本次规划差异的文件一致', EXIT.BLOCKED)
-      linkage = { condition: condition.id, basis: condition.location }
-    } else {
-      const tasksBefore = flags['--tasks-before'] && path.resolve(flags['--tasks-before'])
-      landingProof = reviewWrite('planning-landing', changeRoot, { id, source, files, baselineTaskContent: baseline.taskContent, tasksBefore })
-      if (landingProof.taskContent !== before.taskContent) throw new OpsxError('核对具名修复时任务内容已变化', EXIT.BLOCKED)
-      linkage = { condition: id, basis: source }
-    }
-  } else if (id || flags['--tasks-before']) {
+  const id = flags['--condition'], source = flags['--basis']
+  const updates = state.planningUpdates ?? []
+  const last = updates[updates.length - 1]
+  const tasksBefore = flags['--tasks-before'] && path.resolve(flags['--tasks-before'])
+  const priorHash = () => validatedPublication(() => {
+    if (tasksBefore === undefined) return null
+    const stat = lstatSync(tasksBefore)
+    requireDiff(stat.isFile() && stat.size <= PUBLISH_MAX_BYTES, '--tasks-before 须为不超过 512 KiB 的普通文件')
+    return digestText(readFileSync(tasksBefore))
+  })
+  const tasksHash = priorHash()
+  const fixedFiles = named ? ['overview.md', ...QUALITY_AXES.map(axis => `review/${axis}.md`)] : []
+  const fixedHashes = validatedPublication(() => fixedFiles.map(file => fileHash(root, file)))
+  let linkage = {}, automatic = false
+  if (named) {
+    const baselineTaskContent = replay ? last.baselineTaskContent : baseline.taskContent
+    const proof = reviewWrite('planning-landing', root, { items, files, baselineTaskContent, tasksBefore, replay })
+    requireDiff(proof.taskContent === before.taskContent, '核对具名修复时任务内容已变化')
+    linkage = { ...namedLinkage(proof), baselineTaskContent }
+    const approval = activeApproval
+    requireDiff(!approval || matchesApproval(original, approval), '评审汇总与原批准签署人不符')
+    const decision = preReview(root, baseline, { summary: original })
+    requireDiff(!decision.needsReview && !decision.pendingRoles?.length && ['legacy', 'required'].includes(decision.decision), decision.reason)
+    automatic = proof.allPureFixCode && approval?.method === 'tty' && Boolean(approval.approver?.trim()) &&
+      Number.isFinite(Date.parse(approval.approvedAt)) && approval.reviewReceipt === reviewReceipt(original) &&
+      (decision.decision === 'legacy' || approval.previous === decision.previous) &&
+      changedPlanning({ planning: approval.planningHashes, taskContent: approval.taskContentHash }, before).every(file => file === 'tasks.md')
+  } else if (tier === 'condition-landing') {
+    const condition = reviewWrite('publication-context', root).conditions.find(item => item.id === id)
+    requireDiff(condition?.location && condition.status === '已写入' && !tasksBefore, '条件落点缺少已写入的条件')
+    const target = condition.location.split(':')[0]
+    requireDiff(files.length === 1 && files[0] === (target.endsWith('.md') ? target : 'tasks.md'), '条件落点须与本次规划差异的文件一致')
+    linkage = { condition: condition.id, basis: condition.location }
+  } else if (id || tasksBefore) {
     throw new OpsxError('--condition 和 --tasks-before 只用于条件落点', EXIT.BLOCKED)
   } else if (source !== undefined) {
-    if (!['wording', 'scope-narrowing'].includes(tier) || !files.includes('design.md') ||
-        !/^用户选择：\S/.test(source) || /[|\r\n]/.test(source)) {
-      throw new OpsxError('运行假设依据须为设计措辞或收窄的单行用户选择', EXIT.BLOCKED)
-    }
+    requireDiff(['wording', 'scope-narrowing'].includes(tier) && files.includes('design.md') &&
+      /^用户选择：\S/.test(source) && !/[|\r\n]/.test(source), '运行假设依据须为设计措辞或收窄的单行用户选择')
     linkage = { basis: source }
   }
-  return withLock(changeRoot, () => {
-    const current = capturePlanningSnapshot(changeRoot)
-    if (!snapshotsMatchForApproval(before, current) || JSON.stringify(state) !== JSON.stringify(readState(changeRoot))) {
-      throw new OpsxError('记账前规划或状态已变化，请重新运行 opsx diff-check', EXIT.BLOCKED)
+  const checkInputs = () => validatedPublication(() => {
+    requireDiff(JSON.stringify(before) === JSON.stringify(capturePlanningSnapshot(root)) &&
+      stateHash === fileHash(root, '.opsx/state.json') && tasksHash === priorHash(), '记账前规划或状态已变化，请重新运行 opsx diff-check')
+    requireDiff(fixedFiles.every((file, i) => fixedHashes[i] === fileHash(root, file)), '记账前具名修复的报告已变化或分级文件已变化')
+    for (const [file, hash] of Object.entries(linkage.reportHashes ?? {})) {
+      requireDiff(fileHash(root, file) === hash && state.qualityReview?.reports?.[file]?.digest === hash,
+        '记账前具名修复的报告已变化，请重新运行 opsx diff-check')
     }
-    if (landingProof) {
-      const file = path.join(changeRoot, landingProof.file)
-      if (!existsSync(file) || !lstatSync(path.dirname(file)).isDirectory() || !lstatSync(file).isFile() ||
-        digestText(readFileSync(file)) !== landingProof.reportHash) {
-        throw new OpsxError('记账前具名修复的报告已变化，请重新运行 opsx diff-check', EXIT.BLOCKED)
-      }
-    }
-    const updates = state.planningUpdates ?? []
-    const last = updates[updates.length - 1]
-    if (last?.version === version) {
-      if (last.tier !== tier || last.condition !== linkage.condition || last.basis !== linkage.basis) throw new OpsxError('当前规划版本已有其他登记', EXIT.BLOCKED)
+  })
+  return withLock(root, () => {
+    checkInputs()
+    if (replay) {
+      requireDiff(!interrupted && (last.status !== 'auto-verified' || automatic) && last.tier === tier && last.condition === linkage.condition && last.basis === linkage.basis &&
+        (!named || last.batchHash === batchHash({ ...last, ...linkage })), '当前规划版本已有其他登记')
       return last
     }
-    const summaryPath = path.join(changeRoot, 'review-summary.md')
-    const prior = readFileSync(summaryPath, 'utf8')
-    const round = /^定稿轮：(R\d+)\s*$/m.exec(prior)?.[1] ?? 'R1'
-    const record = { sequence: (last?.sequence ?? 0) + 1, date: todayDate(), round, tier, files, version, ...linkage, status: 'pending-approval', requiresReReview: tier === 'design-change' }
+    const round = /^定稿轮：(R\d+)\s*$/m.exec(original)?.[1] ?? 'R1'
+    const record = { sequence: (last?.sequence ?? 0) + 1, date: interrupted?.date ?? todayDate(), round, tier, files,
+      previousVersion: previousVersion ?? planningVersion(baseline), version, taskContentHash: before.taskContent, ...linkage,
+      status: automatic ? 'auto-verified' : 'pending-approval', requiresReReview: tier === 'design-change' }
+    if (automatic) record.autoVerifiedReason = 'quality-fix-code-only'
+    if (named) record.batchHash = batchHash(record)
     const next = [...updates, record]
-    const summary = reviewWrite('planning-mirror', changeRoot, { updates: next }).summary
-    const commit = prepareOpsxState(changeRoot, { ...state, planningUpdates: next,
+    const summary = reviewWrite('planning-mirror', root, { updates: next, original, approved: automatic, named }).summary
+    requireDiff(!interrupted || (interrupted.round === round && digestText(summary) === before.reports['review-summary.md']), '中断后仅允许原样重放')
+    const commit = prepareOpsxState(root, { ...state, planningUpdates: next,
       ...(reviewReceipt(summary) && { technicalReview: { ...state.technicalReview, digest: digestText(unsignedReview(summary)) } }),
     })
-    atomicWriteFile(summaryPath, summary)
+    checkInputs()
+    if (!interrupted) atomicWriteFile(path.join(root, 'review-summary.md'), summary)
+    requireDiff(process.env.OPSX_FAULT_INJECT !== 'after-summary-write', '故障注入：登记汇总已写入，状态未提交')
     commit(atomicWriteFile)
     return record
   })
@@ -1009,18 +1059,71 @@ function recordCodeDiff(changeRoot, repoRoot, state, requested) {
 }
 
 function cmdDiffCheck(argv) {
-  const { positionals, flags } = parseArgs(argv, new Set(['--repo', '--tier', '--condition', '--basis', '--tasks-before']))
-  if (positionals.length !== 1) throw new OpsxError('用法：opsx diff-check <change> [--tier <tier>] [--repo <dir>]')
+  const { positionals, flags } = parseArgs(argv, new Set(['--repo', '--tier', '--condition', '--basis', '--tasks-before']), new Set(['--batch']))
+  if (positionals.length !== 1) throw new OpsxError('用法：opsx diff-check <change> [--tier <tier>] [--batch] [--repo <dir>]')
+  const batch = flags['--batch']
+  requireDiff(!batch || (flags['--tier'] === 'condition-landing' && flags['--condition'] === undefined && flags['--basis'] === undefined),
+    '--batch 只用于 condition-landing，不能与 --condition 或 --basis 混用')
+  const named = batch || (flags['--tier'] === 'condition-landing' && /^(STD|SPEC)-/.test(flags['--condition']))
+  const items = batch ? publicationInput(value => value) : [{ condition: flags['--condition'], basis: flags['--basis'] }]
   const repo = resolveRepoRoot(flags['--repo'])
   const root = resolveActiveChangeRoot(repo, positionals[0])
   const state = readState(root)
-  if (!state) throw new OpsxError('diff-check 需要受管变更的 .opsx/state.json', EXIT.BLOCKED)
+  requireDiff(state, 'diff-check 需要受管变更的 .opsx/state.json')
+  const stateHash = fileHash(root, '.opsx/state.json')
+  requireDiff(JSON.stringify(state) === JSON.stringify(readState(root)), '读取状态时版本已变化')
   const before = capturePlanningSnapshot(root)
-  const baseline = state.approval ? { planning: state.approval.planningHashes, taskContent: state.approval.taskContentHash }
-    : reviewWrite('publication-context', root).reviewedPlanning
-  const files = baseline ? changedPlanning(baseline, before) : []
-  if (!files.length && (flags['--condition'] || flags['--basis'] || flags['--tasks-before'])) throw new OpsxError('当前版本无待登记的规划差异', EXIT.BLOCKED)
-  const record = files.length ? recordPlanningDiff(root, state, before, files, flags, baseline) : recordCodeDiff(root, repo, state, flags['--tier'])
+  const summary = planningText(root, 'review-summary.md')
+  let record
+  if (summary && (state.approval || state.technicalReview)) {
+    requireDiff(digestText(summary) === before.reports['review-summary.md'], '评审汇总已变化')
+    const { original, interrupted } = committedSummary(summary, state, named)
+    const finalized = /^定稿轮：R[1-9]\d*[ \t]*$/m.test(original) &&
+      /^Gate-Verdict:[ \t]*READY_FOR_HUMAN_APPROVAL[ \t]*$/m.test(original) &&
+      (!state.technicalReview || state.technicalReview.verdict === 'READY_FOR_HUMAN_APPROVAL')
+    if (finalized) {
+      const receipt = reviewReceipt(original)
+      const activeApproval = state.approval && (!receipt || state.approval.reviewReceipt === receipt) ? state.approval : null
+      const chain = validatedPublication(() => planningChain(original, state))
+      const last = chain.rows[chain.rows.length - 1]
+      const version = planningVersion(before)
+      const sameVersion = Boolean(last && last.version === version)
+      const replay = sameVersion && (named ? Boolean(last.batchHash) : !last.batchHash && last.status === 'pending-approval')
+        ? true : undefined
+      requireDiff(!(sameVersion && last.status === 'pending-approval' && !replay), '当前规划版本已有其他登记')
+      if (replay && last.status !== 'pending-approval') {
+        validatedPublication(() => verifiedBaseline(chain, activeApproval))
+        requireDiff(activeApproval, '重放已核验批次缺少批准记录')
+      }
+      const hasPending = chain.rows.some(row => row.status === 'pending-approval')
+      requireDiff(!(!replay && hasPending && named), '存在待批准的规划登记，请先完成原批准')
+      let baseline, files, previousVersion
+      if (replay) {
+        baseline = before
+        files = last.files
+        previousVersion = last.previousVersion
+      } else if (hasPending) {
+        baseline = validatedPublication(() => verifiedBaseline(chain, activeApproval, { stopAtPending: true }))
+        files = changedPlanning(baseline, before)
+        if (!files.length && version !== chain.version) {
+          const pendingStart = chain.rows.findIndex(row => row.status === 'pending-approval')
+          files = [...new Set(chain.rows.slice(pendingStart).flatMap(row => row.files ?? []))].sort()
+        }
+        previousVersion = chain.version
+      } else {
+        baseline = validatedPublication(() => verifiedBaseline(chain, activeApproval))
+        files = changedPlanning(baseline, before)
+        previousVersion = planningVersion(baseline)
+      }
+      if (files.length) record = recordPlanningDiff(root, state, before, files, flags, baseline,
+        { original, interrupted, replay, stateHash, items, named, previousVersion, activeApproval })
+    }
+  }
+  if (!record) {
+    requireDiff(!named && !flags['--condition'] && !flags['--basis'] && !flags['--tasks-before'] &&
+      !Object.keys(PLANNING_TIERS).includes(flags['--tier']), '当前版本无待登记的规划差异')
+    record = recordCodeDiff(root, repo, state, flags['--tier'])
+  }
   process.stdout.write(`${JSON.stringify({ ok: true, record })}\n`)
   return EXIT.OK
 }

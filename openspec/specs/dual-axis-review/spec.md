@@ -20,6 +20,10 @@ For an enabled non-L0 change, the workflow SHALL run a Standards Review and a Sp
 
 The Standards Review SHALL assess project conventions, reuse, readability, dead code, complexity, test maintainability, and other implementation-level quality concerns. It SHALL NOT replace the pre-implementation Technical Review of architecture, concurrency, performance, database, or security design.
 
+B1–B5 SHALL take precedence. Below those thresholds, Standards Review SHALL enforce a strict boundary between `Major` and `Minor`:
+- Issues that only reflect code style or local personal preference without functional defect risk, silent-failure risk, maintenance-omission risk, or violation of an explicit project convention SHALL be classified as `Minor` (not `Major`), so they do not interrupt the workflow and are collected into the recap leftovers.
+- Only issues with concrete functional/boundary defect risk, error-handling degradation, multi-place duplication likely to drift on change, test anti-patterns that hide real failures, or violation of an explicit repository convention SHALL be classified as `Major`.
+
 #### Scenario: Standards Review finds an implementation quality issue
 - **WHEN** the diff contains duplicated logic or a project convention violation
 - **THEN** the Standards Review records an actionable finding with a `STD-` identifier, precise location, severity, rationale, and recommended fix
@@ -27,6 +31,14 @@ The Standards Review SHALL assess project conventions, reuse, readability, dead 
 #### Scenario: Standards Review does not redesign the approved solution
 - **WHEN** the implementation follows the approved design but an alternative architecture could be imagined
 - **THEN** the Standards Review does not create a finding solely to propose that alternative architecture
+
+#### Scenario: 纯风格偏好归为 Minor 不升级为 Major
+- **WHEN** Standards Review 发现命名微调或局部格式风格偏好，不存在功能缺陷、异常退化、重复易漏改或违反项目明文约定
+- **THEN** Standards Review 将该问题定为 `Minor` 而非 `Major`，不触发 Step 6 阻断询问
+
+#### Scenario: 明确维护风险或项目硬约定违反定为 Major
+- **WHEN** 未达到 B1–B5，Standards Review 发现同一校验逻辑在多处复制易漏改、吞异常导致错误不可定位、或违反项目明文禁用规则
+- **THEN** Standards Review 将该问题定为 `Major` 并给出具体维护或故障触发场景
 
 ### Requirement: Spec Fidelity Review SHALL only assess requirement and design fidelity
 
@@ -79,7 +91,9 @@ The Spec Fidelity Review SHALL check the implementation against the proposal, de
 
 ### Requirement: A configured Sonar scan SHALL cover the changed lines after the two axes
 
-When the project configures Sonar (`sonar-project.properties` or `sonar.projectKey`), `SONAR_HOST_URL` and `SONAR_TOKEN` are set, and the server status is `UP`, `/opsx:quality` SHALL run SonarScanner after the summary with branch or pull-request parameters. The scan SHALL NOT write its result into the analysis of the main branch. Only the issues on the lines changed since the `Base Commit` of the review baseline SHALL be handled; the agent SHALL record them and the failed quality-gate conditions in `review/sonar.md`, and SHALL ask the user how to handle each of them (spec `autopilot-decisions`). In this case the Standards Review SHALL NOT assess copy-paste duplication, cognitive complexity, unused private code and commented-out code, and empty catch blocks. Verify SHALL report a CRITICAL issue for each recorded issue or condition that the user has not marked as a false positive or accepted with a reason.
+When the project configures Sonar (`sonar-project.properties` or `sonar.projectKey`), `SONAR_HOST_URL` and `SONAR_TOKEN` are set, and the server status is `UP`, `/opsx:quality` SHALL run SonarScanner after the summary with branch or pull-request parameters. The scan SHALL NOT write its result into the analysis of the main branch. Only the issues on the lines changed since the `Base Commit` of the review baseline SHALL be handled; the agent SHALL record them and the failed quality-gate conditions in `review/sonar.md`, and SHALL ask the user how to handle them: when there is only 1 item, ask individually via `AskUserQuestion`; when there are 2 or more items, present one consolidated recommendation table (`规则 | 严重级别 | 位置 | 推荐处理 | 预拟说明`) and collect the user's decision in one interaction (supporting accept-all-recommended or overriding specific rows), recording `<用户名>（整表确认，交互会话）` as the trace source for accepted/false-positive rows. In this case the Standards Review SHALL NOT assess copy-paste duplication, cognitive complexity, unused private code and commented-out code, and empty catch blocks. Verify SHALL report a CRITICAL issue for each recorded issue or condition that the user has not marked as a false positive or accepted with a reason.
+
+两组 SHALL 各自按 `autopilot-decisions` 跳过已有任务和已处理项并计数，一次指初问，未决项可补问。Sonar 不扩大扫描范围，不替用户作决定。
 
 #### Scenario: Sonar finds an issue on a changed line
 - **WHEN** the scan reports an issue on a line that the change modified
@@ -96,6 +110,15 @@ When the project configures Sonar (`sonar-project.properties` or `sonar.projectK
 - **WHEN** the project has no Sonar configuration
 - **THEN** `/opsx:quality` does not scan
 - **AND** the Standards Review assesses all its checks
+
+#### Scenario: Sonar 命中 2 条及以上问题时整表一次确认
+- **WHEN** Sonar 扫描在本次修改行上报告 3 条未解决问题
+- **THEN** `/opsx:quality` 输出包含全部 3 条的推荐处理表并只询问 1 次，支持整表按推荐确认或指定例外行
+- **AND** 用户确认后按每条最终决定新增修复任务或写入 `review/sonar.md` 留痕字段（来源写 `整表确认，交互会话`）
+
+#### Scenario: Sonar 仅命中 1 条问题时保留单条询问
+- **WHEN** Sonar 扫描在本次修改行上仅报告 1 条未解决问题
+- **THEN** `/opsx:quality` 按原有单条 `AskUserQuestion` 询问处理方式
 
 ### Requirement: Review outputs SHALL preserve independent reports and a separate summary
 
@@ -139,3 +162,25 @@ Standards Review 的 Minor 属于下列两类之一时，SHALL 可以列为「�
 #### Scenario: 没有列为条件的 Minor 不询问
 - **WHEN** Spec Fidelity 有一条要改代码才能修复的 Minor，结论为「通过」
 - **THEN** quality Step 6 不询问该条
+
+### Requirement: quality Step 6 SHALL batch-confirm 2 or more open findings in one recommendation table
+
+In `/opsx:quality` Step 6, when collecting user decisions on open Blockers, Majors, and condition-listed Minors across Standards and Spec Fidelity:
+- When there is exactly 1 finding to ask, `/opsx:quality` SHALL ask via a single `AskUserQuestion` using the existing card format.
+- When there are 2 or more findings to ask, `/opsx:quality` SHALL NOT fire separate per-finding popups; instead, it SHALL output one consolidated recommendation table (`ID | 级别 | 动作 | 一句话说明 | 推荐处理 | 预拟理由/落点`) and ask once with batch options (`全部按推荐处理`、`只修 Blocker，其余按推荐`、`指定例外行`).
+- `只修 Blocker，其余按推荐` SHALL be offered only when at least one Blocker exists and every Blocker allows direct repair. Each option SHALL respect `quality-finding-root-cause`. `autopilot-decisions` governs filtering, partial answers and follow-ups.
+- Every finding's resulting decision SHALL still be written per finding ID in its axis report (`处理记录` / `Finding 台账`), citing `来源：整表确认，交互会话` for batch-confirmed decisions.
+
+#### Scenario: 双轴共有 2 条及以上开放问题时整表一次确认
+- **WHEN** `/opsx:quality` 收尾存在 1 条 Blocker 与 4 条 Major 待用户决定
+- **THEN** 主会话输出一张含全部 5 条的推荐处理表，只通过 1 次交互收集整表确认或例外行改写
+- **AND** 逐 ID 将决定与 `来源：整表确认，交互会话` 写入对应轴的原始报告，不逐条弹 5 次 `AskUserQuestion`
+
+#### Scenario: 双轴仅有 1 条开放问题时保持单条询问
+- **WHEN** `/opsx:quality` 收尾仅有 1 条开放 Major 待用户决定
+- **THEN** 主会话使用单条 `AskUserQuestion` 按该条动作类别询问处理方式
+
+#### Scenario: 混合动作不扩大可选范围
+- **WHEN** 需改设计的 Blocker 与仅改措辞的条件 Minor 同表
+- **THEN** 不提供统一修复。改变技术决策经 update 后重审受影响维度，条件 Minor 仍询问但不阻断归档，修改措辞不新增代码任务
+

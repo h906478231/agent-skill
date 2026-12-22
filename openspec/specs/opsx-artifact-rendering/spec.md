@@ -2,9 +2,7 @@
 
 ## Purpose
 定义 `opsx` 如何从结构化 JSON 生成技术评审、质量评审和验证报告。规定发布时的输入校验、报告写入与状态更新。规定基线后规划和代码修改的登记条件。
-
 ## Requirements
-
 ### Requirement: opsx SHALL render review, quality and verification Markdown from structured JSON
 
 `opsx` SHALL provide `review-publish`, `quality-publish` and `verify-publish` subcommands that validate structured JSON input (rejecting payloads > 512 KiB or > 100 findings, unclosed fenced code blocks, and line-leading gate machine keys), escape table pipes and newlines in cell text, render canonical Markdown tables, finding cards and tail-exclusive machine headers, and persist artifacts under a single-layer `.review-write.lock` with `.opsx/state.json` atomically replaced last as the commit point. `review-publish` and `verify-publish` SHALL delegate locked writes (with optional `statePatch`) to `review-write.mjs publish` and `review-write.mjs verify`, and `Review-Conditions-SHA256` SHALL be generated solely by `review-write.mjs verify`.
@@ -90,7 +88,21 @@ The CLI SHALL ignore caller-provided verdicts, issue counts, and fingerprints. `
 
 ### Requirement: opsx diff-check SHALL unify post-baseline planning and code change accounting
 
-`opsx diff-check <change>` SHALL compare current planning files and working-tree implementation fingerprint against the approved/reviewed baseline in `.opsx/state.json` under explicit confirmation boundaries: for post-implementation code diffs, only script-verified `non-behavioral` and `test-only` diffs MAY auto-record without TTY (rejecting `--tier` overrides that contradict `implementation-gate.mjs classify`), `equivalent` diffs SHALL require `/dev/tty` 4-digit human confirmation, and `behavioral` diffs MAY record non-interactively to require re-review; for post-sign-off planning edits, `opsx diff-check` SHALL record `state.planningUpdates` without preserving prior approval and SHALL require the human owner to re-run `opsx approve <change>` to approve the new planning version.
+`opsx diff-check <change>` SHALL compare current planning files and working-tree implementation fingerprint against the approved/reviewed baseline in `.opsx/state.json` under explicit confirmation boundaries: for post-implementation code diffs, only script-verified `non-behavioral` and `test-only` diffs MAY auto-record without TTY (rejecting `--tier` overrides that contradict `implementation-gate.mjs classify`), `equivalent` diffs SHALL require `/dev/tty` 4-digit human confirmation, and `behavioral` diffs MAY record non-interactively to require re-review; for post-sign-off planning edits, `opsx diff-check` SHALL record `state.planningUpdates` without extending or rewriting the original approval, and SHALL require the human owner to re-run `opsx approve <change>` to approve the new planning version except for the strictly verified pure `fix-code` quality-fix landing defined below.
+
+For `--tier condition-landing`, `opsx diff-check` SHALL continue to accept the single-item `--condition <id>` (with optional `--basis <report:line>`) form, and SHALL also support `--batch` to read a UTF-8 JSON array (at most 524,288 bytes, 1 to 100 items, each containing `condition` and `basis`) from stdin for named quality-review fixes. `--batch` SHALL be mutually exclusive with `--condition` and `--basis`. Every item in a batch SHALL reference a distinct finding ID and a valid `修复` row in a committed `review/standards.md` or `review/spec-fidelity.md` report (matching ID, decider, date, origin, and non-empty linked task IDs). `review-write.mjs planning-landing` SHALL union all linked task IDs across the batch and verify in one `matchesNamedTaskAddition` check that removing those tasks restores `tasks.md` exactly to the current verified baseline `taskContent` with no unrelated planning changes. Any invalid item, duplicate finding ID, uncommitted report, or unrelated task edit SHALL reject the entire batch with exit code 1 without writing files or state. Under `.review-write.lock`, `opsx diff-check` SHALL verify that the planning snapshot, `.opsx/state.json`, and every referenced quality report hash remain unchanged since validation, then record the batch as one compact `state.planningUpdates` entry (storing merged `condition` and `basis` summary text, `taskContentHash`, and compact `items` metadata within the 65,536-byte state limit) and mirror the read-only table into `review-summary.md`.
+
+When a named quality-fix landing (single or `--batch`) satisfies all of the following conditions simultaneously, `opsx diff-check` SHALL record its `status` as `auto-verified` (with `autoVerifiedReason: "quality-fix-code-only"`) instead of `pending-approval`:
+1. `files` is strictly `["tasks.md"]` (`proposal.md`, `design.md`, and `specs/` have zero changes relative to the approved baseline).
+2. `state.approval` already holds a valid interactive TTY approval (`method === "tty"`) covering the unchanged `proposal.md`, `design.md`, and `specs/`.
+3. Every referenced item is a pure code fix from a committed quality report: all `STD-*` findings from `review/standards.md`, and all `SPEC-*` findings from `review/spec-fidelity.md` whose recorded action category in the report is strictly `fix-code` (excluding `add-task`, `update-design`, `fix-wording`, or uncategorized findings).
+4. `matchesNamedTaskAddition` confirms no unrelated task edits exist relative to the baseline `taskContent` (taken from the latest `approved` or `auto-verified` planning baseline).
+
+登记合法性 SHALL 优先于免签分类，单条和批量使用同一判据。受管报告须有 `state.qualityReview.reports` 对应路径的提交摘要并与原始字节相符，核对发布标记、当前索引、轴、台账、开放发现与来源，不得只依赖 `reportCommitted` 的旧文本兼容结果。沿用轴须有已核实的原发布依据。历史行只追加；按报告内同 ID 的决定顺序取最后有效决定，不按日期排序、不跳过撤回或不明确的末行去找旧修复。所引行必须就是当前明确的修复决定，任务集合完全一致。后续误报、接受风险、撤回、改派、已关闭、类别矛盾、证据缺失或无法确认时整批退出 1、零写入。更换任务后仅新决定可用于新任务。
+
+质量确认时 SHALL 展示问题、位置、任务 ID 和完整任务块，在已提交的决定依据中保存对应任务块的 SHA-256（UTF-8、LF、去除末尾换行，其余空白不变）。旧记录缺内容依据时先核对原回复再提交，不能把旧授权扩展到新内容。新增任务 SHALL 是未勾选且唯一的真实任务，逐项核对 ID、位置、任务内容与已确认的修复范围，拒绝夹带、重复、已完成或把既有任务重当新增。改设计和改措辞走原规划入口，不得转成代码任务。只有合法的补任务或未满足免签前提的合法登记才写 `pending-approval`。缺分类先补判并提交，不凭编号猜测。技术条件仍走原入口。
+
+同一锁内 SHALL 核实汇总、原规划、状态和所有引用报告未变，预检完整状态体积，超过 65,536 字节退出 2 且不替换任何文件。先替换汇总，最后提交状态；中断后摘要失配时准入停止。仅同一有效输入、同一前版和完全相同的候选镜像允许重放补齐，不能给其他差异补写摘要。已成功的相同批次重放不重新剥离任务或新增记录。
 
 `diff-check` SHALL capture the planning file set and hashes before computing the planning diff, or the code fingerprint before classification and any TTY confirmation. It SHALL compare the same snapshot or fingerprint under the existing lock before recording either type of update. Drift SHALL cause exit code 1 without changing update records or baselines.
 
@@ -105,6 +117,47 @@ The CLI SHALL ignore caller-provided verdicts, issue counts, and fingerprints. `
 #### Scenario: Diff drift after evaluation is rejected under lock
 - **WHEN** planning files change after the diff is evaluated, or implementation files change after code classification or `equivalent` confirmation, before `diff-check` obtains its lock
 - **THEN** the lock-time comparison rejects the stale snapshot or fingerprint with exit code 1 and leaves the planning and code update records and baselines intact
+
+#### Scenario: 历史修复不代表当前授权
+- **WHEN** 同一问题的旧修复后追加误报、接受风险、撤回或不同任务的修复，单条或混合批次仍指向旧行
+- **THEN** 退出 1，登记和汇总均不变；保留历史，改派后仍有效的新行可登记，原样重放不新增记录
+
+#### Scenario: 不能证明提交或任务对应关系时拒绝
+- **WHEN** 无标记且无摘要、摘要错误、台账与记录不一致，或新增任务已勾选、复用旧编号、内容超出用户确认的修复
+- **THEN** 整批退出 1，零写入，不得转为待批准
+
+#### Scenario: 汇总已写但状态未提交
+- **WHEN** 替换汇总与提交状态之间中断
+- **THEN** 实施和归档停止，仅原输入可重放补齐一次；并发重复请求不重复登记，过期请求不覆盖胜出版本
+
+#### Scenario: 批量纯 fix-code 具名修复一次登记并自动核验免重签
+- **WHEN** 已批准的受管变更仅在 `tasks.md` 一次性新增对应 `STD-08`（Standards）与 `SPEC-06`（Spec Fidelity 动作类别为 `fix-code`）的修复任务，`proposal.md`、`design.md`、`specs/` 零修改，调用方通过 stdin 传入两项 JSON 数组运行 `opsx diff-check demo-change --tier condition-landing --batch`
+- **THEN** `opsx` 校验两份报告均已提交、动作类别满足纯代码修复且剥离全部关联任务后精确还原基线 `tasks.md`
+- **AND** 在锁内写入 1 条 `status: "auto-verified"` 的 `state.planningUpdates` 记录（含 `taskContentHash`）并镜像到 `review-summary.md`，不改动 `state.approval`，退出码为 0
+
+#### Scenario: 批量具名修复包含 add-task 时保持待终端批准
+- **WHEN** 批量输入中 `SPEC-06` 为 `fix-code`，但 `SPEC-07` 在 `review/spec-fidelity.md` 中的动作类别为 `add-task`
+- **THEN** `opsx diff-check` 仍一次性合并登记为 1 条 `state.planningUpdates` 记录，但 `status` 必须为 `pending-approval`，要求负责人在终端运行 1 次 `opsx approve`
+
+#### Scenario: 连续多轮纯 fix-code 质量修复承接最新已核验基线
+- **WHEN** 第 1 轮批量纯 `fix-code` 登记写为 `auto-verified` 后未重跑 `opsx approve`，第 2 轮又在 `tasks.md` 新增一批纯 `fix-code` 修复任务并运行 `opsx diff-check --tier condition-landing --batch`
+- **THEN** `opsx` 以第 1 轮已核验的 `taskContentHash` 为基线验证第 2 轮新增任务，登记为新的 `auto-verified` 记录，退出码为 0
+
+#### Scenario: 批次含无效项或夹带未关联任务时整批拒绝
+- **WHEN** 批量输入中出现重复 finding ID、指向非 `修复` 处理记录、引用未提交报告，或 `tasks.md` 额外夹带了未在任何处理记录中列出的任务修改
+- **THEN** `opsx diff-check` 以退出码 1 拒绝整批登记，不修改 `review-summary.md` 与 `.opsx/state.json`
+
+#### Scenario: 锁内任一引用报告变化时拒绝批量登记
+- **WHEN** 批量校验通过后、取得 `.review-write.lock` 前，批次引用的 `review/standards.md` 或 `review/spec-fidelity.md` 内容发生变化
+- **THEN** 锁内复核以退出码 1 拒绝本次写入，保留原有登记与状态不变
+
+#### Scenario: 同一批次重放保持幂等
+- **WHEN** 规划文件、报告、有效决定与状态未变，使用完全相同的批次输入再次运行 `opsx diff-check demo-change --tier condition-landing --batch`
+- **THEN** `opsx` 返回已有记录且不新增重复序号，退出码为 0
+
+#### Scenario: 单条具名修复调用保持兼容
+- **WHEN** 调用方继续使用 `--tier condition-landing --condition SPEC-01 --basis review/spec-fidelity.md:120`
+- **THEN** 登记合法时 `opsx` 按单条模式完成校验与登记（满足纯 `fix-code` 条件时同样记 `auto-verified`，否则记 `pending-approval`），与 `--batch` 同时传入时拒绝执行且不写文件
 
 ### Requirement: verify-publish SHALL 按规划快照生成 MVP 锁估算对比
 
@@ -163,3 +216,4 @@ The CLI SHALL ignore caller-provided verdicts, issue counts, and fingerprints. `
 - **WHEN** 固定快照后，只修改紧接基线行的估算数字，任务内容摘要不变，原始摘要变化
 - **THEN** 发布拒绝旧快照，退出码为 1，不修改报告或状态
 - **AND** 锁上限或实现指纹在核对后发生变化时也拒绝旧输入
+

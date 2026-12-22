@@ -23,6 +23,18 @@ Spec Fidelity 用 `actionCategory` 指定 `fix-code`、`add-task`、`update-desi
 运行切片证据、双轴、STE、变更模型和回归检查，按 `phase6-verification.md` 核对人工项。`mvpActual: {files, lines}` 只在锁与写码前估算行均存在时提交，两项为非负安全整数，取数规则见 `../../openspec-explore/shared/mvp-lock.md`。CLI 从同版 `proposal.md`、`tasks.md` 读取锁、上限与估算：没有锁时不写「MVP 锁估算对比」，缺估算行时写不适用，上限无法识别时写「无法确定」。该小节不改变结论。起始 `snapshot` 和 `facts.verification.expectedFingerprint` 分别作为 `expected` 和 `expectedFingerprint`。将 `scorecard: [{dimension, result}]`、`mode`、`specFidelityReuse`、`issues: [{severity, message}]` 和 `checks: [{name, passed, evidence}]` 传给 `opsx verify-publish <change>`。验证写入端追加条件依据摘要。归档读取正式 `verification.md`。
 ## 基线后修改
 
-受管变更运行 `opsx diff-check <change>`。规划修改用 `--tier wording|condition-landing|scope-narrowing|design-change`。条件落点用 `--condition <条件ID>`。具名修复用 `--condition <finding ID> --basis review/<轴>.md:<行号>` 指向处理记录中的修复行，写明决定人、日期、来源，依据写「新增关联任务 T1.2、T2.1」。移除全部关联任务及其新切片后核对原任务摘要。空行布局无法自动还原时可用 `--tasks-before <file>` 提供原已核对的任务文件。其他规划修改单独登记。负责人重新批准，方案变更先重审。纯注释或仅测试由 CLI 分类。等价代码用 `--tier equivalent` 在真实终端输入确认码，行为修改用 `--tier behavioral` 登记任务、证据和重审要求。锁内漂移时重新核对。
+受管变更运行 `opsx diff-check <change>`。规划修改用 `--tier wording|condition-landing|scope-narrowing|design-change`。除下述纯修复外，均由负责人重新批准，方案变更先重审。技术条件用 `--condition <条件ID>`，不走批量入口。
+
+具名修复用 `--tier condition-landing --condition <finding ID> --basis review/<轴>.md:<行号>`。多项改用 `opsx diff-check <change> --tier condition-landing --batch`，从标准输入读取 UTF-8 JSON 数组（1 至 100 项，最多 524,288 字节）。不与 `--condition`、`--basis` 混用。每项只含 `condition` 和 `basis`，例如：
+
+```json
+[{"condition":"STD-08","basis":"review/standards.md:32"},{"condition":"SPEC-06","basis":"review/spec-fidelity.md:51"}]
+```
+
+按质量评审 Step 6 核对实际回复、位置和完整任务块。只引用各轴已提交报告中同 ID 最后一次明确的修复决定。核对台账、类别、任务和发现摘要。移除本批未勾选任务及其新切片后，须还原上一已核验任务版本。空行无法还原时加 `--tasks-before <file>` 提供对应的原任务文件。重复 ID、失效依据、夹带修改或锁内漂移均整批拒绝，不能转为待批准。状态超过 65,536 字节不写入。汇总与状态提交之间中断时停止准入，只用原输入重放；成功后重放不重复登记。
+
+首次批准仍由负责人在终端运行 `opsx approve <change>`。已有终端批准且仅增加已核验的 Standards 实现修复或规格轴 `fix-code` 任务时，单条和批量均记为 `auto-verified`。每批共用一条登记，后批承接前批任务摘要，不修改原批准和历史。含 `add-task`（补任务）或技术条件时仍记 `pending-approval`，整批一次终端批准。改设计、改措辞走原规划入口。非方案登记从原评审版本连续覆盖到当前规划且评审范围不变时，不必重写 `overview.md` 或重跑分级；未登记、断链和方案变更不适用。
+
+纯注释或仅测试由 CLI 分类。等价代码用 `--tier equivalent` 在真实终端输入确认码，行为修改用 `--tier behavioral` 登记任务、证据和重审要求。锁内漂移时重新核对。
 
 存量无状态文件的变更继续用原报告、旧登记表和现有受保护的写入入口。

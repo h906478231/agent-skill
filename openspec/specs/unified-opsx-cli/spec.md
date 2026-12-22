@@ -2,9 +2,7 @@
 
 ## Purpose
 定义跨 agent 统一的 `opsx` CLI 入口、`.opsx/state.json` 受管状态结构、终端 `TTY` 防代签批准、切片自动跑测取证与生命周期收口规则。
-
 ## Requirements
-
 ### Requirement: opsx CLI SHALL reside under skills and expose unified subcommands
 
 `skills/openspec-technical-review/scripts/opsx.mjs` SHALL provide a zero-dependency Node.js CLI wrapping `openspec` and internal gate scripts with subcommands `init`, `status`, `check-plan`, `approve`, `slice-done`, `finish`, `cleanup`, `ci-check`, `pause` and `resume`. `pause` and `resume` SHALL follow spec `change-pause`. It SHALL validate `<change>` and `<sliceId>` against `/^[A-Za-z0-9][A-Za-z0-9._-]*$/` with real-directory confinement under `openspec/changes/`, validate `--task` against `/^[A-Za-z0-9._-]+$/`, invoke `openspec` and internal scripts via `execFileSync` argument arrays without `shell: true`, enforce non-symlink regular file and 64 KiB maximum size on `.opsx/state.json`, write `opsx_managed: true` into `.openspec.yaml` on `init`, and register `/^\.opsx\/state\.json$/` in `implementation-gate.mjs` `ARTIFACT_ALLOWLIST`. It SHALL exit with code 0 on success, code 1 on gate blocks, and code 2 on argument or environment errors.
@@ -57,7 +55,11 @@
 
 受管新判定 SHALL 在终端确认前与锁内复查时均核对判定摘要、发布记录、应审报告和重审状态。每项应审结论都须可核对，且裁决须允许签字。免审不生成批准。签字后改规划正文须先用 `diff-check` 登记。须重审的版本先重审。批准新版本时将旧批准写入不可改写的 `approvalHistory`，不得由重新分级刷新旧批准。
 
-核对登记时 SHALL 区分原始评审输入与当前规划。非方案修改须能从原输入逐项追溯到当前版本，且应审范围和结论不变。此时保留原发布摘要，按已核对的登记判断是否可重新批准。未登记差异、范围扩大或无法证明沿用依据时，不能直接批准。 仅删除至零角色时，若登记及原报告证明剩余行为和结论未变，SHALL 保留原应审范围及汇总作为签字依据，不派空角色、不按免审放行；受管变更须重新批准。
+核对登记时 SHALL 区分原始评审输入与当前规划。非方案修改须能从原输入逐项追溯到当前版本，且应审范围和结论不变。此时保留原发布摘要，按已核对的登记判断是否可重新批准。当 `review-summary.md` 存在且 `overview.md` 分级行与原评审输入版本（或经连续非方案登记覆盖的锚点版本）一致，且从评审基线序号到当前规划版本之间的全部 `state.planningUpdates` 记录连续闭合、无 `requiresReReview`、档位均属于 `condition-landing`、`wording` 或 `scope-narrowing` 时，`preReview` SHALL 认定当前编码前判定仍成立，SHALL NOT 因分级行仍保留原评审 `planningHash` 而返回「规划版本已过期，请重新核对依据」，亦不要求改写 `overview.md` 或重新提交 `opsx check-plan --pre-review`。
+
+当受管变更的当前规划与最新终端 `state.approval` 之间的全部差异仅限 `tasks.md`，且 `state.planningUpdates` 从最新已批准版本到当前 `planningHash` 之间全部由连续闭合的 `status: "auto-verified"` 纯 `fix-code` 具名修复记录覆盖、不存在任何 `pending-approval` 或 `requiresReReview` 记录时，`review-write.mjs verify-approval` 与 `plan-check` SHALL 放行实施与归档准入，不要求负责人重跑终端 `opsx approve`。一旦存在任意 `pending-approval` 登记、未登记修改、登记序号断链或 `design-change`，`verify-approval` 与 `plan-check` SHALL 继续阻断实施；合法待批准时签字前核对返回 `NEED_CONFIRM`，只允许交给负责人批准。仅删除至零角色时，若登记及原报告证明剩余行为和结论未变，SHALL 保留原应审范围及汇总作为签字依据，不派空角色、不按免审放行；受管变更须重新批准。
+
+所有例外 SHALL 满足 `opsx-artifact-rendering` 的完整登记与核验要求和 `approval-line-reading` 的共同批准检查；不能以登记代替首签、覆盖未处理条件或跳过重审。
 
 #### Scenario: Non-TTY shell invocation by agent is rejected
 - **WHEN** an agent invokes `opsx approve demo-change` from a non-TTY subprocess
@@ -91,6 +93,27 @@
 - **WHEN** 原业务报告与可签字汇总齐全，登记证明只删除计费变化，剩余筛选修复仍受原结论覆盖，剩余条件已核对
 - **THEN** 保留原汇总和签字要求，不重新派人。受管变更在负责人重新批准前不得开工
 - **AND** 无法证明仅删除、报告缺失、存在未处理阻断或条件时继续停止
+
+#### Scenario: 纯 fix-code 批量登记后无需重跑分级或终端批准即可放行 apply
+- **WHEN** 已批准的受管变更通过 `opsx diff-check demo-change --tier condition-landing --batch` 写入 `status: "auto-verified"` 的纯 `fix-code` 批量记录，`overview.md` 分级行仍保留原评审 `planningHash`
+- **THEN** `preReview` 保持判定成立，`plan-check` 返回 `PASS`，`verify-approval` 与 `admit` 放行实施，无需重跑 `opsx check-plan --pre-review` 或终端 `opsx approve`
+
+#### Scenario: 含 add-task 的批量登记无需重跑分级且一次终端批准完成
+- **WHEN** 已批准的受管变更通过 `opsx diff-check demo-change --tier condition-landing --batch` 写入含 `add-task` 的 `status: "pending-approval"` 批量记录，`overview.md` 分级行仍保留原评审 `planningHash`
+- **THEN** `preReview` 保持判定成立且 `plan-check --pre-sign` 不报「规划版本已过期」，返回 `NEED_CONFIRM` 列出该批量登记
+- **AND** 负责人在真实终端运行 1 次 `opsx approve demo-change` 输入 4 位确认码后，记录转为 `approved`，旧批准归档至 `approvalHistory`，`verify-approval` 放行
+
+#### Scenario: 登记后再次未登记修改规划仍阻断批准与实施
+- **WHEN** 非方案登记（含 `auto-verified` 或 `pending-approval`）后 `tasks.md` 或 `design.md` 再次发生未登记修改，使当前 `planningHash` 不等于最新登记记录的 `version`
+- **THEN** `preReview`、`plan-check --pre-sign` 与 `verify-approval` 均拒绝放行并提示先登记或重新核对依据
+
+#### Scenario: 存在方案变更登记时仍要求重判与重审
+- **WHEN** 评审基线之后的 `state.planningUpdates` 包含 `design-change`（`requiresReReview: true`）
+- **THEN** `preReview` 不沿用旧分级锚点，`plan-check --pre-sign` 与 `opsx approve` 返回退出码 1 并提示按当前规划重走受影响维度
+
+#### Scenario: 非方案登记与批准前后锚点 previous 保持稳定
+- **WHEN** 变更仅增加非方案登记（`auto-verified` 或经 1 次 `opsx approve` 批准），未改写 `overview.md` 分级行
+- **THEN** `decision.previous` 与 `review-summary.md` 中的评审锚点 `scope.previous` 保持一致，`approval.previous` 与当前判定匹配
 
 ### Requirement: opsx slice-done SHALL execute tests and write fresh evidence atomically
 
@@ -144,3 +167,4 @@
 #### Scenario: 免审不跳过实现验证
 - **WHEN** 免审依据齐全且无汇总，但缺少必需的切片证据
 - **THEN** `finish` 拒绝归档并指出缺失证据，不要求补签字
+

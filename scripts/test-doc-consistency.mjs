@@ -714,6 +714,102 @@ test('agent 规则文件：AGENTS.md 为唯一事实源，CLAUDE.md 首行导入
 const QUALITY_SKILL = 'skills/openspec-code-quality/SKILL.md'
 const DUAL_AXIS_RULES = 'skills/openspec-code-quality/shared/dual-axis-review.md'
 const SPEC_FIDELITY_ROLE = 'skills/openspec-code-quality/roles/spec-fidelity.md'
+const SONAR_RULES = 'skills/openspec-code-quality/shared/sonar-scan.md'
+
+test('质量评审：先过滤再按组计数，0 项不问，1 项单问，2、5、15 项各一表一次初问', async () => {
+  const dual = sectionBody(await read(DUAL_AXIS_RULES), '裁决规则')
+  const sonar = sectionBody(await read(SONAR_RULES), '处理')
+  const card = sectionBody(await read(FINDING_CARD), '弹窗问题文字')
+  assert.match(dual, /无需新一轮.*PASSED.*Blocker.*Major.*条件.*Minor/)
+  assert.match(dual, /跳过.*已处理.*未勾选任务.*ID/)
+  assert.match(dual, /拟改文字.*`closed`.*文件:行号.*不问/)
+  assert.match(sonar, /修改行.*失败.*质量门.*未修改行.*不计/)
+  assert.match(sonar, /跳过.*误报.*接受.*未勾选任务.*规则和位置/)
+  for (const [rules, columns] of [
+    [dual, 'ID | 级别 | 动作 | 一句话说明 | 推荐处理 | 预拟理由/落点'],
+    [sonar, '规则 | 严重级别 | 位置 | 推荐处理 | 预拟说明'],
+  ]) {
+    assert.doesNotMatch(rules, /逐[条行项]询问|每次最多 4/)
+    for (const text of [rules, card]) {
+      assert.match(text, /0 项不问.*1 项.*单条.*AskUserQuestion.*≥ 2 项.*一张推荐处理表.*一次初问/)
+      assert.ok(text.includes(columns), `推荐处理表缺少列：${columns}`)
+    }
+  }
+  assert.match(card, /5 项或 15 项.*不拆分/)
+  assert.match(card, /双轴 4 项.*Sonar 1 项.*先.*双轴.*再.*Sonar.*2 次/)
+  assert.match(card, /表上方只写一次.*现在卡住什么.*表下.*每个.*整批后果行/)
+  assert.match(card, /技术评审定稿前开放 Major 超过 4 条/)
+})
+
+test('质量评审：双轴与 Sonar 只执行明确回复，例外优先，未决行不失去原阻断', async () => {
+  const card = sectionBody(await read(FINDING_CARD), '弹窗问题文字')
+  const dual = sectionBody(await read(DUAL_AXIS_RULES), '裁决规则')
+  const scan = await read(SONAR_RULES)
+  const sonar = sectionBody(scan, '处理')
+  for (const rules of [dual, sonar]) {
+    assert.match(rules, /finding-card\.md.*质量评审分组询问/)
+    assert.match(rules, /只执行.*明确.*未决.*原阻断.*补问/)
+    assert.match(rules, /AskUserQuestion，交互会话.*整表确认，交互会话/)
+    assert.match(rules, /git config user\.name.*为空.*停止/)
+  }
+  assert.match(card, /整表.*唯一有效推荐.*例外优先.*明确授权.*其余按推荐/)
+  assert.match(card, /漏答.*未知.*冲突.*歧义.*不允许.*不写决定.*任务.*接受记录/)
+  assert.match(card, /未知例外.*不得.*默认同意/)
+  assert.match(card, /只补问未决行.*不得.*代签/)
+  const examples = tableRows(card, '| 两组各有 3 项时的回复 | 本组执行项数 |')
+  assert.deepEqual(examples, [
+    ['只点「指定例外行」', '0'],
+    ['只明确第一行的有效动作', '1'],
+    ['第一行指定有效例外，明确其余按推荐', '3'],
+  ])
+  assert.match(dual, /按 ID.*对应轴.*处理记录.*Finding 台账.*日期.*理由.*依据/)
+  assert.match(dual, /> 来源：AskUserQuestion，交互会话.*> 来源：整表确认，交互会话/)
+  assert.match(card, /回复不跨组生效/)
+  assert.match(sonar, /修改行 1 项加失败条件 1 项.*问 1 次/)
+  assert.match(sonar, /规则和位置或失败条件.*同名.*行号/)
+  assert.match(sonar, /误报.*接受.*决策人.*<用户名>（整表确认，交互会话）/)
+  assert.match(sonar, /修复.*关联任务.*不写决策人/)
+  assert.match(sonar, /不调用 SonarQube 的写入接口/)
+  assert.match(sectionBody(scan, 'Verify 核对'), /不是「误报」「接受」.*CRITICAL.*每行一条/)
+})
+
+test('质量评审：按行限制批量选项，改设计的 Blocker 与改措辞的条件 Minor 不统一修复', async () => {
+  const dual = await read(DUAL_AXIS_RULES)
+  const actions = sectionBody(dual, '动作类别')
+  const verdict = sectionBody(dual, '裁决规则')
+  const card = sectionBody(await read(FINDING_CARD), '弹窗问题文字')
+  const sonar = sectionBody(await read(SONAR_RULES), '处理')
+  const batch = tableRows(card, '| 批量选项 | 适用范围与后果 |')
+  assert.deepEqual(batch.map(([name]) => name), ['`全部按推荐处理`', '`只修 Blocker，其余按推荐`', '`指定例外行`'])
+  assert.match(batch[1][1], /仅双轴.*至少一个 Blocker.*每个 Blocker.*允许直接修复/)
+  assert.match(card, /改设计的 Blocker.*改措辞的条件 Minor.*不提供统一修复/)
+  assert.match(sonar, /全部按推荐处理.*指定例外行.*修复.*误报.*接受/)
+  assert.deepEqual(tableRows(sonar, '| 处理 | 做法 | 谁决定 |').map(([name]) => name), ['修复', '误报', '接受'])
+  const rows = tableRows(actions, '| 类别 | 选项 | 选择修复后的动作 |')
+  assert.equal(rows.find(([name]) => name === '`update-design`')[1], '`risk accepted`、`收窄范围`、`改变技术决策`、`误报`')
+  assert.match(actions, /改变技术决策.*opsx:update.*重走受影响的维度/)
+  assert.match(actions, /fix-wording.*opsx:update.*不新增代码任务/)
+  assert.match(actions, /fix-code.*add-task.*没有 `review-summary.md`.*未勾选.*有 `review-summary.md`.*opsx:update/)
+  assert.match(actions, /存在 Blocker.*每个 Blocker.*允许直接修复.*只修 Blocker，其余按推荐/)
+  assert.match(verdict, /代码修复和补任务.*关联任务.*改措辞.*规划落点/)
+  assert.doesNotMatch(sectionBody(dual, '修复与重跑'), /修复动作回 `tasks.md` 新增/)
+  assert.match(verdict, /普通 Minor 不问/)
+  assert.match(verdict, /来自 Major.*视同 Blocker.*来自 Minor.*只询问.*之前与之后都不阻断归档/)
+  assert.match(verdict, /只需修改规划产物的 Minor.*没有先例的新写法.*注释与代码不一致.*询问该条/)
+})
+
+test('Standards：B1–B5 优先，Major 需要具体风险或明文硬约定，纯风格和局部偏好只算 Minor', async () => {
+  const role = sectionBody(await read('skills/openspec-code-quality/roles/standards.md'), '必读的共用规则')
+  assert.doesNotMatch(role, /一律降级 Major|不符合任一判据、或.*定为 Major/)
+  assert.match(role, /B1–B5.*优先.*失败.*成功.*B5/)
+  const major = role.split('\n').find(line => line.startsWith('- **Major**'))
+  assert.match(major, /未命中.*仅.*具体.*场景/)
+  for (const risk of [/边界输入.*依赖故障.*缺陷/, /异常处理退化.*定位/, /多处重复.*漏改/, /测试反模式.*掩盖真实失败/, /违反项目明文硬约定/]) {
+    assert.match(major, risk)
+  }
+  assert.match(role, /仅影响代码风格或局部偏好.*无.*风险.*未违反.*硬约定.*只定为 Minor.*完成清单/)
+  assert.match(role, /没有先例的新写法.*注释与代码不一致.*询问.*不阻断归档/)
+})
 
 // list-rule-locations-in-proposal D1、D2：propose 与 ff 写「涉及的位置」表，Spec Fidelity 按表核对。
 
@@ -1080,4 +1176,11 @@ test('工作流业务规则索引能定位仓库主规格，安装后不依赖�
     assert.match(await read(path), /### Requirement:/)
   }
   assert.doesNotMatch(index, /\]\(\.\.\/\.\.\//)
+})
+
+test('受管批量登记只免纯代码修复重签，保留首签、技术条件及补任务', async () => {
+  for (const file of [REVIEW_RULES + '/artifact-publication.md', REVIEW_RULES + '/gate-policy.md', 'skills/openspec-update-change/SKILL.md']) {
+    const doc = await read(file)
+    for (const token of ['--batch', 'auto-verified', '首次批准', '技术条件', '补任务', 'opsx approve']) assert.ok(doc.includes(token), `${file}: ${token}`)
+  }
 })

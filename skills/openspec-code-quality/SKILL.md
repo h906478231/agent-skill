@@ -23,6 +23,10 @@ Standards 与 Spec Fidelity 并行，互不读取对方报告。分发 skill 路
 依据 `shared/dual-axis-review.md`「动作类别」核对开放 Blocker、Major 和列为条件的 Minor，并询问用户。来自 Major 的未处理条件视同 Blocker；来自 Minor 的条件只询问，不阻断归档。无需新一轮时也执行已选方案的闭环检查，不生成新基线。
 
 `fix-code` 或 `add-task` 需要代码任务。有技术评审时经 `/opsx:update` 同批写入修复任务与条件落点登记。无技术评审时增加未勾选任务。`add-task` 写实现决定。`fix-wording` 经 `/opsx:update` 修改措辞。`update-design` 按共用规则处理接受风险、收窄范围、改变技术决策和误报。仅按用户实际决定留痕，开放 Blocker 保持阻断。分档问题和理由见 `../openspec-technical-review/shared/finding-card.md` 与 `../openspec-technical-review/shared/user-prompt-contract.md`。
+
+确认受管修复前，在表的落点列或单项配套说明中列出问题、位置、任务 ID 和完整未勾选任务块（含完成标准）。新切片还要列出标题、依赖、Seam 和证据路径。以用户最后明确回复为准；无法核实时补问。按原顺序用 `quality-publish` 提交各轴 `decisions`，不删除旧决定。来源写 `整表确认，交互会话：回复 3` 或 `AskUserQuestion，交互会话：回复 4`，冒号后填能唯一定位本次回复的出处。重发沿用原出处，改判、重开或换任务后重新选择须用新出处。
+
+修复依据写 `理由；新增关联任务 T1.2、T2.1；任务 SHA-256：<摘要>`。按列出顺序取各任务块，含缩进正文。新切片头及分隔空行归入该切片首项。换行转 LF，各块只去除末尾换行，再用单个 LF 连接，按 UTF-8 计算 SHA-256。发布时 CLI 附上当前发现原文摘要。旧行缺摘要时先核对原回复再提交。由 `/opsx:update` 对照原文写入，按 `artifact-publication.md` 登记。Sonar 不进入具名修复登记。
 ## 产物的 git 归属
 
 不执行 `git add` 或 `git commit`。项目 `.gitignore` 忽略 `openspec/` 时，不得用 `git add -f` 加入产物。是否提交由用户决定。

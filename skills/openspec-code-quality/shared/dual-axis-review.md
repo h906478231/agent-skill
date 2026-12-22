@@ -24,12 +24,12 @@ Spec Fidelity 的每条 finding 在「建议修复」列开头写 `[分类 <动�
 
 在 `review/spec-fidelity.md` 的 `## 动作类别记录` 中按 ID 为每个已分类的 SPEC finding 写一个列表项，例如 `- SPEC-02：[分类 改设计]`。重跑覆盖报告时保留已有记录，即使对应条目已移出 Findings 表。用户纠正类别时更新同一 ID 的记录；若 Findings 表仍有该条目，同步更新前缀。状态只从 Finding 台账读取，不在列表中重复。旧报告的开放 finding 没有动作前缀时，Step 6 先按判据补判，再写出问题。
 
-开放的 Blocker 与 Major 均按类别询问（步骤见 `../SKILL.md`「Step 6」）：
+开放的 Blocker、Major 和列为条件的 Minor 均按下表选取动作。单问、整表推荐与例外行适用同一限制。只有存在 Blocker 且每个 Blocker 都允许直接修复时，才提供「只修 Blocker，其余按推荐」。有 `review-summary.md` 的代码任务先走 `/opsx:update` 登记条件落点，不重走技术评审。
 
 | 类别 | 选项 | 选择修复后的动作 |
 |---|---|---|
-| `fix-code`、`add-task` | `修复`、`risk accepted`、`误报` | 没有 `review-summary.md` 时，在 `tasks.md` 新增未勾选的代码修复任务；有 `review-summary.md` 时，quality 不写 `tasks.md`，由 `/opsx:update` 同批写入修复任务与条件落点登记。`add-task` 写明类别，完成时在所属切片证据写实现决定 |
-| `fix-wording` | `修复`、`risk accepted`、`误报` | 不写该条的处理结果，提示 `/opsx:update` 修改措辞 |
+| Standards、`fix-code`、`add-task` | `修复`、`risk accepted`、`误报` | 没有 `review-summary.md` 时，在 `tasks.md` 新增写明 ID 和位置的未勾选代码修复任务；有 `review-summary.md` 时，quality 不写 `tasks.md`，由 `/opsx:update` 同批写入修复任务与条件落点登记。`add-task` 写明类别，完成时在所属切片证据写实现决定 |
+| `fix-wording` | `修复`、`risk accepted`、`误报` | 即使只改一行也只由 `/opsx:update` 修改措辞，不新增代码任务，quality 复核落点后才关闭 |
 | `update-design` | `risk accepted`、`收窄范围`、`改变技术决策`、`误报` | 不提供 `修复`；按下表处理 |
 
 | `update-design` 选项 | 写入 | 重走技术评审 |
@@ -117,10 +117,14 @@ Spec Fidelity 的每条 finding 在「建议修复」列开头写 `[分类 <动�
 | 两份原始报告齐全、基线一致、finding 均可定位，且两轴都没有未闭环 Blocker | `PASSED` |
 
 - 原始报告缺失、基线不一致、finding 无法定位或前缀与轴不符，说明**评审本身不完整**，不得给出 `PASSED`，补齐后重跑。
-- **未闭环的 Blocker 与 Major 由用户决定处理方式**：quality 收尾时用 `AskUserQuestion` 按「动作类别」逐条询问，裁决为 `PASSED` 时也询问；Minor 不询问，两轴结论中列为条件的 Minor 除外（步骤见 `../SKILL.md`「Step 6」）。quality 不改已有规划内容；规划修改只走 `/opsx:update`。
+- Step 6 即使「无需新一轮」或裁决为 `PASSED`，也要合并两轴的开放问题，依次核对 Blocker、Major、结论中列为条件的 Minor。普通 Minor 不问。
+- 跳过已处理项和 `tasks.md` 中已有未勾选任务点名该 ID 的项。仅需修改一行规划且指定位置已与拟改文字一致时，台账改为 `closed`，依据写 `文件:行号`，不问。quality 不改已有规划内容；规划修改只走 `/opsx:update`。
+- 过滤后双轴合计，Sonar 另计：0 项不问，1 项用单条卡片调用 `AskUserQuestion`，≥ 2 项用一张推荐处理表、一次初问。表头为 `ID | 级别 | 动作 | 一句话说明 | 推荐处理 | 预拟理由/落点`。Blocker 置顶，写明影响；每行按「动作类别」列出可选动作。
 - 「有条件通过」的每个条件必须对应 `tasks.md` 的一个勾选项，或者（只需修改规划产物时）对应该产物的 `<文件>:<行号>`，或者已记为 risk accepted、误报；来自 Major 的条件都没有时视同 Blocker（沿用 `../../openspec-technical-review/shared/gate-policy.md`），来自 Minor 的条件只询问，用户回答之前与之后都不阻断归档。
 - **条件的来源**：条件只能来自 Major，或来自只需修改规划产物的 Minor（经 `/opsx:update` 修改，不改变实现指纹）。要改代码才能修复的 Minor 不列为条件，只有这类 Minor 时结论写「通过」。例外：Standards 的 Minor 违反项目约定时可以列为条件，限两类：仓库中没有先例的新写法（`git grep` 找不到同类写法）、注释与代码不一致；列为条件时，Standards 在结论段写出该 finding ID，结论为「有条件通过」，Step 6 询问该条。这类 Minor 保持 `open`，不阻断归档，由完成清单的「没做与遗留」列出；用户决定修复时，按「修复与重跑」新增任务再做。
-- 误报与 risk accepted 按 `gate-policy.md` 第 4 节在**对应轴的原始报告**里具名留痕，并把该 finding 的闭环状态改为 `false-positive` / `risk-accepted`（保留该行）。驳回人、接受人由 agent 按用户对该 finding ID 的回复写入，记录末尾加一行 `> 来源：AskUserQuestion，交互会话`；用户名取项目的 `git config user.name`。
+- 按 `../../openspec-technical-review/shared/finding-card.md`「质量评审分组询问」只执行用户明确选择的合法动作。未决行保留原状态和原阻断，可补问。先写双轴已明确的回复，再问 Sonar。
+- 按 ID 在对应轴的原始报告写「处理记录」、更新「Finding 台账」，逐项写决定人、日期、来源、理由及依据。用户名取项目的 `git config user.name`，为空时停止留痕。「来源」按实际回复填写：单问用 `AskUserQuestion，交互会话`，整表用 `整表确认，交互会话`。旧式记录末行分别写 `> 来源：AskUserQuestion，交互会话` 或 `> 来源：整表确认，交互会话`。误报与 `risk accepted` 按 `gate-policy.md` 第 4 节写驳回人或接受人，保留台账行，状态分别改为 `false-positive` 或 `risk-accepted`。代码修复和补任务写关联任务，改措辞写拟改的规划落点，复核前保持 `open`。
+- 写完更新 `review/code-review-summary.md` 中开放 Blocker、Major 数和裁决，运行 `implementation-gate.mjs review`。
 - **任一轴未闭环 Blocker 未清零时不得 `/opsx:archive`**。
 ## 命令级校验
 
@@ -128,7 +132,7 @@ Spec Fidelity 的每条 finding 在「建议修复」列开头写 `[分类 <动�
 
 ## 修复与重跑
 
-- 修复动作回 `tasks.md` 新增勾选项再做。不在未勾选任务内进行的修改（门禁外提交、评审后的补日志或重构）按档位登记到 `tasks.md` 的 `## 实现后修改登记`，`行为` 档位同时新增任务（规则见 `../../openspec-apply-change/shared/post-implementation-changes.md`；门禁外提交的闭环要求见 `closed-loop-verification.md`「实现后双轴评审的差异」）。
+- 只有需要改代码的修复才按「动作类别」在 `tasks.md` 新增未勾选任务再做。不在未勾选任务内进行的修改（门禁外提交、评审后的补日志或重构）按档位登记到 `tasks.md` 的 `## 实现后修改登记`，`行为` 档位同时新增任务（规则见 `../../openspec-apply-change/shared/post-implementation-changes.md`；门禁外提交的闭环要求见 `closed-loop-verification.md`「实现后双轴评审的差异」）。
 - **实现未变或只有注释差异时不开新一轮**：`node <GATE> classify <changeRoot> --from <上一轮 Fingerprint>` 的 `other` 为空时，输出「无需新一轮」，不生成新基线；在 `../SKILL.md`「Step 6」核对闭环，再询问剩余开放问题。
 - **只改测试时不开新一轮**：同一命令的 `unregistered` 为空、`registered` 全部为 `仅测试` 时，同样输出「无需新一轮」，不生成新基线，按 Step 6 核对和询问。测试不改变生产代码的行为，不为测试改动重评 Spec Fidelity；断言的修改与删除由 `/opsx:verify` 对照登记行核对。
 - **等价增量轮只跑 Standards**：同一命令的 `unregistered` 为空、`registered` 全部为 `等价` 或 `仅测试`、且至少有一个 `等价` 时，本轮只重跑 Standards，Spec Fidelity 沿用：

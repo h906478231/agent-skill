@@ -91,7 +91,7 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
 
    **旧变更受保护的规划登记**：与汇总登记同批写入的规划先准备候选；用户确认后通过 `../openspec-technical-review/scripts/review-write.mjs` 的 `publish` 一次完成，不直接修改文件。按技术评审 `gate-policy.md` 第 4 节复核版本、先阻断，再替换规划与汇总。
 
-   **受管变更**：按 `../openspec-technical-review/shared/artifact-publication.md` 用 `opsx diff-check` 登记定稿后的规划修改，方案变更先重审，负责人运行 `opsx approve`。
+   **受管变更**：按 `../openspec-technical-review/shared/artifact-publication.md` 用 `opsx diff-check` 登记定稿后的规划修改。首次批准、技术条件、补任务与其他非纯修复仍由负责人运行 `opsx approve`，方案变更先重审。对照用户实际回复及已提交双轴报告的末次修复决定，一次写入已确认的完整任务块，再用 `--tier condition-landing --batch` 登记，单项也可用原命令。只对已批准方案下连续核实的纯代码修复（`auto-verified`）免重签。非方案登记连续且评审范围不变时无需重跑分级，待批项仍须终端批准。
 
    **旧变更规划登记**：对首次定稿前已选修复的条件落点、运行假设的变更以及定稿后的规划修改，按 `../openspec-technical-review/shared/gate-policy.md` 第 5 节新增一行登记，写明规划档位；与规划通过共用入口同批写入。写入前保留修改前内容；写入后按第 5 节逐处对照全部差异与登记，核对通过才记录已核对版本。只在本次登记了方案变更时，在 `tasks.md` 写「规划更新内容仍待技术评审和人工确认」，并提示重走受影响维度；不修改签字行。运行假设按 `../openspec-explore/shared/operating-assumptions.md` 判定修改方向：放宽（含同批既有收窄又有放宽或方向无法判断）时，该批相关修改均登记为方案变更，优先于条件落点；保持 `BLOCKED`，全量重审前不得定稿。措辞与收窄只能由用户选择：请用户选择时显示原值、新值与所依据的方向判据行，问题文字与选项按 `../openspec-technical-review/shared/user-prompt-contract.md` 写；措辞登记为措辞，收窄登记为范围收窄（修复 Major 且不超出条件原文时为条件落点），不重走；登记行「说明」的写法见 `../openspec-explore/shared/operating-assumptions.md`「修改运行假设」。首次定稿前按原条件逐处核对并记已核对版本，不填写定稿轮，不替换原始评审输入与登记基线。 quality 收尾中用户对修代码、补任务选择 `修复`、且变更有 `review-summary.md` 时，同批写入修复任务并登记为条件落点，「说明」写「用户选择：quality <finding ID> 修复」；写入内容超出该 finding 的「建议修复」时按第 5 节判据判档。
 

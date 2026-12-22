@@ -2,9 +2,7 @@
 
 ## Purpose
 规定技术评审的收敛检查、定稿轮后开放 finding 的处理、规划修改的登记，以及 apply 和 verify 的校验。
-
 ## Requirements
-
 ### Requirement: 定稿轮之后的开放 finding SHALL 不重新打开技术评审
 
 裁决首次为 `READY_FOR_HUMAN_APPROVAL` 的一轮 SHALL 是定稿轮。汇总 SHALL 在 `review-summary.md` 的「定稿与签字后修改」节写出 `定稿轮：R<n>`。因方案变更重走门禁后，新一轮的裁决再次为 `READY_FOR_HUMAN_APPROVAL` 时，定稿轮 SHALL 改为该轮。
@@ -374,8 +372,19 @@ Step 3 SHALL 不提供「继续修复」，SHALL 不为闭环开放问题回改 
 
 ### Requirement: Managed changes MAY record post-finalization planning updates in state.json
 
-When `<changeRoot>/.opsx/state.json` exists, `opsx diff-check` SHALL record post-finalization planning updates (`wording`, `condition-landing`, `scope-narrowing`, `design-change`) in `state.planningUpdates` and mirror a read-only summary table into `review-summary.md`, without preserving or refreshing prior `state.approval.planningHashes`. Any post-sign-off planning modification in a managed change SHALL require the human owner to re-run `opsx approve <change>` in a real TTY to approve the new planning version (`design-change` MUST first complete incremental/full re-review); `opsx approve` SHALL append the previous `state.approval` into immutable `state.approvalHistory` before writing the new `state.approval`. For managed changes, `review-write.mjs plan-check` SHALL read `state.planningUpdates` first (falling back to the legacy Markdown table only when `.opsx/state.json` is absent) and `review-write.mjs verify-approval` SHALL require current planning hashes to match the latest `state.approval.planningHashes`.
+When `<changeRoot>/.opsx/state.json` exists, `opsx diff-check` SHALL record post-finalization planning updates (`wording`, `condition-landing`, `scope-narrowing`, `design-change`) in `state.planningUpdates` and mirror a read-only summary table into `review-summary.md`, without extending or refreshing prior `state.approval.planningHashes`. Except for `auto-verified` pure `fix-code` quality-fix task landings (`files === ["tasks.md"]`, zero changes to `proposal.md`/`design.md`/`specs/`, all referenced items strictly pure code fixes from committed quality reports under an existing TTY `state.approval`), any post-sign-off planning modification in a managed change SHALL require the human owner to re-run `opsx approve <change>` in a real TTY to approve the new planning version (`design-change` MUST first complete incremental/full re-review); `opsx approve` SHALL append the previous `state.approval` into immutable `state.approvalHistory` before writing the new `state.approval`. For managed changes, `review-write.mjs plan-check` SHALL read `state.planningUpdates` first (falling back to the legacy Markdown table only when `.opsx/state.json` is absent), and `review-write.mjs verify-approval` SHALL require current planning hashes to match either the latest `state.approval.planningHashes` or a contiguous chain of `auto-verified` pure `fix-code` updates extending solely `tasks.md` from that approval.
+
+所有例外 SHALL 满足 `opsx-artifact-rendering` 的完整登记与核验要求和 `approval-line-reading` 的共同批准检查；不能以登记代替首签、覆盖未处理条件或跳过重审。
 
 #### Scenario: Post-sign-off condition landing requires re-running opsx approve
 - **WHEN** a signed managed change lands an approved Major condition via `opsx diff-check <change> --tier condition-landing`
 - **THEN** `state.planningUpdates` records the update as pending approval, `verify-approval` blocks until the owner re-runs `opsx approve <change>` on `/dev/tty`, and re-running `opsx approve` approves the new planning version without triggering a full re-review while archiving the previous approval in `state.approvalHistory`
+
+#### Scenario: Pure fix-code quality task landing is auto-verified without re-running opsx approve
+- **WHEN** a signed managed change records pure `fix-code` quality-review repair tasks on `tasks.md` only via `opsx diff-check <change> --tier condition-landing --batch`
+- **THEN** `state.planningUpdates` records the batch as `auto-verified`, `state.approval` remains unchanged, and `verify-approval` admits implementation without requiring a second TTY `opsx approve`
+
+#### Scenario: Non-pure-fix-code condition landing still requires re-running opsx approve
+- **WHEN** a signed managed change lands an approved technical-review Major condition or a quality `add-task` repair via `opsx diff-check <change> --tier condition-landing`
+- **THEN** `state.planningUpdates` records the update as `pending-approval`, `verify-approval` blocks until the owner re-runs `opsx approve <change>` on `/dev/tty`, and re-running `opsx approve` approves the new planning version without triggering a full re-review while archiving the previous approval in `state.approvalHistory`
+

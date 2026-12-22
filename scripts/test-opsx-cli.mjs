@@ -4,7 +4,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1280,6 +1280,7 @@ test('等价增量沿用旧报告中带反引号的开放 Blocker，保持原字
   assert.equal(checked.verdict, 'BLOCKED')
   assert.deepEqual(checked.issues, [])
   assert.equal(existsSync(stateFile), true)
+  assert.equal(readOpsxState(root).qualityReview.reports['review/spec-fidelity.md'], undefined)
 })
 
 test('质量闭环缺少可定位依据时在产物首写前拒绝', t => {
@@ -1558,75 +1559,234 @@ test('条件落点登记保留原条件及文件依据，旧批准失效直到�
   assert.deepEqual(readOpsxState(root).approvalHistory, [oldApproval])
 })
 
-test('具名修复须关联处理记录及实际任务，普通开放发现行不能作为依据', t => {
+const specReport = 'review/spec-fidelity.md'
+const specTask = '- [ ] T1.2 修正发布 SPEC-01 design.md:5'
+const sliceTask = '##\tSlice 02 : 修正质量发布\nBlocked by: Slice 01\nSeam: CLI\nEvidence: evidence/slice-02.md\n\n- [ ] T2.1 修正质量发布 SPEC-01 design.md:5\n  - 完成标准：CLI 用例通过'
+
+function fixDecision(ids, block, { id = 'SPEC-01', reply = 1, reason = '按已确认的范围修正发布', method = 'AskUserQuestion' } = {}) {
+  return [id, '修复', 'owner 2026-12-10', `${method}，交互会话：回复 ${reply}`,
+    `${reason}；新增关联任务 ${ids}；任务 SHA-256：${sha256(block)}`]
+}
+
+function namedFixFixture(t, { approved = false, tasks } = {}) {
   const repo = createTempRepo()
   t.after(repo.cleanup)
   const { root, call, snapshot, read } = publicationFixture(repo)
-  const initial = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] })
-  assert.equal(initial.status, 0, initial.stderr)
-  const approval = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
-  assert.equal(approval.status, 0, approval.stdout || approval.stderr)
-  const findings = [technicalFinding({ id: 'SPEC-01', severity: 'Major', actionCategory: 'fix-code' })]
-  const quality = call('quality-publish', { findings, evidence: { 'spec-fidelity': {
-    decisions: [['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录 1', '已有的关联任务 T1.1 仅供参考。新增关联任务 T1.2。旧任务 T1.1 仅供参考'],
-      ['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录 2', '引用已有任务 T1.1'],
-      ['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录 3', '独立切片的新增关联任务 T2.1'],
-      ['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录 4', '新增关联任务 T1.2、T2.1']],
-  } } })
-  assert.equal(quality.status, 0, quality.stderr)
-  const rows = read('review/spec-fidelity.md').split('\n')
-  const locate = prefix => 'review/spec-fidelity.md:' + (rows.findIndex(line => line.startsWith(prefix)) + 1)
-  const decide = source => runOpsx(['diff-check', 'publish-demo', '--tier', 'condition-landing', '--condition', 'SPEC-01', '--basis', source], { cwd: repo.dir, env: repo.env })
-  const tasks = read('tasks.md')
-  writeFileSync(path.join(root, 'tasks.md'), `${tasks}- [ ] T1.3 无关任务\n`)
-  const before = read('.opsx/state.json')
-  assert.equal(decide(locate('| SPEC-01 | 修复 |')).status, 1)
-  const existingTask = 'review/spec-fidelity.md:' + (rows.findIndex(line => line.includes('引用已有任务 T1.1')) + 1)
-  assert.equal(decide(existingTask).status, 1)
-  const altered = tasks.replace('测试发布', '取消发布核对')
-  const source = locate('| SPEC-01 | 修复 |')
-  writeFileSync(path.join(root, 'tasks.md'), altered)
-  assert.equal(decide(source).status, 1)
-  writeFileSync(path.join(root, 'tasks.md'), `${altered}\n- [ ] T1.2 修正发布\n`)
-  assert.equal(decide(source).status, 1)
-  writeFileSync(path.join(root, 'tasks.md'), `${tasks}\n- [ ] T1.2 修正发布\n`)
-  assert.equal(decide(locate('| SPEC-01 | Major |')).status, 1)
-  assert.equal(read('.opsx/state.json'), before)
-  const design = read('design.md')
-  writeFileSync(path.join(root, 'design.md'), `${design}\n无关规划修改。\n`)
-  assert.equal(decide(source).status, 1)
-  assert.equal(read('.opsx/state.json'), before)
-  writeFileSync(path.join(root, 'design.md'), design)
-  const valid = decide(source)
-  assert.equal(valid.status, 0, valid.stderr)
-  assert.equal(JSON.parse(valid.stdout).record.basis, source)
-  assert.match(read('review-summary.md'), /\| SPEC-01 \| 条件落点 \| review\/spec-fidelity\.md:\d+ \|/)
-  const recorded = read('.opsx/state.json')
-  assert.equal(decide(source).status, 0)
-  assert.equal(read('.opsx/state.json'), recorded)
-  const sliceSource = 'review/spec-fidelity.md:' + (rows.findIndex(line => line.includes('独立切片的新增关联任务 T2.1')) + 1)
-  const sliced = `${tasks}\n##\tSlice 02 : 修正质量发布\nBlocked by: Slice 01\nSeam: CLI\nEvidence: evidence/slice-02.md\n\n- [ ] T2.1 修正质量发布\n  - 完成标准：CLI 用例通过\n`
-  writeFileSync(path.join(root, 'tasks.md'), `${sliced}\n- [ ] T2.2 不相关任务\n`)
-  assert.equal(decide(sliceSource).status, 1)
-  assert.equal(read('.opsx/state.json'), recorded)
-  writeFileSync(path.join(root, 'tasks.md'), sliced)
-  const registeredSlice = decide(sliceSource)
-  assert.equal(registeredSlice.status, 0, registeredSlice.stderr)
-  assert.equal(JSON.parse(registeredSlice.stdout).record.basis, sliceSource)
-  const multiple = 'review/spec-fidelity.md:' + (rows.findIndex(line => line.includes('新增关联任务 T1.2、T2.1')) + 1)
-  const sliceState = read('.opsx/state.json')
-  assert.equal(decide(multiple).status, 1)
-  assert.equal(read('.opsx/state.json'), sliceState)
-  writeFileSync(path.join(root, 'tasks.md'), sliced.replace('\n##\tSlice 02', '\n- [ ] T1.2 修正发布\n\n##\tSlice 02'))
-  const both = decide(multiple)
-  assert.equal(both.status, 0, both.stderr)
+  const write = (name, body) => writeFileSync(path.join(root, name), body)
+  if (tasks) write('tasks.md', tasks)
+  const original = read('tasks.md')
+  const baselineTaskContent = snapshot().taskContent
+  if (approved) {
+    const initial = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] })
+    assert.equal(initial.status, 0, initial.stderr)
+    const approval = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
+    assert.equal(approval.status, 0, approval.stdout || approval.stderr)
+  }
+  const publish = (decisions, actionCategory = 'fix-code', standards = []) => {
+    const findings = [technicalFinding({ id: 'SPEC-01', severity: 'Major', actionCategory })]
+    const evidence = { 'spec-fidelity': { decisions } }
+    if (standards.length) {
+      findings.push(technicalFinding({ id: 'STD-01', severity: 'Major' }))
+      evidence.standards = { decisions: standards }
+    }
+    const quality = call('quality-publish', { findings, evidence })
+    assert.equal(quality.status, 0, quality.stderr)
+  }
+  const locate = (needle = '回复 1', file = specReport) => {
+    const line = read(file).split('\n').findIndex(row => row.includes(needle)) + 1
+    assert.ok(line, needle)
+    return `${file}:${line}`
+  }
+  const decide = (source, ...flags) => runOpsx(['diff-check', 'publish-demo', '--tier', 'condition-landing', '--condition', 'SPEC-01', '--basis', source, ...flags], { cwd: repo.dir, env: repo.env })
+  const landing = request => spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'planning-landing', root], {
+    encoding: 'utf8', input: JSON.stringify({ files: ['tasks.md'], baselineTaskContent, ...request }),
+  })
+  const records = () => [read('.opsx/state.json'), approved && read('review-summary.md')]
+  return { root, write, read, original, publish, locate, decide, landing, records, snapshot }
+}
+
+for (const action of ['fix-code', 'add-task']) test(`planning-landing 一次还原双轴新增任务并核对 ${action}、报告和任务原文摘要`, t => {
+  const f = namedFixFixture(t)
+  const std = '- [ ] T1.3 STD-01 design.md:5 修复错误处理\n  - 完成标准：接口返回原错误'
+  f.publish([fixDecision('T1.2', specTask, { method: '整表确认' })], action,
+    [fixDecision('T1.3', std, { id: 'STD-01', method: '整表确认' })])
+  const standard = 'review/standards.md'
+  const items = [{ condition: 'SPEC-01', basis: f.locate() }, { condition: 'STD-01', basis: f.locate('回复 1', standard) }]
+  const tasks = `${f.original}\n${std}\n${specTask}\n`
+  f.write('tasks.md', tasks)
+  const before = f.records()
+  const result = f.landing({ items })
+  assert.equal(result.status, 0, result.stderr)
+  const proof = JSON.parse(result.stdout)
+  assert.equal(proof.allPureFixCode, action === 'fix-code')
+  assert.deepEqual(proof.reportHashes, { [specReport]: sha256(f.read(specReport)), [standard]: sha256(f.read(standard)) })
+  assert.equal(proof.taskContent, f.snapshot().taskContent)
+  assert.deepEqual(proof.items, [
+    { id: 'SPEC-01', axis: 'spec-fidelity', line: Number(items[0].basis.split(':')[1]), action, taskHash: sha256(specTask) },
+    { id: 'STD-01', axis: 'standards', line: Number(items[1].basis.split(':')[1]), action: 'fix-code', taskHash: sha256(std) },
+  ])
+  for (const input of [[], [items[0]], [items[0], ...items], [...items, ...Array(99).fill(items[0])],
+    [{ ...items[0], other: 1 }, items[1]], [items[0], { ...items[1], basis: items[0].basis }]]) {
+    assert.equal(f.landing({ items: input }).status, 1)
+  }
+  assert.equal(f.landing({ items, id: 'SPEC-01', source: f.locate() }).status, 1)
+  f.write('tasks.md', tasks.replaceAll('- [ ]', '- [x]'))
+  assert.equal(f.landing({ items }).status, 1)
+  const replay = f.landing({ items, replay: true })
+  assert.equal(replay.status, 0, replay.stderr)
+  assert.deepEqual(JSON.parse(replay.stdout), proof)
+  f.write('tasks.md', tasks.replace('返回原错误', '吞掉错误'))
+  assert.equal(f.landing({ items, replay: true }).status, 1)
+  assert.deepEqual(f.records(), before)
 })
 
-test('同一具名修复可在七个切片按各自分隔空行登记，拒绝夹带旧任务修改', t => {
-  const repo = createTempRepo()
-  t.after(repo.cleanup)
-  const { root, call, snapshot, read } = publicationFixture(repo)
-  const tasksFile = path.join(root, 'tasks.md')
+test('planning-landing 不接受未提交、索引冲突、非正式表格或不完整的具名修复依据', t => {
+  const f = namedFixFixture(t)
+  f.publish([fixDecision('T1.2', specTask)])
+  const request = { id: 'SPEC-01', source: f.locate() }
+  f.write('tasks.md', `${f.original}${specTask}\n`)
+  const report = f.read(specReport)
+  const good = f.landing(request)
+  assert.equal(good.status, 0, good.stderr)
+  assert.equal(JSON.parse(good.stdout).file, specReport)
+  assert.equal(JSON.parse(good.stdout).reportHash, sha256(report))
+  const state = f.read('.opsx/state.json')
+  const reject = (body, alter = () => {}) => {
+    const current = JSON.parse(state)
+    current.qualityReview.reports[specReport].digest = sha256(body)
+    alter(current.qualityReview)
+    f.write(specReport, body)
+    f.write('.opsx/state.json', JSON.stringify(current))
+    const before = f.records()
+    assert.equal(f.landing(request).status, 1)
+    assert.deepEqual(f.records(), before)
+  }
+  reject(report.replace(/^<!-- opsx-publication:.* -->/, ''))
+  reject(report, q => { delete q.reports[specReport].digest })
+  reject(report, q => { q.reports[specReport].digest = '0'.repeat(64) })
+  reject(report, q => { q.findings[0].status = 'closed' })
+  reject(report, q => { q.findings[0].actionCategory = 'add-task' })
+  reject(report.replace('| R1 | open |', '| R1 | closed |'))
+  reject(report.replace('- SPEC-01：[分类 修代码]', '- SPEC-01：[分类 补任务]'))
+  reject(report.replace('复用快照', '改动发现描述'))
+  reject(report.replace('处理方式', '示例'))
+  reject(report.replace('## 处理记录\n\n', '## 处理记录\n```\n').replace('## 结论', '```\n## 结论'))
+  reject(report.replace('回复 1', ''))
+  reject(report.replace('## 结论', `${report.split('\n').find(line => line.includes('回复 1'))}\n\n## 结论`))
+  reject(report.replace('新增关联任务 T1.2', '新增关联任务 T1.3；新增关联任务 T1.2'))
+  reject(report.replace('owner 2026-12-10', '— 2026-12-10'))
+  reject(report.replace('owner 2026-12-10', 'owner 2026-02-30'))
+  reject(report.replace('owner 2026-12-10', '2026-12-10'))
+  reject(report.replace('AskUserQuestion，交互会话：回复 1', '用户会话记录 1'))
+  reject(report.replace(/；任务 SHA-256：[a-f0-9]{64}/, ''))
+  reject(report.replace('新增关联任务 T1.2', '新增关联任务 T1.2、T1.2'))
+  for (const wrong of [specTask.replace('SPEC-01', 'SPEC-010'), specTask.replace('design.md:5', 'design.md:50'),
+    specTask.replace('design.md:5', 'other-design.md:5'), `${specTask}\n  - [ ] T1.3 独立指令`]) {
+    f.write('tasks.md', `${f.original}${wrong}\n`)
+    reject(report.replace(sha256(specTask), sha256(wrong)))
+  }
+})
+
+test('planning-landing 后批须保留前批任务，重放仍核对原文件与末次决定', t => {
+  const f = namedFixFixture(t)
+  f.publish([fixDecision('T1.2', specTask)])
+  const first = { id: 'SPEC-01', source: f.locate() }
+  const prior = `${f.original}${specTask}\n`
+  f.write('tasks.md', prior)
+  const result = f.landing(first)
+  assert.equal(result.status, 0, result.stderr)
+  const next = specTask.replace('T1.2', 'T1.3')
+  f.publish([fixDecision('T1.3', next, { reply: 2 })])
+  assert.equal(f.landing({ ...first, replay: true }).status, 1)
+  const request = { id: 'SPEC-01', source: f.locate('回复 2'), baselineTaskContent: JSON.parse(result.stdout).taskContent }
+  f.write('tasks.md', `${f.original}${next}\n`)
+  assert.equal(f.landing(request).status, 1)
+  f.write('tasks.md', `${prior.replace('- [ ]', '- [x]')}${next}\n`)
+  const accepted = f.landing(request)
+  assert.equal(accepted.status, 0, accepted.stderr)
+  const replay = { ...request, replay: true, tasksBefore: path.join(f.root, 'before-tasks.txt') }
+  f.write('before-tasks.txt', prior)
+  assert.equal(f.landing(replay).status, 0)
+  f.write('before-tasks.txt', f.original)
+  assert.equal(f.landing(replay).status, 1)
+})
+
+test('具名修复须关联处理记录及实际任务，普通开放发现行不能作为依据', t => {
+  const f = namedFixFixture(t, { approved: true })
+  f.publish([fixDecision('T1.2', specTask, { reason: '已有的关联任务 T1.1 仅供参考。旧任务 T1.1 仅供参考' })])
+  const source = f.locate()
+  const altered = f.original.replace('测试发布', '取消发布核对')
+  const valid = `${f.original}\n${specTask}\n`
+  const before = f.records()
+  for (const invalid of [`${f.original}- [ ] T1.3 无关任务\n`, altered, `${altered}\n${specTask}\n`,
+    valid.replace('- [ ]', '- [x]'), valid.replace('修正发布', '取消发布'), `${valid}  - 额外指令\n`,
+    `${valid}  - [ ] T1.4 额外子项\n`, `${f.original}\n\`\`\`\n${specTask}\n\`\`\`\n`, `${valid}${specTask}\n`]) {
+    f.write('tasks.md', invalid)
+    assert.equal(f.decide(source).status, 1, invalid)
+  }
+  f.write('tasks.md', valid)
+  assert.equal(f.decide(f.locate('| SPEC-01 | Major |')).status, 1)
+  assert.deepEqual(f.records(), before)
+  const design = f.read('design.md')
+  f.write('design.md', `${design}\n无关规划修改。\n`)
+  assert.equal(f.decide(source).status, 1)
+  assert.deepEqual(f.records(), before)
+  f.write('design.md', design)
+  const registered = f.decide(source)
+  assert.equal(registered.status, 0, registered.stderr)
+  assert.equal(JSON.parse(registered.stdout).record.basis, source)
+  assert.equal(JSON.parse(registered.stdout).record.status, 'auto-verified')
+  assert.match(f.read('review-summary.md'), /\| SPEC-01 \| 条件落点 \| review\/spec-fidelity\.md:\d+ \|/)
+  const recorded = f.records()
+  assert.equal(f.decide(source).status, 0)
+  assert.deepEqual(f.records(), recorded)
+})
+
+test('具名修复保留多行历史，后续误报、接受、撤回、引用旧任务及同日换任务均使旧行失效', t => {
+  const f = namedFixFixture(t, { approved: true })
+  const old = fixDecision('T1.2', specTask)
+  const swapped = specTask.replace('T1.2', 'T1.3')
+  f.write('tasks.md', `${f.original}${specTask}\n`)
+  for (const [i, action] of ['误报', '接受风险', '撤回', '修复', '修复'].entries()) {
+    const reply = i * 2 + 2
+    const last = i === 4 ? fixDecision('T1.3', swapped, { reply }) :
+      ['SPEC-01', action, 'owner 2026-12-10', `AskUserQuestion，交互会话：回复 ${reply}`, '引用已有任务 T1.1']
+    f.publish([[...old.slice(0, 3), `AskUserQuestion，交互会话：回复 ${reply - 1}`, old[4]], last])
+    const before = f.records()
+    assert.equal(f.decide(f.locate(`回复 ${reply - 1} |`)).status, 1)
+    assert.equal(f.decide(f.locate(`回复 ${reply} |`)).status, 1)
+    assert.deepEqual(f.records(), before)
+  }
+  assert.equal(f.read(specReport).match(/AskUserQuestion，交互会话：回复 /g).length, 10)
+  f.write('tasks.md', `${f.original}${swapped}\n`)
+  const registered = f.decide(f.locate('回复 10 |'))
+  assert.equal(registered.status, 0, registered.stderr)
+  f.publish([fixDecision('T1.2', specTask, { reply: 11 })])
+  const before = f.records()
+  f.write('tasks.md', `${f.original}${specTask}\n`)
+  assert.equal(f.decide(f.locate('回复 11 |')).status, 1)
+  assert.deepEqual(f.records(), before)
+})
+
+for (const both of [false, true]) test(`具名修复独立登记${both ? '多个任务及新切片' : '新切片'}，标题和证据也须绑定原文`, t => {
+  const f = namedFixFixture(t, { approved: true })
+  f.publish([fixDecision(both ? 'T1.2、T2.1' : 'T2.1', both ? `${specTask}\n${sliceTask}` : sliceTask, { reason: '独立切片的修复' })])
+  const source = f.locate()
+  const sliced = `${f.original}\n${both ? `${specTask}\n\n` : ''}${sliceTask}\n`
+  const before = f.records()
+  for (const invalid of [`${sliced}\n- [ ] T2.2 不相关任务\n`, sliced.replace('Seam: CLI', 'Seam: 其他'),
+    sliced.replace('修正质量发布', '另一个标题'), sliced.replace(`${specTask}\n\n`, '') + (both ? '' : '额外指令\n')]) {
+    f.write('tasks.md', invalid)
+    assert.equal(f.decide(source).status, 1)
+    assert.deepEqual(f.records(), before)
+  }
+  f.write('tasks.md', sliced)
+  const registered = f.decide(source)
+  assert.equal(registered.status, 0, registered.stderr)
+  assert.equal(JSON.parse(registered.stdout).record.basis, source)
+})
+
+for (const extra of [false, true]) test(`同一具名修复可在七个切片按各自分隔空行登记，拒绝夹带旧任务修改（${extra ? '含新切片' : '已有切片'}）`, t => {
   const slices = Array.from({ length: 7 }, (_, index) => {
     const number = index + 1
     return [
@@ -1634,45 +1794,35 @@ test('同一具名修复可在七个切片按各自分隔空行登记，拒绝�
       `- [x] T${number}.1 保留既有处理`, ...(index >= 5 ? [''] : []), `- [x] T${number}.3 核对既有测试`,
     ].join('\n')
   })
-  writeFileSync(tasksFile, `# Tasks\n\n${slices.join('\n\n')}\n`)
-  const initial = call('review-publish', { expected: snapshot(), baselineSequence: 0, round: 'R1', roles: ['architecture'], findings: [] })
-  assert.equal(initial.status, 0, initial.stderr)
-  const approved = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
-  assert.equal(approved.status, 0, approved.stdout || approved.stderr)
-  const changes = slices.map((slice, index) => {
-    const number = index + 1
-    return slice.replace(`- [x] T${number}.3`, `\n- [ ] T${number}.2 修正接口\n  - 完成标准：CLI 通过\n\n- [x] T${number}.3`)
-  })
-  const ids = slices.map((_, i) => `T${i + 1}.2`).join('、')
-  const extra = [...slices.slice(0, 6).map((_, i) => `T${i + 1}.2`), 'T8.1'].join('、')
-  const finding = technicalFinding({ id: 'SPEC-01', severity: 'Major', actionCategory: 'add-task' })
-  const published = call('quality-publish', { findings: [finding], evidence: { 'spec-fidelity': { decisions: [
-    ['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录', `新增关联任务 ${ids}`],
-    ['SPEC-01', '修复', 'owner 2026-12-10', '同时新增切片', `新增关联任务 ${extra}`],
-  ] } } })
-  assert.equal(published.status, 0, published.stderr)
-  const line = read('review/spec-fidelity.md').split('\n').findIndex(line => line.includes('新增关联任务')) + 1
-  const register = (source = line, ...flags) => runOpsx(['diff-check', 'publish-demo', '--tier', 'condition-landing', '--condition', 'SPEC-01', '--basis', `review/spec-fidelity.md:${source}`, ...flags],
-    { cwd: repo.dir, env: repo.env })
-  const state = read('.opsx/state.json')
+  const f = namedFixFixture(t, { approved: true, tasks: `# Tasks\n\n${slices.join('\n\n')}\n` })
+  const ids = slices.map((_, i) => `T${i + 1}.2`)
+  const blocks = ids.map(id => `- [ ] ${id} 修正接口 SPEC-01 design.md:5\n  - 完成标准：CLI 通过`)
+  const changes = slices.map((slice, i) => slice.replace(`- [x] T${i + 1}.3`, `\n${blocks[i]}\n\n- [x] T${i + 1}.3`))
+  if (extra) {
+    ids[6] = 'T8.1'
+    blocks[6] = '## Slice 08: 复核证据\nBlocked by: Slice 07\nSeam: CLI\nEvidence: evidence/slice-08.md\n\n- [ ] T8.1 核对重放 SPEC-01 design.md:5'
+    changes[6] = slices[6]
+    changes.push(blocks[6])
+  }
+  f.publish([fixDecision(ids.join('、'), blocks.join('\n'), { reason: extra ? '同时新增切片' : '逐处修正接口' })], 'add-task')
+  const source = f.locate()
+  const before = f.records()
   const valid = `# Tasks\n\n${changes.join('\n\n')}\n`
-  writeFileSync(tasksFile, valid.replace('保留既有处理', '改写既有处理'))
-  assert.equal(register().status, 1)
-  assert.equal(read('.opsx/state.json'), state)
-  writeFileSync(tasksFile, valid)
-  const good = register()
+  f.write('tasks.md', valid.replace('保留既有处理', '改写既有处理'))
+  assert.equal(f.decide(source).status, 1)
+  assert.deepEqual(f.records(), before)
+  f.write('tasks.md', valid)
+  const good = f.decide(source)
   assert.equal(good.status, 0, good.stderr)
   assert.equal(JSON.parse(good.stdout).record.condition, 'SPEC-01')
-  const extraLine = read('review/spec-fidelity.md').split('\n').findIndex(line => line.includes('同时新增切片')) + 1
-  const validExtra = `# Tasks\n\n${[...changes.slice(0, 6), slices[6]].join('\n\n')}\n\n## Slice 08: 复核证据\nBlocked by: Slice 07\nSeam: CLI\nEvidence: evidence/slice-08.md\n\n- [ ] T8.1 核对重放\n`
-  writeFileSync(tasksFile, validExtra)
-  const addedSlice = register(extraLine)
-  assert.equal(addedSlice.status, 0, addedSlice.stderr)
-  const original = path.join(root, 'before-tasks.txt')
-  writeFileSync(original, `# Tasks\n\n${slices.join('\n\n')}\n`)
-  assert.equal(register(extraLine, '--tasks-before', original).status, 0)
-  writeFileSync(original, validExtra)
-  assert.equal(register(extraLine, '--tasks-before', original).status, 1)
+  assert.equal(JSON.parse(good.stdout).record.status, 'pending-approval')
+  if (extra) {
+    const original = path.join(f.root, 'before-tasks.txt')
+    f.write('before-tasks.txt', f.original)
+    assert.equal(f.decide(source, '--tasks-before', original).status, 0)
+    f.write('before-tasks.txt', valid)
+    assert.equal(f.decide(source, '--tasks-before', original).status, 1)
+  }
 })
 
 test('原任务文件参与批量落点核对，拒绝末段旧任务变化及锁内报告漂移', t => {
@@ -1693,17 +1843,18 @@ test('原任务文件参与批量落点核对，拒绝末段旧任务变化及�
   assert.equal(review.status, 0, review.stderr)
   const sign = runApproveInPty(['approve', 'publish-demo'], { cwd: repo.dir, env: repo.env })
   assert.equal(sign.status, 0, sign.stderr)
-  const ids = slices.map((_, i) => `T${i + 1}.2`).join('、')
+  const ids = slices.map((_, i) => `T${i + 1}.2`)
+  const blocks = ids.map(id => `- [ ] ${id} 修正接口 SPEC-01 design.md:5`)
   const finding = technicalFinding({ id: 'SPEC-01', severity: 'Major', actionCategory: 'add-task' })
   const quality = call('quality-publish', { findings: [finding], evidence: { 'spec-fidelity': { decisions: [
-    ['SPEC-01', '修复', 'owner 2026-12-10', '用户会话记录', `新增关联任务 ${ids}`],
+    fixDecision(ids.join('、'), blocks.join('\n')),
   ] } } })
   assert.equal(quality.status, 0, quality.stderr)
   const report = read('review/spec-fidelity.md')
   const line = report.split('\n').findIndex(value => value.includes('新增关联任务')) + 1
   const register = (env = repo.env) => runOpsx(['diff-check', 'publish-demo', '--tier', 'condition-landing', '--condition', 'SPEC-01',
     '--basis', `review/spec-fidelity.md:${line}`, '--tasks-before', original], { cwd: repo.dir, env, timeout: 7000 })
-  const updated = slices.map((slice, i) => slice.replace(`- [x] T${i + 1}.3`, `- [ ] T${i + 1}.2 修正接口\n\n- [x] T${i + 1}.3`))
+  const updated = slices.map((slice, i) => slice.replace(`- [x] T${i + 1}.3`, `${blocks[i]}\n\n- [x] T${i + 1}.3`))
   const valid = `# Tasks\n\n${updated.join('\n\n')}\n`
   writeFileSync(taskFile, valid.replace('T24.1 保留既有处理', 'T24.1 改写既有处理'))
   const before = [read('.opsx/state.json'), read('review-summary.md')]
@@ -2442,4 +2593,523 @@ test('Slice 02: pause 与 resume 是 opsx 子命令；cleanup --pause 暂缓全�
   assert.equal(a.reason, '季度规划后再处理')
   assert.ok(lstatSync(path.join(roots[1], 'change-state.json')).isSymbolicLink())
   assert.equal(readFileSync(target, 'utf8'), stateBody('enabled', '外部'))
+})
+
+const batchArgs = ['--tier', 'condition-landing', '--batch']
+function batchFixture(t, { signed = true } = {}) {
+  const f = businessFixture(t)
+  const result = f.call('review-publish', f.request())
+  assert.equal(result.status, 0, result.stderr)
+  if (signed) assert.equal(f.approve().status, 0)
+  const snapshot = () => [f.read('review-summary.md'), f.read('.opsx/state.json')]
+  const state = () => readOpsxState(f.root)
+  const publish = (round, actions = ['standards', 'fix-code']) => {
+    const findings = [], evidence = {}, tasks = []
+    for (const [i, action] of actions.entries()) {
+      const axis = action === 'standards' ? 'standards' : 'spec-fidelity'
+      const id = `${axis === 'standards' ? 'STD' : 'SPEC'}-${i + 1}`
+      findings.push(technicalFinding({ id, severity: 'Major', actionCategory: action === 'standards' ? undefined : action }))
+      const key = `T${round + 1}.${i + 1}`, block = `- [ ] ${key} ${id} design.md:5 修正发布`
+      tasks.push(block)
+      evidence[axis] ??= { decisions: [] }
+      evidence[axis].decisions.push(fixDecision(key, block, { id, reply: round, method: '整表确认' }))
+    }
+    const quality = f.call('quality-publish', { findings, evidence })
+    assert.equal(quality.status, 0, quality.stderr)
+    const items = findings.map(({ id }) => {
+      const file = id.startsWith('STD') ? 'review/standards.md' : specReport
+      const line = f.read(file).split('\n').findIndex(row => row.startsWith(`| ${id} | 修复 |`) && row.includes(`回复 ${round} |`)) + 1
+      assert.ok(line)
+      return { condition: id, basis: `${file}:${line}` }
+    })
+    f.write('tasks.md', f.read('tasks.md') + tasks.join('\n') + '\n')
+    return items
+  }
+  const batch = (items, env) => f.run('diff-check', batchArgs, items, env)
+  return { ...f, publish, batch, state, records: snapshot }
+}
+
+test('批量登记：两轮纯修复只各写一条，重放不增加记录，补任务整批待批准', t => {
+  const f = batchFixture(t)
+  const initial = f.state().approval
+  for (const round of [1, 2, 3]) {
+    const items = f.publish(round, round === 3 ? ['standards', 'add-task'] : undefined)
+    const result = f.batch(items)
+    assert.equal(result.status, 0, result.stderr)
+    const rows = f.state().planningUpdates
+    assert.equal(rows.length, round)
+    const row = rows.at(-1)
+    assert.equal(row.status, round === 3 ? 'pending-approval' : 'auto-verified')
+    assert.equal(row.autoVerifiedReason, round === 3 ? undefined : 'quality-fix-code-only')
+    assert.equal(row.taskContentHash, f.snapshot().taskContent)
+    assert.equal(row.items.length, 2)
+    assert.ok(f.read('review-summary.md').includes(row.batchHash))
+    assert.deepEqual(f.state().approval, initial)
+    const registered = f.records()
+    const replay = f.batch(items.reverse())
+    assert.equal(replay.status, 0, replay.stderr)
+    assert.deepEqual(JSON.parse(replay.stdout).record, row)
+    assert.deepEqual(f.records(), registered)
+  }
+})
+
+test('批量登记：无效条目、夹带、非法输入及状态超限不写入，100 项可在载荷上限内提交', t => {
+  const f = batchFixture(t)
+  const items = f.publish(1, Array(100).fill('standards'))
+  const run = (input, ...extra) => runOpsx(['diff-check', 'publish-demo', ...batchArgs, ...extra], { cwd: f.repo.dir, env: f.repo.env, input })
+  const before = f.records()
+  const json = JSON.stringify(items).padEnd(524288)
+  for (const data of ['[]', '{}', json + ' ', Buffer.from([0xff]), JSON.stringify([...items, items[0]]),
+    JSON.stringify([...items.slice(0, -1), items[0]]), JSON.stringify([...items.slice(1), { ...items[0], basis: 'review/standards.md:2' }])]) {
+    assert.equal(run(data).status, 1)
+  }
+  for (const flag of ['--condition', '--basis']) assert.equal(run('[]', flag, 'X').status, 1)
+  const tasks = f.read('tasks.md')
+  f.write('tasks.md', `${tasks}- [ ] T3.1 未说明的修改\n`)
+  assert.equal(f.batch(items).status, 1)
+  f.write('tasks.md', tasks)
+  assert.deepEqual(f.records(), before)
+  f.write('.opsx/state.json', JSON.stringify({ ...f.state(), pad: 'x'.repeat(65000 - Buffer.byteLength(before[1])) }))
+  const padded = f.records()
+  assert.equal(f.batch(items).status, 2)
+  assert.deepEqual(f.records(), padded)
+  f.write('.opsx/state.json', before[1])
+  const result = run(json)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.state().planningUpdates[0].items.length, 100)
+  assert.ok(Buffer.byteLength(f.records()[1]) <= 65536)
+})
+
+test('批量登记：锁内报告漂移拒绝整批；每轮中断后只允许原输入恢复', t => {
+  const f = batchFixture(t)
+  const preload = path.join(f.root, 'drift.cjs')
+  f.write('drift.cjs', `const fs = require('node:fs'), mkdir = fs.mkdirSync
+fs.mkdirSync = (dir, ...args) => {
+  const result = mkdir(dir, ...args)
+  if (String(dir).endsWith('/.review-write.lock')) fs.appendFileSync(process.env.TEST_REPORT, 'drift')
+  return result
+}
+require('node:module').syncBuiltinESMExports()`)
+  for (const round of [1, 2]) {
+    const items = f.publish(round)
+    const before = f.records()
+    for (const file of [specReport, 'review/standards.md']) {
+      const old = f.read(file)
+      const drift = f.batch(items, { ...f.repo.env, NODE_OPTIONS: `--require=${preload}`, TEST_REPORT: path.join(f.root, file) })
+      assert.equal(drift.status, 1, drift.stderr)
+      assert.match(drift.stderr, /具名修复的报告已变化/)
+      assert.deepEqual(f.records(), before)
+      f.write(file, old)
+    }
+    const failed = f.batch(items, { ...f.repo.env, OPSX_FAULT_INJECT: 'after-summary-write' })
+    assert.equal(failed.status, 1, failed.stderr)
+    const interrupted = f.records()
+    assert.notEqual(interrupted[0], before[0])
+    assert.equal(interrupted[1], before[1])
+    assert.equal(f.verify().status, 1)
+    assert.equal(f.denied(), true)
+    assert.ok(JSON.parse(f.gate('archive').stdout).blockers.some(reason => reason.includes('编码前评审')))
+    assert.equal(f.run('diff-check', ['--tier', 'wording']).status, 1)
+    assert.equal(f.batch(items.slice(1)).status, 1)
+    assert.deepEqual(f.records(), interrupted)
+    const recovered = f.batch(items)
+    assert.equal(recovered.status, 0, recovered.stderr)
+    assert.equal(f.records()[0], interrupted[0])
+    assert.equal(f.batch(items).status, 0)
+    assert.equal(f.state().planningUpdates.length, round)
+  }
+})
+
+test('批量登记：两个进程同批或异批竞争不覆盖已提交批次', async t => {
+  const f = batchFixture(t)
+  function start(items) {
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [OPSX_BIN, 'diff-check', 'publish-demo', ...batchArgs], { cwd: f.repo.dir, env: f.repo.env })
+      child.on('error', reject)
+      child.on('close', resolve)
+      child.stdin.end(JSON.stringify(items))
+    })
+  }
+  for (const round of [1, 2]) {
+    let items, other
+    if (round === 1) items = other = f.publish(round, ['fix-code', 'fix-code'])
+    else {
+      // 同一任务确实对应两条发现。任一单项独立提交均合法，胜出后另一项不得替换。
+      const block = '- [ ] T3.1 SPEC-1 SPEC-2 design.md:5 同处修正发布'
+      const ids = ['SPEC-1', 'SPEC-2']
+      const findings = ids.map(id => technicalFinding({ id, severity: 'Major', actionCategory: 'fix-code' }))
+      const decisions = ids.map(id => fixDecision('T3.1', block, { id, reply: 2 }))
+      const result = f.call('quality-publish', { findings, evidence: { 'spec-fidelity': { decisions } } })
+      assert.equal(result.status, 0, result.stderr)
+      f.write('tasks.md', f.read('tasks.md') + block + '\n')
+      ;[items, other] = ids.map(id => {
+        const line = f.read(specReport).split('\n').findIndex(row => row.startsWith(`| ${id} | 修复 |`) && row.includes('回复 2 |')) + 1
+        const batch = [{ condition: id, basis: `${specReport}:${line}` }]
+        const proof = spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'planning-landing', f.root], { encoding: 'utf8',
+          input: JSON.stringify({ items: batch, files: ['tasks.md'], baselineTaskContent: f.state().planningUpdates[0].taskContentHash }) })
+        assert.equal(proof.status, 0, proof.stderr)
+        return batch
+      })
+    }
+    const codes = await Promise.all([start(items), start(other)])
+    assert.ok(codes.includes(0) && codes.every(code => [0, 1].includes(code)), JSON.stringify(codes))
+    const registered = f.records()
+    if (round === 2) {
+      assert.deepEqual([...codes].sort(), [0, 1])
+      assert.equal(f.batch(codes[0] ? items : other).status, 1)
+    }
+    assert.equal(f.batch(codes[0] ? other : items).status, 0)
+    assert.deepEqual(f.records(), registered)
+    assert.equal(f.state().planningUpdates.length, round)
+  }
+})
+
+test('质量决定：重复发布不重排历史，重开后须有本次回复，改设计和改措辞不得进入修复', t => {
+  const f = batchFixture(t)
+  const items = f.publish(1, ['fix-code'])
+  const block = '- [ ] T2.1 SPEC-1 design.md:5 修正发布'
+  const reply = n => fixDecision('T2.1', block, { id: 'SPEC-1', reply: n, method: '整表确认' })
+  const publish = (decisions, overrides) => {
+    const request = { findings: [technicalFinding({ id: 'SPEC-1', severity: 'Major', actionCategory: 'fix-code', ...overrides })],
+      evidence: { 'spec-fidelity': { decisions } } }
+    const result = f.call('quality-publish', request)
+    assert.equal(result.status, 0, result.stderr)
+  }
+  const old = f.read(specReport)
+  publish([reply(1)])
+  assert.equal(f.read(specReport), old)
+  publish([], { status: 'closed', closure: 'design.md:5' })
+  publish([reply(1)])
+  assert.equal(f.batch(items).status, 1)
+  for (const [i, actionCategory] of ['fix-wording', 'update-design', 'fix-code'].entries()) {
+    publish([reply(2 + i)], { actionCategory })
+    const line = f.read(specReport).split('\n').findIndex(row => row.includes(`回复 ${2 + i} |`)) + 1
+    const result = f.batch([{ condition: 'SPEC-1', basis: `${specReport}:${line}` }])
+    assert.equal(result.status, i === 2 ? 0 : 1, result.stderr)
+  }
+})
+
+function checkPlan(f, preSign = false) {
+  const result = spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'plan-check', f.root, ...(preSign ? ['--pre-sign'] : [])], { encoding: 'utf8' })
+  const plan = JSON.parse(result.stdout)
+  assert.equal(result.status, plan.verdict === 'PASS' ? 0 : 1, result.stdout)
+  return plan
+}
+
+function checkAdmissionPaths(f, granted) {
+  const status = granted ? 0 : 1
+  const verified = f.verify()
+  assert.equal(verified.status, status, verified.stdout)
+  const admit = spawnSync(process.execPath, [REVIEW_WRITE_BIN, 'admit', f.root], { encoding: 'utf8', input: JSON.stringify({ expected: f.snapshot() }) })
+  assert.equal(admit.status, status, admit.stderr)
+  assert.equal(f.denied(), !granted)
+  assert.equal(JSON.parse(f.gate('archive').stdout).blockers.some(reason => reason.includes('编码前评审')), !granted)
+  const git = (...args) => execFileSync('git', args, { cwd: f.repo.dir })
+  git('add', 'openspec')
+  git('commit', '-qm', '核对批准入口')
+  const ci = runOpsx(['ci-check', '--base', 'HEAD~1'], { cwd: f.repo.dir, env: f.repo.env })
+  assert.equal(ci.status, status, ci.stdout + ci.stderr)
+  assert.match(ci.stdout + ci.stderr, /active:publish-demo/)
+}
+
+test('批量准入：纯修复直通共同入口，补任务整批重签一次，分级和历史稳定', t => {
+  const f = batchFixture(t)
+  const original = f.state().approval
+  const overview = f.read('overview.md')
+  const previous = f.decision().previous
+  const registered = f.batch(f.publish(1))
+  assert.equal(registered.status, 0, registered.stderr)
+  assert.equal(f.decision().previous, previous)
+  assert.equal(checkPlan(f).verdict, 'PASS')
+  checkAdmissionPaths(f, true)
+  assert.deepEqual(f.state().approval, original)
+  assert.equal(f.state().approvalHistory, undefined)
+  const second = f.batch(f.publish(2, ['standards', 'add-task']))
+  assert.equal(second.status, 0, second.stderr)
+  assert.equal(f.decision().previous, previous)
+  const pending = checkPlan(f, true)
+  assert.equal(pending.verdict, 'NEED_CONFIRM')
+  assert.deepEqual(pending.rowsToConfirm.map(row => row[0]), ['2'])
+  checkAdmissionPaths(f, false)
+  const signed = f.approve()
+  assert.equal(signed.status, 0, signed.stderr + signed.stdout)
+  assert.equal(f.read('overview.md'), overview)
+  assert.equal(f.decision().previous, previous)
+  assert.equal(f.state().approval.previous, previous)
+  assert.deepEqual(f.state().approvalHistory, [original])
+  assert.deepEqual(f.state().planningUpdates.map(row => row.status), ['auto-verified', 'approved'])
+  checkAdmissionPaths(f, true)
+  assert.equal(f.batch(f.publish(3)).status, 0)
+  assert.equal(f.verify().status, 0)
+  assert.equal(f.state().approvalHistory.length, 1)
+})
+
+test('批量准入：首签不能省略，断链、凭据不符、待执行专项、撤销及未登记修改均阻断', t => {
+  const f = batchFixture(t, { signed: false })
+  const first = f.batch(f.publish(1))
+  assert.equal(first.status, 0, first.stderr)
+  assert.equal(f.state().planningUpdates[0].status, 'pending-approval')
+  assert.equal(checkPlan(f, true).verdict, 'NEED_CONFIRM')
+  checkAdmissionPaths(f, false)
+  const approved = f.approve()
+  assert.equal(approved.status, 0, approved.stderr + approved.stdout)
+  assert.equal(f.state().approvalHistory, undefined)
+  assert.equal(f.batch(f.publish(2)).status, 0)
+  const [summary, state] = f.records()
+  for (const mutate of [s => s.planningUpdates.shift(), s => s.planningUpdates[1].previousVersion = 'a'.repeat(64),
+    s => s.planningUpdates[1].items[0].action = 'add-task', s => s.planningUpdates[1].taskContentHash = 'a'.repeat(64),
+    s => s.planningUpdates[1].status = 'approved', s => s.approval.reviewReceipt = 'b'.repeat(64),
+    s => s.approval = null, s => s.technicalReview.pendingRoles = ['security']]) {
+    const broken = JSON.parse(state)
+    mutate(broken)
+    f.write('.opsx/state.json', JSON.stringify(broken))
+    assert.equal(f.verify().status, 1, String(mutate))
+    assert.equal(checkPlan(f).verdict, 'BLOCKED', String(mutate))
+  }
+  const revoked = summary.replace('## 人工确认区', '## 待完成的撤销\n\n| finding ID | 原决定标识 | 维度 |\n|---|---|---|\n| BIZ-01 | R1:BIZ-01:1 | business |\n\n## 人工确认区')
+  const next = JSON.parse(state)
+  next.technicalReview.digest = sha256(revoked.replace(/^Technical Review Approved:.*$/m, 'Technical Review Approved: __________'))
+  f.write('review-summary.md', revoked)
+  f.write('.opsx/state.json', JSON.stringify(next))
+  assert.equal(checkPlan(f, true).verdict, 'BLOCKED')
+  checkAdmissionPaths(f, false)
+  f.write('review-summary.md', summary)
+  f.write('.opsx/state.json', state)
+  f.write('design.md', f.read('design.md') + '\n新增机制\n')
+  assert.equal(f.decision().decision, 'invalid')
+  assert.equal(f.run('check-plan', ['--pre-review']).status, 1)
+  assert.equal(checkPlan(f, true).verdict, 'BLOCKED')
+  assert.equal(f.approve().status, 1)
+  checkAdmissionPaths(f, false)
+  const redesign = f.run('diff-check', ['--tier', 'design-change'])
+  assert.equal(redesign.status, 0, redesign.stderr)
+  assert.equal(f.decision().decision, 'invalid')
+  assert.equal(f.run('check-plan', ['--pre-review']).status, 1)
+  assert.equal(checkPlan(f, true).verdict, 'BLOCKED')
+  assert.equal(f.approve().status, 1)
+  checkAdmissionPaths(f, false)
+})
+
+
+test('具名修复登记和重放核对原签字、两轴快照和上批镜像', t => {
+  const f = batchFixture(t)
+  const items = f.publish(1, ['fix-code'])
+  const [summary, state] = f.records()
+  const wrong = body => body.replace(/^Technical Review Approved:.*$/m, 'Technical Review Approved: other 2026-12-10')
+  const reject = () => {
+    const before = f.records()
+    assert.equal(f.batch(items).status, 1)
+    assert.deepEqual(f.records(), before)
+  }
+  f.write('review-summary.md', wrong(summary))
+  reject()
+  f.write('review-summary.md', summary)
+  const preload = path.join(f.root, 'change-on-lock.cjs')
+  f.write('change-on-lock.cjs', `const fs = require('node:fs'), mkdir = fs.mkdirSync
+fs.mkdirSync = (dir, ...args) => {
+  const result = mkdir(dir, ...args)
+  if (String(dir).endsWith('/.review-write.lock')) fs.appendFileSync(process.env.CHANGED, 'drift')
+  return result
+}
+require('node:module').syncBuiltinESMExports()`)
+  for (const file of ['overview.md', 'review/standards.md']) {
+    const old = f.read(file)
+    const res = f.batch(items, { ...f.repo.env, NODE_OPTIONS: `--require=${preload}`, CHANGED: path.join(f.root, file) })
+    assert.equal(res.status, 1, res.stderr)
+    assert.deepEqual(f.records(), [summary, state])
+    f.write(file, old)
+  }
+  assert.equal(f.batch(items).status, 0)
+  const [registered, committed] = f.records()
+  f.write('review-summary.md', wrong(registered))
+  reject()
+  f.write('review-summary.md', registered)
+  for (const change of [s => s.approval = null, s => s.planningUpdates[0].basis = 'review/spec-fidelity.md:1',
+    s => s.planningUpdates[0].baselineTaskContent = 'a'.repeat(64)]) {
+    const stale = JSON.parse(committed)
+    change(stale)
+    f.write('.opsx/state.json', JSON.stringify(stale))
+    assert.equal(f.verify().status, 1, String(change))
+    reject()
+  }
+})
+
+test('待批准规划登记支持非具名重放及批准前继续登记措辞与方案变更', t => {
+  const f = batchFixture(t)
+  f.write('design.md', f.read('design.md') + '\n措辞补充 1。\n')
+  const first = f.run('diff-check', ['--tier', 'wording'])
+  assert.equal(first.status, 0, first.stderr)
+  const firstRecord = JSON.parse(first.stdout).record
+  assert.equal(firstRecord.sequence, 1)
+  assert.equal(firstRecord.status, 'pending-approval')
+
+  // 相同规划版本重跑非具名 diff-check 幂等返回；换档位拒绝。
+  const snapshot1 = f.records()
+  const replay = f.run('diff-check', ['--tier', 'wording'])
+  assert.equal(replay.status, 0, replay.stderr)
+  assert.deepEqual(JSON.parse(replay.stdout).record, firstRecord)
+  assert.deepEqual(f.records(), snapshot1)
+  assert.equal(f.run('diff-check', ['--tier', 'scope-narrowing']).status, 1)
+
+  // 批准前继续修改规划并追加第二条 pending-approval 措辞登记，一次 opsx approve 全部批准。
+  f.write('design.md', f.read('design.md') + '\n措辞补充 2。\n')
+  const second = f.run('diff-check', ['--tier', 'wording'])
+  assert.equal(second.status, 0, second.stderr)
+  const secondRecord = JSON.parse(second.stdout).record
+  assert.equal(secondRecord.sequence, 2)
+  assert.equal(secondRecord.previousVersion, firstRecord.version)
+  assert.equal(secondRecord.status, 'pending-approval')
+  const approved = f.approve()
+  assert.equal(approved.status, 0, approved.stderr + approved.stdout)
+  assert.deepEqual(f.state().planningUpdates.map(row => row.status), ['approved', 'approved'])
+  assert.equal(f.verify().status, 0)
+
+  // 存在待批准措辞登记时继续改动并升级为 design-change，解除 diff-check 与 pre-review 死锁。
+  f.write('design.md', f.read('design.md') + '\n措辞补充 3。\n')
+  assert.equal(f.run('diff-check', ['--tier', 'wording']).status, 0)
+  f.write('design.md', f.read('design.md') + '\n新增方案机制。\n')
+  const redesign = f.run('diff-check', ['--tier', 'design-change'])
+  assert.equal(redesign.status, 0, redesign.stderr)
+  const redesignRecord = JSON.parse(redesign.stdout).record
+  assert.equal(redesignRecord.sequence, 4)
+  assert.equal(redesignRecord.requiresReReview, true)
+  assert.equal(f.approve().status, 1)
+  const updated = f.run('check-plan', ['--pre-review'], {
+    previous: f.decision().previous,
+    line: f.line.replace(/[a-f0-9]{64}$/, f.decision().planningHash),
+  })
+  assert.equal(updated.status, 0, updated.stderr)
+  assert.equal(JSON.parse(updated.stdout).needsReview, true)
+})
+
+test('未定稿 BLOCKED 评审拒绝非具名规划差异登记且零写入', t => {
+  const f = businessFixture(t)
+  const blocked = f.call('review-publish', f.request({
+    findings: [technicalFinding({ id: 'BIZ-01', role: 'business', severity: 'Blocker', impact: '[目标 1] 阻断发布' })],
+  }))
+  assert.equal(blocked.status, 0, blocked.stderr)
+  assert.match(f.read('review-summary.md'), /^Gate-Verdict: BLOCKED$/m)
+  assert.doesNotMatch(f.read('review-summary.md'), /^定稿轮：R\d+$/m)
+  const before = [f.read('review-summary.md'), f.read('.opsx/state.json')]
+  f.write('design.md', f.read('design.md') + '\n修改阻断项。\n')
+  for (const tier of ['wording', 'scope-narrowing', 'design-change']) {
+    const res = f.run('diff-check', ['--tier', tier])
+    assert.equal(res.status, 1, tier)
+    assert.deepEqual([f.read('review-summary.md'), f.read('.opsx/state.json')], before)
+  }
+})
+
+test('非具名规划登记写汇总后中断支持原样重跑恢复（含重审续登）', t => {
+  const f = batchFixture(t)
+  f.write('design.md', f.read('design.md') + '\n非具名中断恢复测试 1。\n')
+  const faultEnv = { ...f.repo.env, OPSX_FAULT_INJECT: 'after-summary-write' }
+  const failed = f.run('diff-check', ['--tier', 'wording'], undefined, faultEnv)
+  assert.equal(failed.status, 1)
+  assert.equal((f.state().planningUpdates ?? []).length, 0)
+  assert.match(f.read('review-summary.md'), /\| 1 \|.*\| 措辞 \|/)
+
+  // 中断后换档位拒绝；原样重跑完成状态提交并可正常批准。
+  assert.equal(f.run('diff-check', ['--tier', 'scope-narrowing']).status, 1)
+  const recovered = f.run('diff-check', ['--tier', 'wording'])
+  assert.equal(recovered.status, 0, recovered.stderr)
+  assert.equal(f.state().planningUpdates.length, 1)
+  assert.equal(f.approve().status, 0)
+
+  // 经方案变更重审定稿（沿用已有定稿与签字后修改节）后，下一条非具名登记中断同样可恢复。
+  f.write('design.md', f.read('design.md') + '\n触发重审的新机制。\n')
+  assert.equal(f.run('diff-check', ['--tier', 'design-change']).status, 0)
+  const refresh = f.run('check-plan', ['--pre-review'], {
+    previous: f.decision().previous,
+    line: f.line.replace(/[a-f0-9]{64}$/, f.decision().planningHash),
+  })
+  assert.equal(refresh.status, 0, refresh.stderr)
+  const r2 = f.call('review-publish', f.request({ round: 'R2', baselineSequence: 2 }))
+  assert.equal(r2.status, 0, r2.stderr)
+
+  f.write('design.md', f.read('design.md') + '\n重审后首条措辞中断恢复。\n')
+  const failed2 = f.run('diff-check', ['--tier', 'wording'], undefined, faultEnv)
+  assert.equal(failed2.status, 1)
+  assert.equal(f.state().planningUpdates.length, 2)
+  const recovered2 = f.run('diff-check', ['--tier', 'wording'])
+  assert.equal(recovered2.status, 0, recovered2.stderr)
+  assert.equal(f.state().planningUpdates.length, 3)
+  assert.equal(f.approve().status, 0)
+})
+
+test('已有 pending-approval 规划登记时提交新具名批次明确拒绝且零写入，原批次仍支持幂等重放', t => {
+  const f = batchFixture(t)
+  const firstItems = f.publish(1, ['standards', 'add-task'])
+  const first = f.batch(firstItems)
+  assert.equal(first.status, 0, first.stderr)
+  const firstRecord = JSON.parse(first.stdout).record
+  assert.equal(firstRecord.status, 'pending-approval')
+
+  // 原 pending-approval 具名批次仍可幂等重放。
+  const replay = f.batch(firstItems)
+  assert.equal(replay.status, 0, replay.stderr)
+  assert.deepEqual(JSON.parse(replay.stdout).record, firstRecord)
+
+  // 批准前新增第二批具名修复并提交：须明确拒绝提示先完成原批准，且零写入。
+  const secondItems = f.publish(2, ['standards', 'fix-code'])
+  const beforeSecond = f.records()
+  const second = f.batch(secondItems)
+  assert.equal(second.status, 1)
+  assert.match(second.stderr, /存在待批准的规划登记，请先完成原批准/)
+  assert.deepEqual(f.records(), beforeSecond)
+
+  // 已有待批准措辞登记时提交新具名批次同样明确拒绝且零写入。
+  const g = batchFixture(t)
+  g.write('design.md', g.read('design.md') + '\n待批措辞。\n')
+  assert.equal(g.run('diff-check', ['--tier', 'wording']).status, 0)
+  const namedItems = g.publish(1, ['standards', 'fix-code'])
+  const beforeNamed = g.records()
+  const blocked = g.batch(namedItems)
+  assert.equal(blocked.status, 1)
+  assert.match(blocked.stderr, /存在待批准的规划登记，请先完成原批准/)
+  assert.deepEqual(g.records(), beforeNamed)
+})
+
+test('auto-verified 后连续两次 wording 续登不混入 tasks.md，且批准前改回基线原文不死锁', t => {
+  // 场景 1：auto-verified 推进基线后，连续两次待批 wording 续登的 files 均只包含 design.md。
+  const f = batchFixture(t)
+  const autoItems = f.publish(1, ['standards', 'fix-code'])
+  const auto = f.batch(autoItems)
+  assert.equal(auto.status, 0, auto.stderr)
+  assert.equal(JSON.parse(auto.stdout).record.status, 'auto-verified')
+
+  const baseDesign = f.read('design.md')
+  f.write('design.md', baseDesign + '\n措辞续登 1。\n')
+  const w1 = f.run('diff-check', ['--tier', 'wording'])
+  assert.equal(w1.status, 0, w1.stderr)
+  assert.deepEqual(JSON.parse(w1.stdout).record.files, ['design.md'])
+
+  f.write('design.md', baseDesign + '\n措辞续登 2。\n')
+  const w2 = f.run('diff-check', ['--tier', 'wording'])
+  assert.equal(w2.status, 0, w2.stderr)
+  assert.deepEqual(JSON.parse(w2.stdout).record.files, ['design.md'])
+  assert.equal(f.approve().status, 0)
+  assert.equal(f.verify().status, 0)
+
+  // 场景 2：批准前将 design.md 改回基线原文，diff-check 汇总待批文件继续登记，解除与 approve 的互锁。
+  const approvedDesign = f.read('design.md')
+  f.write('design.md', approvedDesign + '\n临时措辞改动。\n')
+  const temp = f.run('diff-check', ['--tier', 'wording'])
+  assert.equal(temp.status, 0, temp.stderr)
+  assert.equal(JSON.parse(temp.stdout).record.status, 'pending-approval')
+
+  f.write('design.md', approvedDesign)
+  const reverted = f.run('diff-check', ['--tier', 'wording'])
+  assert.equal(reverted.status, 0, reverted.stderr)
+  const revertedRecord = JSON.parse(reverted.stdout).record
+  assert.deepEqual(revertedRecord.files, ['design.md'])
+  assert.equal(revertedRecord.status, 'pending-approval')
+  assert.equal(f.approve().status, 0)
+  assert.equal(f.verify().status, 0)
+
+  // 回退批准后仍可正常承接新一轮 auto-verified 纯修复批次（验证批准锚点唯一性）。
+  const nextItems = f.publish(2, ['standards', 'fix-code'])
+  const nextAuto = f.batch(nextItems)
+  assert.equal(nextAuto.status, 0, nextAuto.stderr)
+  assert.equal(JSON.parse(nextAuto.stdout).record.status, 'auto-verified')
+  assert.equal(f.verify().status, 0)
 })

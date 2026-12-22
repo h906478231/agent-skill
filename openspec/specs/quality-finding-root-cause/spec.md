@@ -2,9 +2,7 @@
 
 ## Purpose
 按动作类别记录和处理质量评审 finding，并规定切片证据、verify 与完成清单如何保留处理依据。
-
 ## Requirements
-
 ### Requirement: Spec Fidelity finding SHALL 写出根因类别
 
 Spec Fidelity Review 的每条 finding SHALL 标注直观动作类别（JSON 字段 `actionCategory` 及渲染前缀 `[分类 <动作>]`），取值 SHALL 为下表之一：
@@ -122,7 +120,7 @@ C2 的推荐项 SHALL 按下面的规则确定：
 
 ### Requirement: 质量评审 SHALL 不写规划产物
 
-`/opsx:quality` SHALL 不修改 `proposal.md`、`design.md`、`specs/` 与 `tasks.md` 中已有的规划内容。规划修改 SHALL 由 `/opsx:update` 写入，并按 `gate-policy.md` 第 5 节登记规划档位。变更没有 `review-summary.md` 时，Step 6 SHALL 仍可直接在 `tasks.md` 新增修复任务。变更有 `review-summary.md` 时，A、B、C1 的修复任务 SHALL 由 `/opsx:update` 写入，同一批写入条件落点登记，「说明」列 SHALL 写「用户选择：quality <finding ID> 修复」。
+`/opsx:quality` SHALL 不修改 `proposal.md`、`design.md`、`specs/` 与 `tasks.md` 中已有的规划内容。规划修改 SHALL 由 `/opsx:update` 写入，并按 `gate-policy.md` 第 5 节登记规划档位。变更没有 `review-summary.md` 时，Step 6 SHALL 仍可直接在 `tasks.md` 新增修复任务。变更有 `review-summary.md` 时，A、B、C1 的修复任务 SHALL 由 `/opsx:update` 写入，同一批写入条件落点登记，非受管登记的「说明」列 SHALL 写「用户选择：quality <finding ID> 修复」。受管登记 SHALL 依 `opsx-artifact-rendering` 逐 ID 关联已提交的用户选择和任务，批量时共用一条登记。
 
 finding 的「建议修复」写有 `<文件>:<行号>` 与拟改文字，并且该位置已改为拟改文字时，Step 6 SHALL 把台账改为 `closed`，闭环依据写 `<文件>:<行号>`，不询问。
 
@@ -136,9 +134,13 @@ finding 的「建议修复」写有 `<文件>:<行号>` 与拟改文字，并且
 - **THEN** Step 6 把该 finding 改为 `closed`，闭环依据写 `specs/x/spec.md:12`，不询问
 
 #### Scenario: update 写入修复任务与登记
-- **WHEN** 变更有 `review-summary.md`，用户在 quality 对 STD-01 选了 `修复`，然后运行 `/opsx:update`
+- **WHEN** 非受管变更有 `review-summary.md`，用户在 quality 对 STD-01 选了 `修复`，然后运行 `/opsx:update`
 - **THEN** update 在同一批写入 `tasks.md` 的修复任务与一行条件落点登记，说明写「用户选择：quality STD-01 修复」
 - **AND** apply 前置校验列出这一行登记请用户确认，不判为方案变更，不要求重走技术评审
+
+#### Scenario: 受管修复不重复询问已确认的处理决定
+- **WHEN** 已有有效批准和评审汇总，用户在 quality 对 STD-01 选了修复，update 仅新增与已提交决定完全对应的修复任务
+- **THEN** 严格纯代码核验通过时不再次确认或重签，补任务仍须终端批准，改设计不得直接登记为修复
 
 ### Requirement: C1 的实现决定 SHALL 写在切片证据
 
@@ -198,3 +200,4 @@ Spec Fidelity 报告中状态为 `risk-accepted` 的 SPEC finding，有 `gate-po
 #### Scenario: 复核不通过
 - **WHEN** 复核发现规划中仍有与 SPEC-01 矛盾的旧说法
 - **THEN** SPEC-01 保持 `open`，报回旧说法的位置
+
