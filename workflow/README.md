@@ -132,6 +132,8 @@ explore → propose（含 tasks） → 分级判定 → （纳入范围时）rev
 
 详见：[OpenSpec-AI-研发流程.md](OpenSpec-AI-研发流程.md)
 
+新业务项目接入 OpenSpec 工作流时，可直接复用 [业务项目 AGENTS.md 模板](AGENTS.template.md)。
+
 ---
 
 ## 💬 团队分享
