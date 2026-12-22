@@ -1,0 +1,8 @@
+{
+  "tasks.md": "# Tasks\n\n- [x] 1.1 修改订单创建\n",
+  "verification.md": "- Verify-Verdict: PASS\n- Critical-Count: 0\n",
+  "proposal.md": "## What Changes\n评审依据版本：1",
+  "design.md": "# 查询",
+  "specs/query/spec.md": "恢复筛选",
+  "overview.md": "> 分级：L1 ｜ 规则版本：1 ｜ 方案：完整方案 ｜ 编码前：免审 ｜ 业务复核：否 ｜ 专项：无 ｜ 信号：无 ｜ 判定人：测试 ｜ 日期：2026-12-15 ｜ 依据：仅筛选 ｜ 规划：06df6dbea605df840393e73e73b07ca6456ce09fa720b0459d474c6d0ef928ce"
+}

@@ -22,6 +22,8 @@ Enter explore mode. Think deeply. Visualize freely. Follow the conversation wher
 
 ---
 
+仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。首次发现差异就提示，只讨论，不写文件。
+
 ## The Stance
 
 - **Curious, not prescriptive** - Ask questions that emerge naturally, don't follow a script

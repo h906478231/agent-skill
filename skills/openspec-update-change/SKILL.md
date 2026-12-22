@@ -16,6 +16,8 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
 
 **Input**: Optionally specify a change name. If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
 
+仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。更新前提示，写入前复核。
+
 **Steps**
 
 1. **If no change name provided, prompt for selection**

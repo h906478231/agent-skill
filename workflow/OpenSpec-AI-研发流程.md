@@ -124,6 +124,8 @@
 
 ---
 
+维护本仓工作流时，先查[业务规则基线与场景索引](business-rules/README.md)，按原输入核对差异。此步骤只适用于本仓。
+
 ## ⏱️ 门禁耗时与成本预期
 
 免审不调用评审角色。仅涉及业务规则时只派独立业务角色；技术专项按需并行。业务阻断时只记录未执行专项，不把已有报告当成本轮结果。优先按已核对的影响范围增量重走。
@@ -898,7 +900,7 @@ tasks.md 不按技术层水平拆分（「先做所有表，再做所有接口�
 
 门禁由纳入范围的专项 Agent 并行评审：架构、并发、性能、数据库、安全。
 
-- 评审前按[运行假设](../skills/openspec-explore/shared/operating-assumptions.md)检查设计；威胁模型见 [ADR-0016](../docs/adr/0016-review-threat-model-by-input-source.md)。
+- 评审前按[运行假设](../skills/openspec-explore/shared/operating-assumptions.md)检查设计。技术评审与质量双轴共用[运行假设与威胁模型](../skills/openspec-technical-review/shared/finding-format.md#运行假设与威胁模型)。
 - 按 [finding 格式](../skills/openspec-technical-review/shared/finding-format.md)核对触发场景和当轮附录，再按[门禁裁决规则](../skills/openspec-technical-review/shared/gate-policy.md)以不修的后果定级。
 - 重走时先固定输入、核对登记与上轮版本，再按[重走时的评审范围](../skills/openspec-technical-review/shared/closed-loop-verification.md#重走时的评审范围)判定是限定范围还是审全文。
 

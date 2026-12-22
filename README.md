@@ -200,6 +200,8 @@ npx skills remove --skill ddd-aggregate
 规则的事实源划分：**面向人的策略**（分级 / 签字责任 / 强制力边界 / git 生命周期）只写在 `workflow/OpenSpec-AI-研发流程.md`；**面向 agent 的执行规则**（分级判定 / finding 字段 / 闭环验证 / 裁决判定 / apply 签字校验）只写在 `skills/openspec-technical-review/shared/`。其余文件一律引用，不复制 —— 改规则时只改事实源那一处。
 门禁 hook 需在 `~/.claude/settings.json` 注册后才生效，注册方法见该文档「门禁启用与部署」。
 
+维护本仓工作流时，先查[业务规则基线与场景索引](workflow/business-rules/README.md)，按原输入核对差异。此步骤只适用于本仓。
+
 ## claude/ 专用资产
 
 | 资产 | 说明 | 手动安装位置 |

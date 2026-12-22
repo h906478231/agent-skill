@@ -6,6 +6,8 @@ description: OpenSpec 实现后双轴独立评审（Phase 5.5）。在 openspec 
 # 实现后双轴评审
 
 MVP 与 L2/L3 必需，L0/L1 推荐。先核对任务、切片证据、实现后修改与适用的变更终点。区分全量和增量，按 `shared/dual-axis-review.md` 判定哪些轴需要重跑、能否沿用；Sonar 适用性取 `shared/sonar-scan.md`。
+仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。定稿后建议改变条件时只报告，主会话采纳前提示，不重开冻结方案。
+
 ## 执行步骤
 ### Step 1 — 固定实现基线
 

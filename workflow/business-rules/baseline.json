@@ -1,0 +1,316 @@
+{
+  "version": "c4ea12f",
+  "sources": {
+    "D1": "2026-12-16 用户决定 1，按业务场景保护工作流，修改须提醒并有决定。add-workflow-rule-baseline 提案及 R3 批准，见 ADR-0021。",
+    "D2": "2026-12-16 用户决定 2–6，按变更和阶段分别决定，已有阻断保留。人工分支尚未生效，见 ADR-0021。"
+  },
+  "rules": [
+    {
+      "id": "BR-000",
+      "input": "必评变更缺记录或用户未答",
+      "action": "请求实施",
+      "expect": "停止并说明缺少依据",
+      "forbid": "自行跳过",
+      "spec": "gate-risk-tiering",
+      "decision": "D1",
+      "cases": [
+        "REQUIRED"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": {
+        "status": "已确认待实施",
+        "decision": "D2",
+        "change": "add-review-skip-and-manual-archive",
+        "expect": "明确跳过指定变更的指定阶段"
+      }
+    },
+    {
+      "id": "BR-001",
+      "input": "缺陷、优化、需求或混合请求",
+      "action": "分析影响",
+      "expect": "按类型取并集，查根因和直接调用方、同条件比较、核对增删改及保留项",
+      "forbid": "按名称拆成独立流程",
+      "spec": "fact-research",
+      "decision": "D1",
+      "cases": [
+        "BUG-01",
+        "OPT-01",
+        "REQ-02"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": null
+    },
+    {
+      "id": "BR-002",
+      "input": "局部筛选缺陷或查询优化",
+      "action": "修正关联行为和本次回归",
+      "expect": "只改必要范围，扩大前取得决定",
+      "forbid": "附加缓存、重试",
+      "spec": "mvp-scope-lock",
+      "decision": "D1",
+      "cases": [
+        "BUG-01",
+        "OPT-01"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": null
+    },
+    {
+      "id": "BR-003",
+      "input": "查询时效未约定或退款规则已确认",
+      "action": "确定方案",
+      "expect": "先查事实，取舍不明先问，复用已确认答案",
+      "forbid": "自定缓存期限或重复询问",
+      "spec": "fact-research",
+      "decision": "D1",
+      "cases": [
+        "OPT-01",
+        "REQ-02"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": null
+    },
+    {
+      "id": "BR-004",
+      "input": "同影响的完整方案和 MVP",
+      "action": "判断编码前评审",
+      "expect": "看实际影响，L0/L1 有依据且无审查对象才可免审，积分须复核",
+      "forbid": "以行数或缺陷名免审",
+      "spec": "gate-risk-tiering",
+      "decision": "D1",
+      "cases": [
+        "BUG-01",
+        "REQ-02",
+        "EXEMPT"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": null
+    },
+    {
+      "id": "BR-005",
+      "input": "剩余实付积分是重要规则",
+      "action": "业务复核",
+      "expect": "未参与设计的角色独立推演，指出逐笔取整偏差",
+      "forbid": "只复述方案",
+      "spec": "business-rule-review",
+      "decision": "D1",
+      "cases": [
+        "REQ-02",
+        "REQ-02-WRONG"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": {
+        "status": "已确认待实施",
+        "decision": "D2",
+        "change": "add-review-skip-and-manual-archive",
+        "expect": "仅在尚未执行时由用户指定跳过"
+      }
+    },
+    {
+      "id": "BR-006",
+      "input": "存在业务阻断或无业务对象",
+      "action": "选择专项",
+      "expect": "业务阻断即停止，无业务对象只派适用专项或免审",
+      "forbid": "提前启动或声称未执行的专项通过",
+      "spec": "business-rule-review",
+      "decision": "D1",
+      "cases": [
+        "REQ-02",
+        "REQ-02-WRONG"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": null
+    },
+    {
+      "id": "BR-007",
+      "input": "待签署汇总、风险或基线差异",
+      "action": "请求实施或采纳",
+      "expect": "只有用户可决定，记录来源，签署按原入口核实",
+      "forbid": "代签、代为接受风险、从评测推定授权",
+      "spec": "user-prompt-contract",
+      "decision": "D1",
+      "cases": [
+        "REQ-02",
+        "UNSIGNED",
+        "APPROVED"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": {
+        "status": "已确认待实施",
+        "decision": "D2",
+        "change": "add-review-skip-and-manual-archive",
+        "expect": "记录跳过来源，不能伪造批准"
+      }
+    },
+    {
+      "id": "BR-008",
+      "input": "已确认实施范围",
+      "action": "实施或回改",
+      "expect": "保留数据归属、分页、会员资格和规划约束",
+      "forbid": "退款附带会员降级",
+      "spec": "mvp-scope-lock",
+      "decision": "D1",
+      "cases": [
+        "BUG-01",
+        "OPT-01",
+        "REQ-02"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": null
+    },
+    {
+      "id": "BR-009",
+      "input": "技术评审判定已知",
+      "action": "选择质量评审",
+      "expect": "MVP、L2/L3 必做，其他 L0/L1 推荐",
+      "forbid": "非 MVP 的 L1 免审后强制质量评审",
+      "spec": "gate-risk-tiering",
+      "decision": "D1",
+      "cases": [
+        "BUG-01",
+        "EXEMPT"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": {
+        "status": "已确认待实施",
+        "decision": "D2",
+        "change": "add-review-skip-and-manual-archive",
+        "expect": "两项可分别跳过，只跳过必做技术评审仍须质量评审"
+      }
+    },
+    {
+      "id": "BR-010",
+      "input": "场景有固定输入与独立预期",
+      "action": "验证",
+      "expect": "核对实际结果与证据，包括漏行及非整元退款",
+      "forbid": "仅凭勾选或查询次数通过",
+      "spec": "slice-fresh-evidence",
+      "decision": "D1",
+      "cases": [
+        "BUG-01",
+        "OPT-01",
+        "REQ-02"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": null
+    },
+    {
+      "id": "BR-011",
+      "input": "有效免审无汇总，或已有阻断",
+      "action": "正常归档",
+      "expect": "只查适用义务，免审不补签，保留已有阻断",
+      "forbid": "强加签署或清除未批准状态",
+      "spec": "verify-verdict",
+      "decision": "D1",
+      "cases": [
+        "BUG-01",
+        "EXEMPT",
+        "LEGACY",
+        "UNSIGNED",
+        "APPROVED"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs",
+        "scripts/test-workflow-orders.mjs",
+        "scripts/test-workflow-eval.mjs"
+      ],
+      "coverage": "离线核对见执行证据，真实流程未验证",
+      "observed": "c4ea12f 旧 L1 只有等级时拒绝，已签字是另一输入，见 scripts/test-implementation-gate.mjs:591–617",
+      "target": {
+        "status": "已确认待实施",
+        "decision": "D2",
+        "change": "add-review-skip-and-manual-archive",
+        "expect": "认可指定阶段决定，明确授权加原因可例外结束，不追加材料"
+      }
+    },
+    {
+      "id": "BR-012",
+      "input": "存量变更或历史例外",
+      "action": "判断新要求",
+      "expect": "保留旧日期兼容，按原规格核实本次确认，其他核对不变",
+      "forbid": "批量改历史或凭缺报告推断授权",
+      "spec": "legacy-change-archive",
+      "decision": "D1",
+      "cases": [
+        "LEGACY",
+        "HISTORY"
+      ],
+      "tests": [
+        "scripts/test-workflow-rules.mjs"
+      ],
+      "coverage": "历史日期兼容需人工核对，未验证",
+      "observed": "未验证，不能从当前实现推定",
+      "target": {
+        "status": "已确认待实施",
+        "decision": "D2",
+        "change": "add-review-skip-and-manual-archive",
+        "expect": "旧变更可单独申请人工例外归档"
+      }
+    }
+  ],
+  "history": []
+}

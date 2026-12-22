@@ -1,4 +1,6 @@
-import { readFile, readdir } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -184,17 +186,37 @@ test('运行假设修改：第 5 节范围收窄判据包含用户选择的运�
   assert.match(section, /^\| 范围收窄 \|[^\n]*用户选择的运行假设收窄[^\n]*operating-assumptions\.md/m)
 })
 
-test('运行假设：技术评审与两轴质量角色引用 ADR-0016', async () => {
-  const adr = /docs\/adr\/0016-review-threat-model-by-input-source\.md/
-  const format = await read(`${REVIEW_RULES}/finding-format.md`)
+test('运行假设：无仓库决策文档时，三个角色和模板读取同一份威胁模型', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'review-rules-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const shared = `${REVIEW_RULES}/finding-format.md`
+  const roles = ['skills/openspec-technical-review/roles/security.md',
+    'skills/openspec-code-quality/roles/spec-fidelity.md', 'skills/openspec-code-quality/roles/standards.md']
+  for (const file of [shared, ...roles, OPERATING_ASSUMPTIONS, PROCESS_DOC]) {
+    const target = join(root, file)
+    await mkdir(dirname(target), { recursive: true })
+    await copyFile(new URL(`../${file}`, import.meta.url), target)
+    const text = await readFile(target, 'utf8')
+    assert.doesNotMatch(text, /docs\/adr\/0016/, file)
+    if (file === shared) continue
+    if (roles.includes(file)) {
+      const ref = /^- \*\*威胁模型\*\*：.*?`<SKILL_DIR>\/([^`]+)`「运行假设与威胁模型」/m.exec(text)
+      assert.ok(ref, file)
+      assert.equal(resolve(dirname(dirname(target)), ref[1]), join(root, shared), file)
+    } else {
+      const ref = /\[运行假设与威胁模型\]\(([^)]+)#运行假设与威胁模型\)/.exec(text)
+      assert.ok(ref, file)
+      assert.equal(resolve(dirname(target), ref[1]), join(root, shared), file)
+    }
+    if (file === OPERATING_ASSUMPTIONS) assert.match(fencedBlock(text, '## 运行假设'), /^- 威胁模型：按技能共享规则$/m)
+  }
+  const format = await readFile(join(root, shared), 'utf8')
   const section = format.split('## 运行假设与威胁模型\n')[1]?.split('\n## ')[0]
   assert.ok(section, '缺少运行假设与威胁模型一节')
-  assert.match(section, adr)
-  assert.match(section, /流程内 agent[^\n]*出错[^\n]*走捷径[^\n]*有意伪造/)
-  assert.match(section, /外部输入[^\n]*对外发送[^\n]*攻击者/)
-  for (const file of ['openspec-technical-review/roles/security.md', 'openspec-code-quality/roles/spec-fidelity.md', 'openspec-code-quality/roles/standards.md']) {
-    assert.match(await read(`skills/${file}`), adr, file)
-  }
+  assert.match(section, /旧设计.*按 ADR-0016.*默认.*无需读取/)
+  assert.match(section, /^- 约束流程内 agent.*出错.*走捷径.*不会有意伪造.*必须报告.*有意伪造默认不计入裁决/m)
+  assert.match(section, /^- 外部输入与对外发送的内容按攻击者评审.*外部文本交给流程内 agent 的入口也算外部输入/m)
+  assert.match(section, /^- 运行假设明确列出要防有意伪造的检查时，针对这些检查按攻击者评审/m)
 })
 
 test('安全评审基线：从项目 config.yaml 的 context 与 CONTEXT.md 读取，不写死 lokra', async () => {
@@ -1047,4 +1069,15 @@ test('受管规划与代码登记依旧保留重审和兼容边界', async () =>
       assert.ok(doc.includes('opsx ' + cmd), file + ' 缺少 ' + cmd)
     }
   }
+})
+
+test('工作流业务规则索引能定位仓库主规格，安装后不依赖仓库外的相对链接', async () => {
+  const index = await read('workflow/business-rules/README.md')
+  const { rules } = JSON.parse(await read('workflow/business-rules/baseline.json'))
+  for (const rule of rules) {
+    const path = `openspec/specs/${rule.spec}/spec.md`
+    assert.ok(index.includes('`' + path + '`'), rule.id)
+    assert.match(await read(path), /### Requirement:/)
+  }
+  assert.doesNotMatch(index, /\]\(\.\.\/\.\.\//)
 })

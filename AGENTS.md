@@ -21,6 +21,8 @@
 *.md text eol=lf
 ```
 
+仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。直接修改前先比较原输入，核实决定后再写入。
+
 ## 基本原则
 
 - 若项目根存在 `CONTEXT.md`（领域术语表），编写 proposal/design/tasks 及代码命名时必须使用其中的统一语言，不要自造同义词；grill 访谈（`/opsx:grill`）中确定的新术语应随手更新进去。

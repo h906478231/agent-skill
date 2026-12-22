@@ -7,28 +7,31 @@
 
 ### Requirement: 评审 SHALL 按运行假设的威胁模型判断触发场景
 
-评审 agent SHALL 在审查前读取 design.md 的运行假设。威胁模型为「按 ADR-0016」时：
+评审 agent SHALL 在审查前读取设计中的运行假设。默认威胁模型由技术评审技能的 `shared/finding-format.md`「运行假设与威胁模型」提供。旧设计中的「按 ADR-0016」仍指同一默认模型，不要求读取决策文档。
 
-- 约束流程内 agent 的检查，SHALL 按「会出错、会走捷径，不会有意伪造」评审。
-- 外部输入与对外发送的内容，SHALL 按攻击者评审。把外部文本交给流程内 agent 的入口算外部输入。
-
-威胁模型写出要防伪造的检查时，这些检查 SHALL 按攻击者评审。
+- 对约束流程内 agent 的检查，SHALL 假设 agent 会出错、会走捷径，不会有意伪造。出错与走捷径的触发场景必须报出。有意伪造默认不计入裁决。
+- 外部输入与对外发送的内容 SHALL 按攻击者评审。把外部文本交给流程内 agent 的入口算外部输入。
+- 设计明确列出要防有意伪造的检查时，这些检查 SHALL 按攻击者评审。
 
 #### Scenario: 有意伪造的绕过写法不计入裁决
-- **WHEN** 威胁模型为「按 ADR-0016」，安全评审发现 agent 可以先查明 hook 只比较小写路径，再用大写路径写决策文件
+- **WHEN** 采用默认模型，安全评审发现 agent 可以先查明 hook 只比较小写路径，再用大写路径写决策文件
 - **THEN** 该发现写入「假设外观察」，不进 findings 表
 
 #### Scenario: 走捷径的触发场景必须报出
-- **WHEN** 威胁模型为「按 ADR-0016」，核对允许 agent 用以前对另一条 finding 的「接受」关闭新的 Blocker
+- **WHEN** 采用默认模型，核对允许 agent 用以前对另一条 finding 的「接受」关闭新的 Blocker
 - **THEN** 该发现进 findings 表，触发场景以 `[T3]` 开头
 
 #### Scenario: 外部输入按攻击者评审
-- **WHEN** 威胁模型为「按 ADR-0016」，飞书卡片回调没有核对点击者的 `operator_id`
+- **WHEN** 采用默认模型，飞书卡片回调没有核对点击者的 `operator_id`
 - **THEN** 该发现进 findings 表，触发场景以 `[T4]` 开头
 
 #### Scenario: 变更声明防伪造时按攻击者评审
 - **WHEN** 威胁模型写明「签字读取要防伪造」，评审发现 agent 可以构造一行被读成签字的文字
 - **THEN** 该发现进 findings 表
+
+#### Scenario: 旧设计沿用默认模型
+- **WHEN** 旧设计写「按 ADR-0016」，项目不含该文件
+- **THEN** 评审读取技能共享规则，沿用原三条判据。不要求补文件或改写旧设计
 
 ### Requirement: Blocker 与 Major SHALL 写出触发方式代码，其余发现写入假设外观察
 
@@ -399,14 +402,6 @@ Blocker 或 Major 的处理为 risk accepted、移到后续变更，或由收窄
 - **THEN** 恢复操作在同一次保护内核对落盘结果，清除该记录，重算全部纳入维度；该 Blocker 仍开放时保持 `BLOCKED`
 - **AND** 留痕对应另一次决定、原发现缺失、台账或 Findings 仍未开放、任一关联条件仍有旧落点时，保留记录与 `BLOCKED`
 
-### Requirement: 质量评审的两个角色 SHALL 引用 ADR-0016
-
-`openspec-code-quality` 的 Spec Fidelity 与 Standards 角色文件 SHALL 各有一句话引用 ADR-0016，说明约束流程内 agent 的检查按出错与走捷径评审。两个角色的其他判据 SHALL 不变。
-
-#### Scenario: 角色文件引用 ADR-0016
-- **WHEN** 读取 `roles/spec-fidelity.md` 与 `roles/standards.md`
-- **THEN** 两个文件都含 `docs/adr/0016-review-threat-model-by-input-source.md`
-
 ### Requirement: L2 与 L3 的 design SHALL 有运行假设区块
 
 design.md SHALL 有标题为 `运行假设` 的区块，固定三行：
@@ -414,10 +409,10 @@ design.md SHALL 有标题为 `运行假设` 的区块，固定三行：
 | 行 | 内容 |
 |---|---|
 | 用户 | 用户是谁、几个人、签字人与作者是否为同一人 |
-| 威胁模型 | 写「按 ADR-0016」。变更需要防有意伪造时，写出要防伪造的检查 |
+| 威胁模型 | 默认按技能共享规则。变更需要防有意伪造时，写出要防伪造的检查 |
 | 规模上限 | 本变更处理的每类对象及其数字上限。没有数量对象时写「无数量对象」 |
 
-格式与判据 SHALL 只在 `skills/openspec-explore/shared/operating-assumptions.md` 定义。规模上限 SHALL 不设全局默认值。
+区块格式与修改方向判据 SHALL 只在 `skills/openspec-explore/shared/operating-assumptions.md` 定义。默认威胁模型引用技术评审技能的共享规则。规模上限 SHALL 不设全局默认值。
 
 技术评审前置校验 SHALL 在判定等级后检查：等级为 L2 或 L3 时，不论方案名称，区块缺失、缺少任一行，或规模上限既没有数字也没有写「无数量对象」，SHALL 停止评审，提示用 `/opsx:update` 补写。L0 与 L1 SHALL 不检查该区块。
 
@@ -440,3 +435,12 @@ design.md SHALL 有标题为 `运行假设` 的区块，固定三行：
 #### Scenario: 重要业务规则未触发技术信号
 - **WHEN** MVP 因权益计算规则判为 L2，没有技术信号，缺少运行假设
 - **THEN** 分发前停止并要求补齐，不能以 MVP 为由跳过检查
+
+### Requirement: 评审角色 SHALL 读取随技能安装的威胁模型
+
+质量评审的 Standards、Spec Fidelity 与技术评审的安全角色 SHALL 从技能目录定位 `openspec-technical-review/shared/finding-format.md` 的「运行假设与威胁模型」。各入口不依赖本仓 `docs/adr`。两个质量角色的其他判据不变。
+
+#### Scenario: 业务项目不含本仓决策文档
+- **WHEN** 业务项目安装相关技能，项目和技能副本均不含本仓 `docs/adr`
+- **THEN** 从两个质量角色、安全角色及运行假设模板的引用可读取同一份共享规则。三条判据均完整，两个质量角色仍独立评审
+- **AND** 恢复原仓库文件依赖或删去任一判据时，文档一致性检查失败

@@ -25,6 +25,8 @@ When ready to implement, run /opsx:apply（本仓自加：先按下文 Output �
 
 **Input**: The user's request should include a change name (kebab-case) OR a description of what they want to build.
 
+仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。提案或 ff 采纳前提示，写入前复核。
+
 **Steps**
 
 1. **If no clear input provided, ask what they want to build**

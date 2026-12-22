@@ -6,6 +6,8 @@ description: OpenSpec 技术评审门禁（Technical Review Gate，交叉验证 
 # OpenSpec 技术评审门禁
 
 **核心机制：交叉验证 II**。独立评审同一份设计，负责人批准后进入实施；门禁不编写业务代码。
+仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。定稿后建议改变条件时只报告，主会话采纳前提示，不重开冻结方案。
+
 ## 前置校验
 
 按 status 读取变更根。条件跨文档落点见 `../openspec-change-overview/shared/phase3-gate.md`。核对第一性原理、推荐方案、运行假设、交叉验证与测试 Seam。运行假设见 `../openspec-explore/shared/operating-assumptions.md`。按 `shared/gate-levels.md` 核对已提交分级行、信号下限及每项未选理由。事实摘录缺失、过期或冲突先定向补查，不用旧依据放行。按 `shared/artifact-publication.md` 固定 proposal.md、design.md、specs/、tasks.md、overview.md 与受管时的 .opsx/state.json；按需发布 `review/business.md`。重跑先核对旧台账、条件与未决决定。
