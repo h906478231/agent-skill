@@ -38,4 +38,4 @@ Grill 访谈：只处理本次范围内的未决决策。L2/L3 检查决策充�
 
 - 下游：`/opsx:explore`（带着共识产出 proposal.md + design.md）→ `/opsx:propose` 生成 tasks.md 时按垂直切片拆分（skill `openspec-propose` 的 `shared/task-slicing.md`）
 - 事实探索子 agent 的返回走 skill `openspec-discussion-sync` 五段契约
-- 完整流程与分级规则：`workflow/OpenSpec-AI-研发流程.md`
+- 完整流程与分级规则：skill `openspec-technical-review` 的 `shared/phases.md` 与 `shared/gate-levels.md`

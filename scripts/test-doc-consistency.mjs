@@ -1209,3 +1209,114 @@ test('遗留问题清单：命令、技能、进度视图、归档出口与发�
     assert.ok(text.includes('/opsx:backlog'), `${docFile} 缺少 /opsx:backlog`)
   }
 })
+
+/**
+ * 工作流执行规则随 Skill 提供（bundle-workflow-rules-with-skills D2）。
+ * 业务项目只安装 Skill 与命令，没有本仓的 docs/adr/ 和 workflow/；执行规则不得引用源码仓文档或本仓决策编号。
+ */
+const SOURCE_REPO_REF = /ADR-\d{4}|docs\/adr\/\d{4}|workflow\/[^\s`'"()（）]*\.md|决策 ?[①-⑳]/
+const FINDING_FORMAT = `${REVIEW_RULES}/finding-format.md`
+const BASELINE_REMINDER_PATH = /(?<=仅维护本仓 OpenSpec 工作流且存在\s*)`?workflow\/business-rules\/README\.md`?/
+
+function findSourceRepoRefs(file, text) {
+  const hits = []
+  text.split('\n').forEach((line, index) => {
+    let rest = line
+    if (rest.trimStart().startsWith('仅维护本仓 OpenSpec 工作流且存在')) {
+      rest = rest.replace(BASELINE_REMINDER_PATH, '')
+    }
+    if (file === FINDING_FORMAT) {
+      rest = rest.replace('按 ADR-0016', '')
+    }
+    if (SOURCE_REPO_REF.test(rest)) hits.push(`${file}:${index + 1}`)
+  })
+  return hits
+}
+
+async function bundledRuleFiles() {
+  const skillDirs = (await readdir(new URL('../skills/', import.meta.url), { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name.startsWith('openspec-'))
+    .map(entry => `skills/${entry.name}`)
+    .sort()
+  const skillFiles = (await Promise.all(skillDirs.map(listFiles)))
+    .flat()
+    .filter(file => file.endsWith('.md') || file.endsWith('.workflow.js'))
+  const commandFiles = (await listFiles('claude/commands/opsx'))
+    .filter(file => file.endsWith('.md'))
+  return [...skillFiles, ...commandFiles].sort()
+}
+
+test('执行规则随 Skill 提供：扫描 Skill 与命令，不依赖源码仓文档或本仓决策编号', async () => {
+  // 反例样本：各类源码仓引用均须命中，包括放行行上的其他引用。
+  const sampleFile = 'skills/openspec-sample/SKILL.md'
+  assert.deepEqual(findSourceRepoRefs(sampleFile, '见 ADR-0099'), [`${sampleFile}:1`])
+  assert.deepEqual(findSourceRepoRefs(sampleFile, '见 `docs/adr/0003-example.md`'), [`${sampleFile}:1`])
+  assert.deepEqual(findSourceRepoRefs(sampleFile, '见 `workflow/示例.md`'), [`${sampleFile}:1`])
+  assert.deepEqual(findSourceRepoRefs(sampleFile, '在主会话中进行（决策 ⑪）'), [`${sampleFile}:1`])
+  assert.deepEqual(findSourceRepoRefs(sampleFile, '普通行见 `workflow/business-rules/README.md`'), [`${sampleFile}:1`])
+  assert.deepEqual(findSourceRepoRefs(sampleFile, '其他文件写按 ADR-0016'), [`${sampleFile}:1`])
+  assert.deepEqual(
+    findSourceRepoRefs(sampleFile, '仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，见 ADR-0099'),
+    [`${sampleFile}:1`],
+  )
+  assert.deepEqual(
+    findSourceRepoRefs(FINDING_FORMAT, '旧设计中的「按 ADR-0016」沿用默认判据，另见 ADR-0099'),
+    [`${FINDING_FORMAT}:1`],
+  )
+
+  // 放行与占位写法：本仓基线提醒、finding-format.md 的旧设计兼容与业务项目 ADR 占位符不误报。
+  assert.deepEqual(
+    findSourceRepoRefs(sampleFile, '仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。'),
+    [],
+  )
+  assert.deepEqual(
+    findSourceRepoRefs(FINDING_FORMAT, '旧设计中的「按 ADR-0016」沿用本节默认判据，无需读取决策文档。'),
+    [],
+  )
+  assert.deepEqual(findSourceRepoRefs(sampleFile, '记录到 `docs/adr/NNNN-<slug>.md`（ADR-NNNN）'), [])
+
+  // 全量扫描：skills/openspec-* 的 .md 与 .workflow.js，以及 claude/commands/opsx 的 .md。
+  const hits = []
+  for (const file of await bundledRuleFiles()) {
+    hits.push(...findSourceRepoRefs(file, await read(file)))
+  }
+  assert.deepEqual(hits, [], `以下位置引用了源码仓文档或本仓决策编号：\n${hits.join('\n')}`)
+})
+
+const BUNDLED_RULE_PRINCIPLE = 'OpenSpec 工作流的执行规则必须随 Skill 一起提供，不依赖工作流源码仓库的内部文档。'
+
+test('执行规则随 Skill 提供：原则只写在 AGENTS.md 基本原则，CLAUDE.md 不重复', async () => {
+  const [agents, claude] = await Promise.all([read('AGENTS.md'), read('CLAUDE.md')])
+  const principles = sectionBody(agents, '基本原则')
+  assert.ok(principles.includes(BUNDLED_RULE_PRINCIPLE), 'AGENTS.md「基本原则」缺少随 Skill 提供执行规则的原则原文')
+  assert.ok(!claude.includes(BUNDLED_RULE_PRINCIPLE), 'CLAUDE.md 不应重复该原则')
+})
+
+test('执行规则随 Skill 提供：术语表格式文档、测试分类与共享规则出处可独立读取', async () => {
+  // 场景：ste-rules 术语表格式文档不依赖本仓决策文档，指向已安装的 STE 规则表。
+  const contextFormat = await read('skills/openspec-grill/shared/context-format.md')
+  assert.match(contextFormat, /`_Avoid_` 是禁用别名[^\n]*阻断[^\n]*\.\.\/\.\.\/openspec-ste\/shared\/ste-rules\.md/)
+  assert.match(contextFormat, /可选类别 `_Category_`[^\n]*`技术名词`[^\n]*`技术动词`[^\n]*\.\.\/\.\.\/openspec-ste\/shared\/ste-rules\.md/)
+  assert.doesNotMatch(contextFormat, /ADR-\d{4}|docs\/adr\/\d{4}|本仓已加/)
+  assert.match(await read('skills/openspec-ste/shared/ste-rules.md'), /C-R1\.11/)
+
+  // 场景：业务项目术语表没有测试分类，tdd-discipline.md 自带三类定义。
+  const tdd = sectionBody(await read('skills/openspec-apply-change/shared/tdd-discipline.md'), '测试分类')
+  assert.doesNotMatch(tdd, /CONTEXT\.md|ADR-\d{4}/)
+  const categories = tableRows(tdd, '| 分类 | 运行依赖 | 示例 | 在哪里运行 | 门禁 |')
+  assert.deepEqual(categories.map(row => row[0]), ['单元测试', '集成测试', 'e2e 测试'])
+  for (const row of categories) assert.ok(row[1] && row[4], `测试分类缺少运行依赖或门禁定义：${row[0]}`)
+
+  // 共享规则出处：gate-policy.md 与 grill.md 引用的共享文件都存在可读。
+  const gatePolicy = await read(`${REVIEW_RULES}/gate-policy.md`)
+  assert.match(gatePolicy, /`gate-levels\.md`[^\n]*`user-prompt-contract\.md`[^\n]*由项目自行约定/)
+  const grillCmd = await read('claude/commands/opsx/grill.md')
+  assert.match(grillCmd, /`openspec-technical-review` 的 `shared\/phases\.md` 与 `shared\/gate-levels\.md`/)
+  for (const sharedFile of [
+    `${REVIEW_RULES}/gate-levels.md`,
+    `${REVIEW_RULES}/user-prompt-contract.md`,
+    `${REVIEW_RULES}/phases.md`,
+  ]) {
+    assert.ok((await read(sharedFile)).trim().length > 0, `共享规则文件不可读：${sharedFile}`)
+  }
+})

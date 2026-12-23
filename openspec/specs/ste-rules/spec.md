@@ -57,7 +57,7 @@ The skill SHALL provide a command that prints a `rules` snippet for `openspec/co
 
 ### Requirement: CONTEXT.md SHALL act as the STE technical-word extension
 
-The CONTEXT.md format SHALL treat each `_Avoid_` entry as a forbidden alias of its term. A term entry MAY declare a category of `技术名词` (technical noun) or `技术动词` (technical verb). The `openspec-grill` CONTEXT.md format document SHALL state these rules and SHALL reference ADR-0003 and ADR-0005.
+The CONTEXT.md format SHALL treat each `_Avoid_` entry as a forbidden alias of its term. A term entry MAY declare a category of `技术名词` (technical noun) or `技术动词` (technical verb). The `openspec-grill` CONTEXT.md format document SHALL state these rules and SHALL reference `shared/ste-rules.md` of the `openspec-ste` skill. It SHALL NOT require a decision document of this repository.
 
 #### Scenario: Avoid entry becomes a forbidden alias
 - **WHEN** CONTEXT.md defines the term `取消` with `_Avoid_: 退单、撤单`
@@ -66,3 +66,7 @@ The CONTEXT.md format SHALL treat each `_Avoid_` entry as a forbidden alias of i
 #### Scenario: Term declares a category
 - **WHEN** a term entry contains `_Category_: 技术动词`
 - **THEN** the parsed glossary records the term as a technical verb
+
+#### Scenario: Format document is read without this repository
+- **WHEN** a project has the installed skills and does not have `docs/adr/` of this repository
+- **THEN** the format document gives both rules and points to the installed STE rule table

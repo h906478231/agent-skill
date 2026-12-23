@@ -6,11 +6,11 @@ description: OpenSpec 事实预调研：在 explore 之前，由一个只读子 
 # 事实预调研（Fact Research）
 ## 解决什么问题
 
-explore 在主会话中进行（决策 ⑪），讨论开始前主会话要先读代码。取证过程留在主会话的上下文中，讨论时读到的是自己刚写下的推断，不是有出处的事实；新会话中也找不到这些结果。
+explore 在主会话中进行，讨论开始前主会话要先读代码。取证过程留在主会话的上下文中，讨论时读到的是自己刚写下的推断，不是有出处的事实；新会话中也找不到这些结果。
 
-本 skill 把取证交给一个只读子 agent，主会话只接收结论，并把带出处、带编号的事实写入变更根目录的 `research.md`。explore、propose 与 ff 在新会话中也能读到（各自的本仓自加区）。讨论本身仍在 explore 的主会话中进行（ADR-0012）。
+本 skill 把取证交给一个只读子 agent，主会话只接收结论，并把带出处、带编号的事实写入变更根目录的 `research.md`。explore、propose 与 ff 在新会话中也能读到（各自的本仓自加区）。讨论本身仍在 explore 的主会话中进行。
 
-事实是讨论的输入，`discussion-log.md` 记录讨论与决策，两者分开写（ADR-0014）。
+事实是讨论的输入，`discussion-log.md` 记录讨论与决策，两者分开写。
 ## 铁律
 
 - **只写事实**：不推荐方案，不修改 proposal、design、specs、tasks，不改代码。要讨论的问题写成「带入 explore 讨论：<问题>」。
@@ -51,7 +51,7 @@ explore 在主会话中进行（决策 ⑪），讨论开始前主会话要先�
 
 - Claude Code：用内置子 agent 类型 `Explore` 启动。核对结果（2026-11-15）：`Explore` 的工具清单是除 Agent、Artifact 类工具、ExitPlanMode、Edit、Write、NotebookEdit 以外的全部工具，没有 Edit、Write、NotebookEdit。2026-11-15 试运行时清单中也没有 Grep、Glob，用 Bash 运行 `grep`、`find`。不用 `general-purpose` 等有 Edit、Write 的类型。
 - 没有等价类型的 agent（Codex、opencode）：用普通子 agent，只读由规则文本约束。
-- 剩余风险：`Explore` 仍有 Bash，以及浏览器操作、终端运行、计划任务、会话消息等能改变状态的工具（`add-fact-research` 试运行 D1-F3），规则文本禁止用它们写文件或改变状态。主会话在启动子 agent 前运行一次 `git status --short`，写入 `research.md` 之后再运行一次（Step 5 第 6 条）。两次结果不同时（`research.md` 除外），告诉用户哪些文件有变化：可能是子 agent 修改的，也可能是共用同一目录的另一个会话修改的。本轮结果照常写入，原因：不写入时结果只留在对话中。
+- 剩余风险：`Explore` 仍有 Bash，以及浏览器操作、终端运行、计划任务、会话消息等能改变状态的工具，规则文本禁止用它们写文件或改变状态。主会话在启动子 agent 前运行一次 `git status --short`，写入 `research.md` 之后再运行一次（Step 5 第 6 条）。两次结果不同时（`research.md` 除外），告诉用户哪些文件有变化：可能是子 agent 修改的，也可能是共用同一目录的另一个会话修改的。本轮结果照常写入，原因：不写入时结果只留在对话中。
 
 **prompt 按下面的顺序组装**，每一段单独成段：
 

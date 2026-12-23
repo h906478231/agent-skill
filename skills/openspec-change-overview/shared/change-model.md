@@ -1,6 +1,6 @@
 # 变更模型格式与检查（唯一事实源）
 
-> 变更模型是 design.md 中的 `change-model` 代码块，用结构化数据描述本次变更涉及的状态、迁移与流程步骤及其变动标记。状态图、流程图、`overview.html` 与讲解视频的场景数据都由它确定性生成（ADR-0004）。
+> 变更模型是 design.md 中的 `change-model` 代码块，用结构化数据描述本次变更涉及的状态、迁移与流程步骤及其变动标记。状态图、流程图、`overview.html` 与讲解视频的场景数据都由它确定性生成。
 > 编写方：`/opsx:explore`、`/opsx:propose`（含 `/opsx:ff`）、`/opsx:update` 写 design.md 时按下文判定。检查方：`/opsx:propose`、`/opsx:update`、`/opsx:apply`、`/opsx:verify` 四个卡点。渲染方：`/opsx:overview`。
 > 脚本 `<CM>` = `../scripts/change-model.mjs`（相对本文件）；其他 skill 用 `<SKILL_DIR>/../openspec-change-overview/scripts/change-model.mjs` 解析，读不到时 Glob 搜 `**/openspec-change-overview/scripts/change-model.mjs`。运行需 Node.js ≥ 16，不需要 `npm install`。
 ## 什么时候写
