@@ -157,7 +157,8 @@
 | `/opsx:archive <change>` | `openspec-archive-change` | 变更归档 |
 | `/opsx:recap [change]` | `openspec-change-recap` | 完成清单：带变更名时为已归档变更补生成或重新生成 `recap.md`；不带参数时按主题打印跨变更总表（archive 归档后自动生成） |
 | `/opsx:explain <change>` | `openspec-finding-explain` | Finding 详细解析（按需生成） |
-| `/opsx:progress` | `openspec-change-progress` | 进度视图：当前项目每个活跃变更的阶段、卡点与下一步命令（旁路，只读，`--json` 供 agent 读取） |
+| `/opsx:progress` | `openspec-change-progress` | 进度视图：当前项目每个活跃变更的阶段、卡点、下一步命令与只读遗留问题摘要（旁路，只读，`--json` 供 agent 读取） |
+| `/opsx:backlog [import]` | `openspec-backlog` | 归档后遗留问题清单：本地可移植单文件记录（`openspec/backlog/`）、历史预览确认导入、五种处理、独立修复关联、逐项证据核对与人工恢复 |
 | `/opsx:video <change> [focus]` | `openspec-explainer-video` | 讲解视频（按需生成，不进默认流程） |
 
 STE 检查（`openspec-ste`）没有独立命令，由四个卡点调用。

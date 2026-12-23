@@ -1421,7 +1421,18 @@ function checkEvidence(repo, changeRoot, currentFingerprint) {
   const slices = tasks === null ? [] : readSlices(tasks)
   // 阶段边界检查不依赖切片证据是否适用：平铺任务清单与未启用证据的变更也计算。
   const taskIssues = tasks === null ? [] : findTaskIssues(tasks)
-  const enabled = slices.some(slice => slice.evidenceRef) || existsSync(path.join(changeRoot, 'evidence'))
+  // 仅含 attachments/（如归档前生成的 backlog-manifest.json 残留）的 evidence/ 目录不激活切片证据门禁（ARCH-01）。
+  const evidenceDir = path.join(changeRoot, 'evidence')
+  let hasSliceEvidenceDir = false
+  if (existsSync(evidenceDir)) {
+    try {
+      const entries = readdirSync(evidenceDir)
+      hasSliceEvidenceDir = entries.some(name => name !== 'attachments')
+    } catch {
+      hasSliceEvidenceDir = true
+    }
+  }
+  const enabled = slices.some(slice => slice.evidenceRef) || hasSliceEvidenceDir
   const notApplicable = reason => ({ applicable: false, reason, currentFingerprint, slices: [], issues: [], warnings: [], taskIssues })
   // 不适用必须带理由返回，由 Verify 写进报告，不能静默当作通过。
   if (tasks === null) return notApplicable('不适用：变更没有 tasks.md')

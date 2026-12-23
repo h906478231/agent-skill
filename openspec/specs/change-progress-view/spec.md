@@ -160,9 +160,11 @@ The view SHALL list each directory in `<planningHome.changesDir>/archive/` in `a
 
 ### Requirement: The progress view SHALL write a table by default and JSON with --json
 
-Without `--json`, the view SHALL write one line per active change with the columns change, summary (做什么), tier, change state, stage, tasks, open questions, blocker and next step. The summary column SHALL show `—` when the summary is `null`. The blocker column SHALL show one blocker and the total count when there is more than one. Below the lines the view SHALL write the warnings and one line with the number of archived changes and the latest archived change. With `--json`, the view SHALL write one JSON object with `root`, `active`, `implementing`, `archived` and `changeStateVersion` (the number `1` when the contract is available).
+Without `--json`, the view SHALL write one line per active change with the columns change, summary (做什么), tier, change state, stage, tasks, open questions, blocker and next step. The summary column SHALL show `—` when the summary is `null`. The blocker column SHALL show one blocker and the total count when there is more than one. Below the lines the view SHALL write the warnings and one line with the number of archived changes and the latest archived change. With `--json`, the view SHALL write one JSON object with `root`, `active`, `implementing`, `archived`, `changeStateVersion` (the number `1` when the contract is available) and `backlog`.
 
 暂缓条目 SHALL 在同一行显示暂缓状态，在备注中显示原因与时间，不得从 `active` 隐藏。`implementing` SHALL 保留原判据生成的全部名称。多变更提示 SHALL 只统计其中未通过 `paused` 文件契约检查的条目，不得把历史实现事实的数组改成占用过滤结果。
+
+`backlog` SHALL 单列各状态数量、到期项、待核对项、遗漏登记及读取告警。表格在归档统计行之前展示摘要。进度视图仅从已核验门禁路径的同一可信安装根定位并校验 `backlog.mjs`，以带超时子进程只读调用，跳过 `.` 开头锁或临时目录与 `*.tmp.*` 文件，读取前校验普通文件与单文件字节上限并固定两层目录遍历。清单与进度查询只读，不修改原 `archived` 元素、阶段、卡点、下一步或退出码，不对归档变更运行门禁。
 
 #### Scenario: Table output
 - **WHEN** `progress.mjs` runs without `--json` in a project with one active change
@@ -173,6 +175,10 @@ Without `--json`, the view SHALL write one line per active change with the colum
 - **WHEN** A 与 DDD 都符合 implementing 判据，DDD 为 paused，A 为 enabled
 - **THEN** JSON 的 implementing 保留两个名称
 - **AND** 默认表格显示 DDD 及暂缓原因，不提示两个变更同时推进
+
+#### Scenario: 清单不可读不改变进度
+- **WHEN** 一条记录损坏、存在超限文件或非常规文件或孤立临时文件、归档来源不可读、清单模块缺失或来源不可信、或清单尚未创建
+- **THEN** 不可读、超限、超时或来源不符时仅隔离该范围并写明原因，不谎报零遗漏，不阻塞主进度输出，退出码保持不变。无记录且无遗漏时显示零。其他可读项正常展示，不创建任何文件
 
 ### Requirement: The progress view SHALL keep going when one change cannot be read and SHALL exit with code 2 on environment errors
 
@@ -281,3 +287,18 @@ propose 与 ff 创建 `proposal.md` 时 SHALL 在 `## Why` 之前写一行 `> �
 - **WHEN** propose 为云舟任务 123 创建 `proposal.md`
 - **THEN** 第一行为 `云舟任务：123`，之后是摘要行，再之后是 `## Why`
 - **AND** 「云舟任务关联」不再写「空一行后再写 `## Why`」
+
+### Requirement: 遗留提醒 SHALL 只随命令触发
+
+进度视图和遗留问题清单 SHALL 在查询时检查提醒与遗漏。涉及业务场景的变更在探索、提案或更新时提示核对。提醒不启动后台服务，不改变用户决定，不阻断正常变更，不自动新建修复变更。
+
+#### Scenario: 前置变更归档才提醒
+- **WHEN** 11 项约定在批量审批变更完成后复查，前置变更已勾完任务但仍活跃，或同库存在同名活跃变更与更早的同名旧归档
+- **THEN** 一律判未满足，不按旧归档提前报到期。仅当无同名活跃变更、存在唯一匹配归档且归档日期不早于来源决定日期（历史导入经用户明确指认既有归档除外）时，下一次查询列出 11 项及来源，不关联到前置变更的任务
+- **AND** 存在多个同名归档且未绑定实例时归入待核对（`pendingChecks`）
+
+#### Scenario: 日期和业务条件
+- **WHEN** 用户指定某日提醒，或指定业务场景，或约定多条件组合，或没有指定条件
+- **THEN** 项目所在设备的本地日期早于该日不提醒，当天及以后提示。进入相关场景时提示核对，不因关键词相似直接断定满足。没有条件的只显示数量并可查询
+- **AND** 多条件仅在显式标明 `all`（全部满足）或 `any`（任一满足）且子条件均可机判时自动求值；缺算子或含人工判断条件时整体归入待核对并显示原话
+- **AND** 修复中不重复催办。已解决和不再处理不再提醒。未满足与无法核实分开显示

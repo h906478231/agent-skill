@@ -25,3 +25,4 @@ tags: [workflow, progress, status]
 
 - 本命令是旁路，不属于任何阶段或卡点，不阻断任何流程。
 - 已归档变更交付了什么：`/opsx:recap`。
+- 归档后遗留问题查询、处理与恢复：`/opsx:backlog`（表格在归档统计行前只读显示摘要，JSON 新增独立 `backlog` 字段）。

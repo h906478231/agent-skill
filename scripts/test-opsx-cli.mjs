@@ -3113,3 +3113,51 @@ test('auto-verified 后连续两次 wording 续登不混入 tasks.md，且批准
   assert.equal(JSON.parse(nextAuto.stdout).record.status, 'auto-verified')
   assert.equal(f.verify().status, 0)
 })
+
+test('add-archived-finding-backlog Slice 05: opsx verify-publish 支持 10 条 checks + 100 项复合定位键 backlogChecks，拒绝短编号', t => {
+  const f = batchFixture(t)
+  const expected = f.snapshot()
+  const fp = execFileSync(process.execPath, [GATE_BIN, 'fingerprint', f.root, '--repo', f.repo.dir], { cwd: f.repo.dir, encoding: 'utf8' }).trim()
+
+  const checks10 = Array.from({ length: 10 }, (_, i) => ({ name: `检查 ${i + 1}`, passed: true, evidence: 'ok' }))
+  // 1. 仅写短编号（STD-01）必须被拒绝
+  const badRes = runOpsx(['verify-publish', 'publish-demo', '--repo', f.repo.dir], {
+    cwd: f.repo.dir,
+    env: f.repo.env,
+    input: JSON.stringify({
+      expected,
+      expectedFingerprint: fp,
+      scorecard: [{ dimension: '完备性', result: '通过' }],
+      issues: [],
+      checks: checks10,
+      backlogChecks: [{ itemKey: 'STD-01', taskId: '1.1', passed: true, evidencePath: 'evidence/slice-01.md', sliceFingerprint: fp }],
+    }),
+  })
+  assert.equal(badRes.status, 1)
+  assert.match(badRes.stderr, /完整复合定位键|短编号/)
+
+  // 2. 同批 10 条常规 checks + 100 项完整复合定位键 backlogChecks 发布成功并渲染表格
+  const backlog100 = Array.from({ length: 100 }, (_, i) => ({
+    itemKey: `2026-12-22-src-change/standards-STD-${String(i + 1).padStart(2, '0')}`,
+    taskId: '1.1',
+    passed: true,
+    evidencePath: 'evidence/slice-01.md',
+    sliceFingerprint: fp,
+  }))
+  const okRes = runOpsx(['verify-publish', 'publish-demo', '--repo', f.repo.dir], {
+    cwd: f.repo.dir,
+    env: f.repo.env,
+    input: JSON.stringify({
+      expected,
+      expectedFingerprint: fp,
+      scorecard: [{ dimension: '完备性', result: '通过' }],
+      issues: [],
+      checks: checks10,
+      backlogChecks: backlog100,
+    }),
+  })
+  assert.equal(okRes.status, 0, okRes.stderr)
+  const verMd = f.read('verification.md')
+  assert.ok(verMd.includes('## 遗留问题逐项核对'))
+  assert.ok(verMd.includes('`2026-12-22-src-change/standards-STD-100`'))
+})

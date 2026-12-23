@@ -23,7 +23,7 @@
  *   与门禁脚本的其他子命令相同，由 git gc 回收。
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import path from 'node:path'
@@ -43,6 +43,9 @@ const DEFAULT_GATE = fileURLToPath(new URL('../../openspec-technical-review/scri
 
 /** 门禁在可信安装根下的约定位置。 */
 const GATE_RELATIVE = path.join('openspec-technical-review', 'scripts', 'implementation-gate.mjs')
+
+/** 遗留问题清单脚本在可信安装根下的约定位置（与已核验门禁共享同一可信根）。 */
+const BACKLOG_RELATIVE = path.join('openspec-backlog', 'scripts', 'backlog.mjs')
 
 /** 本机统一安装根（ADR-0013）：按操作系统的用户主目录定位，不按本脚本的位置推导（add-change-pause design D2，评审 SEC-12）。 */
 const UNIFIED_SKILLS = ['.tigger', 'skills']
@@ -340,7 +343,7 @@ function inside(target, dir) {
  * 进度脚本自身的位置不是信任依据：缺省门禁与本脚本同在未登记的副本中时，候选不在可信根下，同样拒绝。
  * @param {string} gate 候选路径（缺省门禁或 --gate）。
  * @param {string} root openspec list 给出的项目根；它与它所在 git 检出的根都不能包含门禁。
- * @returns {string} 门禁的真实路径；之后只运行这个路径，不回退到其他门禁。
+ * @returns {{ gate: string, trustedRoot: string, checkouts: string[] }} 已核验的门禁真实路径、所属可信安装根及项目检出根列表。
  * @throws {ViewError} 找不到候选、候选不是普通文件、位于项目检出中，或不在可信根的约定位置。
  */
 function verifyGateSource(gate, root) {
@@ -355,7 +358,54 @@ function verifyGateSource(gate, root) {
   const reason = checkouts.some(checkout => inside(actual, checkout)) ? '位于项目检出中'
     : roots.some(trusted => actual === path.join(trusted, GATE_RELATIVE)) ? null : '不在可信安装根的约定位置'
   if (reason) throw new ViewError(`门禁脚本 ${gate} 的安装来源无法核验（${reason}）。${TRUST_HINT}`)
-  return actual
+  const trustedRoot = roots.find(trusted => actual === path.join(trusted, GATE_RELATIVE))
+  return { gate: actual, trustedRoot, checkouts }
+}
+
+/**
+ * 从已核验门禁路径的同一可信安装根定位并只读调用 openspec-backlog/scripts/backlog.mjs summary。
+ * 绝不执行项目检出内同名脚本；模块缺失、来源异常、超时或扫描报错均返回结构化摘要且不改变退出码。
+ */
+function readBacklogSummary(trustedRoot, checkouts, planningRoot) {
+  const empty = (status, warnings) => ({
+    status,
+    counts: null,
+    due: [],
+    pendingChecks: [],
+    missing: [],
+    businessConditions: [],
+    warnings,
+  })
+  const candidate = path.join(trustedRoot, BACKLOG_RELATIVE)
+  if (!existsSync(candidate)) {
+    return empty('module-missing', ['未安装 openspec-backlog 模块（module-missing）'])
+  }
+  let lst
+  try { lst = lstatSync(candidate) } catch (error) {
+    return empty('error', [`无法核验遗留问题清单脚本：${error.message}`])
+  }
+  const actual = realOrNull(candidate)
+  if (lst.isSymbolicLink() || !lst.isFile() || !actual || actual !== path.join(trustedRoot, BACKLOG_RELATIVE)
+      || checkouts.some(checkout => inside(actual, checkout))) {
+    return empty('error', [`openspec-backlog 脚本来源无法核验（不在可信安装根或位于项目检出内）：${candidate}`])
+  }
+  const res = execJson(process.execPath, [actual, 'summary', '--root', planningRoot, '--json'])
+  if (res.error) {
+    return empty('error', [`遗留问题清单读取失败：${res.error}`])
+  }
+  const value = res.value
+  if (!value || typeof value !== 'object' || !value.counts || typeof value.counts !== 'object') {
+    return empty('error', ['遗留问题清单返回格式无效'])
+  }
+  return {
+    status: 'ok',
+    counts: value.counts,
+    due: Array.isArray(value.due) ? value.due : [],
+    pendingChecks: Array.isArray(value.pendingChecks) ? value.pendingChecks : [],
+    missing: Array.isArray(value.missing) ? value.missing : [],
+    businessConditions: Array.isArray(value.businessConditions) ? value.businessConditions : [],
+    warnings: Array.isArray(value.warnings) ? value.warnings : [],
+  }
 }
 
 /**
@@ -496,7 +546,9 @@ const occupying = view => view.implementing.filter(name => view.active.find(item
 function listArchived(changesDir) {
   const dir = path.join(changesDir, 'archive')
   if (!existsSync(dir)) return []
-  return readdirSync(dir, { withFileTypes: true }).filter(item => item.isDirectory()).map(item => item.name).sort()
+  return readdirSync(dir, { withFileTypes: true })
+    .filter(item => item.isDirectory() && !item.name.startsWith('.'))
+    .map(item => item.name).sort()
     .map(name => {
       const match = ARCHIVE_DIR_NAME.exec(name)
       return match ? { name: match[2], date: match[1] } : { name, date: null }
@@ -554,6 +606,31 @@ function renderTable(view) {
       + '另一个变更修改代码会让本变更的切片证据过期，评审的 diff 也含对方的代码。先把一个变更做到归档，再继续另一个'
       + '（phases.md「同一检出只实现一个变更」）。')
   }
+  if (view.backlog) {
+    if (view.backlog.status === 'module-missing') {
+      lines.push('', '遗留问题：未安装 openspec-backlog 模块（未核对）')
+    } else if (view.backlog.status !== 'ok' || !view.backlog.counts) {
+      lines.push('', `遗留问题：读取失败（未核对）—— ${plainText((view.backlog.warnings || []).join('；') || '未知错误')}`)
+    } else {
+      const c = view.backlog.counts
+      const parts = [`待处理 ${c.pending ?? 0}`, `已延期 ${c.postponed ?? 0}`, `修复中 ${c.fixing ?? 0}`, `已解决 ${c.solved ?? 0}`, `不再处理 ${c.stopped ?? 0}`]
+      if (c.noCondition) parts.push(`无条件 ${c.noCondition}`)
+      lines.push('', `遗留问题：${parts.join('、')}`)
+      if (view.backlog.due.length) {
+        const preview = view.backlog.due.slice(0, 5).map(d => `${d.itemKey}（${plainText(d.reason)}）`).join('；')
+        lines.push(`- 到期提醒（${view.backlog.due.length} 项）：${preview}${view.backlog.due.length > 5 ? '…' : ''}；运行 /opsx:backlog 处理`)
+      }
+      if (view.backlog.missing.length) {
+        lines.push(`- 遗漏登记（${view.backlog.missing.length} 项）：请运行 /opsx:backlog 恢复登记`)
+      }
+      if (view.backlog.pendingChecks.length) {
+        lines.push(`- 待核对（${view.backlog.pendingChecks.length} 项）：运行 /opsx:backlog 查看详情`)
+      }
+      if (view.backlog.warnings.length) {
+        lines.push(`- 清单告警（${view.backlog.warnings.length} 条，以下范围未核对）：${plainText(view.backlog.warnings.slice(0, 3).join('；'))}`)
+      }
+    }
+  }
   const latest = view.archived.filter(item => item.date).reduce((last, item) => (!last || item.date >= last.date ? item : last), null)
   lines.push('', `已归档 ${view.archived.length} 个${latest ? `（最近：${latest.date} ${latest.name}）` : ''}`)
   return `${lines.join('\n')}\n`
@@ -569,7 +646,7 @@ function main(argv) {
   // openspec list 不运行门禁；先取项目根，才能确认门禁不在项目检出中（add-change-pause design D2）。
   const { root, changes } = readProject()
   // 先核验来源，再预检门禁脚本：来源或版本不符时不运行候选、不输出任何条目（design D6，评审 SEC-12）。
-  const gate = verifyGateSource(options.gate, root)
+  const { gate, trustedRoot, checkouts } = verifyGateSource(options.gate, root)
   checkGate(gate)
   let changesDir = null
   const reads = []
@@ -581,9 +658,13 @@ function main(argv) {
   })
   // 归档目录取 openspec status 的 planningHome.changesDir，与 openspec-archive-change 相同；没有活跃变更时退回项目根下的默认位置（评审 ARCH-03）。
   // 只有每次成功读取的门禁都提供契约 1 时才声明顶层版本；没有成功读取时不能证明门禁副本支持契约（design D4）。
+  const effectiveChangesDir = changesDir || path.join(root, 'openspec', 'changes')
+  const planningRoot = path.dirname(path.dirname(effectiveChangesDir))
+  const backlog = readBacklogSummary(trustedRoot, checkouts, planningRoot)
   const view = { root, active, implementing: active.filter(isImplementing).map(item => item.change),
-    archived: listArchived(changesDir || path.join(root, 'openspec', 'changes')),
-    changeStateVersion: reads.length && reads.every(Boolean) ? CHANGE_STATE_VERSION : null }
+    archived: listArchived(effectiveChangesDir),
+    changeStateVersion: reads.length && reads.every(Boolean) ? CHANGE_STATE_VERSION : null,
+    backlog }
   return options.json ? `${JSON.stringify(view, null, 2)}\n` : renderTable(view)
 }
 

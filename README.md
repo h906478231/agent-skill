@@ -171,7 +171,8 @@ npx skills remove --skill ddd-aggregate
 | `openspec-ste` | STE 检查在 propose / update / apply / verify 四个卡点默认只阻断禁用别名（`C-R1.11`），非受控通用词（`C-R1.1`）与模糊词（`C-R4.1`）只告警。可在 `openspec/ste.yaml` 单独或同时启用 `block_vocabulary: true` 和 `block_vague: true`，分别阻断 `C-R1.1` 和 `C-R4.1`。含 Claude Code Stop hook（需手动注册） | 无（由四个卡点调用） |
 | `openspec-explainer-video` | 按人工要求为含变更模型的变更生成讲解视频：AI 编写分镜，人工签署后用 Manim 渲染配音与中文硬字幕；默认离线 TTS，不进入默认流程。依赖由 `video.mjs doctor` 给出安装指引 | `/opsx:video` |
 | `openspec-change-recap` | 完成清单：为已归档变更按新增、修改、删除、修复、没做与遗留列出事项，以实际结果为准；脚本按主题打印跨变更总表。archive 归档后自动生成，由一个子 agent 生成 | `/opsx:recap` |
-| `openspec-change-progress` | 进度视图：只读当前项目的 `openspec/`，为每个活跃变更列出分级、阶段、任务勾选数、待决定条数、卡点与下一步命令；阶段推导读取门禁脚本 `facts` 的输出，`--json` 供 agent 读取 | `/opsx:progress` |
+| `openspec-change-progress` | 进度视图：只读当前项目的 `openspec/`，为每个活跃变更列出分级、阶段、任务勾选数、待决定条数、卡点与下一步命令，并只读展示归档后遗留问题摘要；阶段推导读取门禁脚本 `facts` 的输出，`--json` 供 agent 读取 | `/opsx:progress` |
+| `openspec-backlog` | 归档后遗留问题清单：按归档目录与评审维度独立保存本地可移植 JSON（`openspec/backlog/`），支持历史预览确认导入、提醒筛选、五种处理、独立修复关联、逐项证据核对、失败恢复与人工解锁 | `/opsx:backlog` |
 
 ### 可选 Grill 门禁
 

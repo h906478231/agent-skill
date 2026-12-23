@@ -9,7 +9,7 @@
 
 实跑业务须传非空 `businessCoverage`，每行提供 `rule, scenario, basis, conclusion`，计算项同时提供 `expectedResult, designResult`。主会话核对重要规则无遗漏。业务问题用 `BIZ-`。每条 finding 提供 `id, role, severity, feature, location, modules, summary, trigger, impact, recommendation`。技术评审的 `trigger` 以 `[T1]`–`[T4]` 开头，`impact` 以 `[目标 N]`、`[不命中]` 或 `[原有]` 开头。条件提供 `id, role, finding, wording, location, status`。首次上报须为待处理，其他状态退出 1 且保留原产物。落点变化或此前待处理时，提交重新核对的 `landingText`，写入端逐字核对当前落点。
 
-闭环项提供 `id, role, status, basis, actor, date, source, reason`。接受风险或移到后续变更另写 `pickup`，移到后续变更另写 `destination`。原发现及首次轮次由 CLI 从固定报告取得。
+闭环项提供 `id, role, status, basis, actor, date, source, reason`。接受风险或移到后续变更另写 `pickup`，移到后续变更另写 `destination`。需明确进入遗留问题清单的 `deferred` / `risk-accepted` 项可另传结构化 `tracking: { track, reminder }`，自由文本禁止包含 `[opsx-track:` 哨兵前缀。原发现及首次轮次由 CLI 从固定报告取得。
 
 受管变更定稿后提示「请在终端运行：`opsx approve <变更名>`」。旧变更的签字与条件处理见 `user-prompt-contract.md` 与 `gate-policy.md`。
 ## 双轴评审
@@ -17,10 +17,10 @@
 给两个独立评审者同一份 `implementation-gate.mjs baseline <changeRoot>` 结果。完成后将固定基线原文作为 `baseline`，同两轴 `findings` 一起传给 `opsx quality-publish <change>`。轴为 `standards`、`spec-fidelity`，Blocker 的 `trigger` 以 `[B1]`–`[B5]` 开头。增量基线使用 `--since`，等价增量按沿用规则传 `carriedAxis: "spec-fidelity"`。
 
 Spec Fidelity 用 `actionCategory` 指定 `fix-code`、`add-task`、`update-design`、`fix-wording`。CLI 兼容旧前缀并规范成新前缀。需要保留的已处理项同时提供 `status`、`closure`、`firstRound` 与 `closedRound`。闭环依据写可定位的文件行号、测试或处理记录；按 ID 保留历史类别。
-每轴可传 `evidence` 下该轴的二维数组。规格轴另有四列 `coverage`（需求或场景、实现、测试证据、状态）和三列 `deviations`（偏离和 ID、设计状况、动作）。两轴的 `closures` 为 ID、结果、证据，`decisions` 为 ID、处理方式、决定人与日期、来源、理由及依据，`suggestions` 每行一个建议。
+每轴可传 `evidence` 下该轴的二维数组。规格轴另有四列 `coverage`（需求或场景、实现、测试证据、状态）和三列 `deviations`（偏离和 ID、设计状况、动作）。两轴的 `closures` 为 ID、结果、证据，`decisions` 为 ID、处理方式、决定人与日期、来源、理由及依据，`suggestions` 每行一个建议；另可传可选 `decisionTracking` 对象为非「修复」的明确后续决定附加结构化跟踪与提醒条件（保留五列表与修复行摘要后缀）。
 ## 验证
 
-运行切片证据、双轴、STE、变更模型和回归检查，按 `phase6-verification.md` 核对人工项。`mvpActual: {files, lines}` 只在锁与写码前估算行均存在时提交，两项为非负安全整数，取数规则见 `../../openspec-explore/shared/mvp-lock.md`。CLI 从同版 `proposal.md`、`tasks.md` 读取锁、上限与估算：没有锁时不写「MVP 锁估算对比」，缺估算行时写不适用，上限无法识别时写「无法确定」。该小节不改变结论。起始 `snapshot` 和 `facts.verification.expectedFingerprint` 分别作为 `expected` 和 `expectedFingerprint`。将 `scorecard: [{dimension, result}]`、`mode`、`specFidelityReuse`、`issues: [{severity, message}]` 和 `checks: [{name, passed, evidence}]` 传给 `opsx verify-publish <change>`。验证写入端追加条件依据摘要。归档读取正式 `verification.md`。
+运行切片证据、双轴、STE、变更模型和回归检查，按 `phase6-verification.md` 核对人工项。`mvpActual: {files, lines}` 只在锁与写码前估算行均存在时提交，两项为非负安全整数，取数规则见 `../../openspec-explore/shared/mvp-lock.md`。CLI 从同版 `proposal.md`、`tasks.md` 读取锁、上限与估算：没有锁时不写「MVP 锁估算对比」，缺估算行时写不适用，上限无法识别时写「无法确定」。该小节不改变结论。起始 `snapshot` 和 `facts.verification.expectedFingerprint` 分别作为 `expected` 和 `expectedFingerprint`。将 `scorecard: [{dimension, result}]`、`mode`、`specFidelityReuse`、`issues: [{severity, message}]`、`checks: [{name, passed, evidence}]` 与可选的 `backlogChecks: [{itemKey, taskId, passed, evidencePath, sliceFingerprint?}]`（最多 100 项，独立于 `checks` 上限，须绑定完整复合定位键 `<归档目录名>/<评审维度>-<问题编号>`、已勾选任务号与相对切片证据路径，拒绝仅写短编号）传给 `opsx verify-publish <change>`。验证写入端追加条件依据摘要。归档读取正式 `verification.md`。
 ## 基线后修改
 
 受管变更运行 `opsx diff-check <change>`。规划修改用 `--tier wording|condition-landing|scope-narrowing|design-change`。除下述纯修复外，均由负责人重新批准，方案变更先重审。技术条件用 `--condition <条件ID>`，不走批量入口。

@@ -10,6 +10,13 @@ const SEVERITIES = ['Blocker', 'Major', 'Minor']
 const FINDING_COLUMNS = ['ID', '严重级别', '影响业务功能', '位置', '涉及代码模块', '一句话白话', '触发场景', '不修的后果', '建议修复', '闭环状态']
 const LEDGER_COLUMNS = ['ID', '严重级别', '首次轮次', '状态', '处理轮次', '闭环依据']
 const MACHINE_KEY = /^(?:[\s>*+`_-]|\d+[.)])*(?:Gate-Level|Gate-Verdict|Technical Review Approved|复核|Code Review Verdict|Carried Axis|Verify-Verdict|Critical-Count|Review-Conditions-SHA256|Fingerprint)[\s*_`]*[:：]/i
+const TRACK_SENTINEL = /\[opsx-track:/i
+const SAFE_CHANGE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const SAFE_ARCHIVE_DIR = /^\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]*$/
+const SAFE_EVIDENCE_PATH = /^evidence\/slice-[A-Za-z0-9._-]+\.md$/
+const SAFE_TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+const GIT_TREE_FP = /^git-tree:[0-9a-f]{40,64}$/
+const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/
 const LOCATION = /[^\s`:：|]+:[1-9]\d*/
 const TEST_NAME = /\b[A-Z][\w$]*[.#](?!(?:java|kt|kts|groovy|scala|js|mjs|cjs|jsx|ts|tsx|vue|py|go|rb|php|cs|swift|rs|c|cc|cpp|h|hpp|sql|sh|md|txt|json|ya?ml|xml|html|css|properties|gradle)\b)[a-z_$][\w$]*\b/
 export const hasClosureLocation = text => LOCATION.test(text) || TEST_NAME.test(text)
@@ -28,6 +35,7 @@ function checkedText(value, field, { optional = false } = {}) {
   if (optional && value === undefined) return ''
   requireInput(typeof value === 'string' && value.trim(), `缺少有效字段：${field}`)
   const normalized = value.replace(/\r\n?/g, '\n')
+  requireInput(!TRACK_SENTINEL.test(normalized), `正文含保留的跟踪标记哨兵前缀：${field}`)
   let fence = null
   for (const line of normalized.split('\n')) {
     requireInput(!MACHINE_KEY.test(line), `正文含门禁机器字段：${field}`)
@@ -44,6 +52,55 @@ function checkedText(value, field, { optional = false } = {}) {
 const cell = value => String(value ?? '').replace(/\\+(?=\|)/g, escapes => '&#92;'.repeat(escapes.length)).replace(/\|/g, '\\|').replace(/\r\n?|\n/g, '<br>')
 const table = (columns, rows) => [columns, columns.map(() => '---'), ...rows].map(row => `| ${row.map(cell).join(' | ')} |`).join('\n')
 const report = sections => sections.join('\n\n') + '\n'
+
+function isCalendarDate(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value ?? '')
+  if (!m) return false
+  const [y, mo, d] = m.slice(1).map(Number)
+  const dt = new Date(Date.UTC(y, mo - 1, d))
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d
+}
+
+function normalizeTrackReminder(reminder, field, depth = 0) {
+  requireInput(reminder && typeof reminder === 'object' && !Array.isArray(reminder), `${field}.reminder 须为对象`)
+  const { type } = reminder
+  if (type === 'none') return { type: 'none', raw: '' }
+  if (type === 'date') {
+    requireInput(isCalendarDate(reminder.date), `${field}.reminder.date 无效`)
+    return { type: 'date', date: reminder.date, raw: reminder.raw !== undefined ? checkedText(reminder.raw, `${field}.reminder.raw`) : reminder.date }
+  }
+  if (type === 'change') {
+    requireInput(typeof reminder.change === 'string' && SAFE_CHANGE_ID.test(reminder.change) && reminder.change !== 'archive', `${field}.reminder.change 无效`)
+    return { type: 'change', change: reminder.change, raw: reminder.raw !== undefined ? checkedText(reminder.raw, `${field}.reminder.raw`) : reminder.change }
+  }
+  if (type === 'business') {
+    const scenario = checkedText(reminder.scenario ?? reminder.raw, `${field}.reminder.scenario`)
+    return { type: 'business', scenario, raw: scenario }
+  }
+  if (type === 'composite' && depth === 0) {
+    const op = reminder.op === 'all' || reminder.op === 'any' ? reminder.op : null
+    requireInput(Array.isArray(reminder.conditions) && reminder.conditions.length >= 2 && reminder.conditions.length <= 10, `${field}.reminder.conditions 须含 2 至 10 项`)
+    const conditions = reminder.conditions.map((c, idx) => normalizeTrackReminder(c, `${field}.reminder.conditions[${idx}]`, 1))
+    const raw = reminder.raw !== undefined ? checkedText(reminder.raw, `${field}.reminder.raw`) : conditions.map(c => c.raw).join('；')
+    return { type: 'composite', op, conditions, raw }
+  }
+  throw new Error(`${field}.reminder 类型无效：${type}`)
+}
+
+function normalizeTracking(tracking, field) {
+  if (tracking === undefined || tracking === null) return null
+  requireInput(typeof tracking === 'object' && !Array.isArray(tracking) && typeof tracking.track === 'boolean', `${field}.tracking 须为含布尔 track 的对象`)
+  if (!tracking.track) return { track: false }
+  const reminder = tracking.reminder === undefined || tracking.reminder === null
+    ? { type: 'none', raw: '' }
+    : normalizeTrackReminder(tracking.reminder, field)
+  return { track: true, reminder }
+}
+
+function formatTrackSuffix(tracking) {
+  if (!tracking) return ''
+  return ` [opsx-track:v1 ${JSON.stringify(tracking)}]`
+}
 
 /** 兼容读取历史前缀。新报告统一使用动作标签。 */
 export function readActionCategory(value) {
@@ -182,7 +239,7 @@ export function renderTechnicalReview(change, input, context) {
       .map(row => row.map(value => value.replace(/\\\|/g, '|')))
     const records = []
     for (const item of processed) {
-      const { id, status, basis, actor, date, source, reason, pickup, destination } = item
+      const { id, status, basis, actor, date, source, reason, pickup, destination, tracking } = item
       const row = prior.open.find(row => row[0] === id)
       const old = prior.ledger.find(row => row[0] === id)
       requireInput(!open.some(finding => finding.id === id), `${id} 同时列为开放和已处理`)
@@ -194,7 +251,7 @@ export function renderTechnicalReview(change, input, context) {
       records.push([
         `### ${id} · ${decision}`, '',
         `- 处理方式：${status}`, `- 闭环依据：${cell(basis)}`, `- 决定人与日期：${cell(actor)} ${cell(date)}`,
-        `- 来源：${cell(source)}`, `- 理由：${cell(reason)}`,
+        `- 来源：${cell(source)}`, `- 理由：${cell(reason)}${formatTrackSuffix(tracking)}`,
         ...(pickup ? [`- 捡起条件：${cell(pickup)}`] : []),
         ...(destination ? [`- 去向：${cell(destination)}`] : []), '',
         table(FINDING_COLUMNS, []), prior.originalRows[id],
@@ -250,7 +307,9 @@ export function normalizeTechnicalClosures(input = [], roles) {
       key, checkedText(item[key], `${id}.${key}`, { optional: key === 'pickup' && ['closed', 'false-positive'].includes(status) || key === 'destination' && status !== 'deferred' }),
     ]))
     requireInput(status !== 'closed' || hasClosureLocation(fields.basis), `${id} 闭环依据须为文件:行号或测试名`)
-    return { id, role, status, ...fields }
+    const tracking = normalizeTracking(item.tracking, id)
+    requireInput(!tracking || ['deferred', 'risk-accepted'].includes(status), `${id} 只有 deferred 或 risk-accepted 可提交 tracking`)
+    return { id, role, status, ...fields, ...(tracking ? { tracking } : {}) }
   })
 }
 
@@ -282,7 +341,17 @@ export function normalizeQualityEvidence(input = {}) {
   requireInput(input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).every(role => QUALITY_AXES.includes(role)), '双轴证据的评审轴无效')
   return Object.fromEntries(Object.entries(input).map(([role, evidence]) => {
     requireInput(evidence && typeof evidence === 'object' && !Array.isArray(evidence), '双轴证据须为对象')
+    const prefix = ROLE_PREFIX[role]
     return [role, Object.fromEntries(Object.entries(evidence).map(([key, rows]) => {
+      if (key === 'decisionTracking') {
+        requireInput(rows && typeof rows === 'object' && !Array.isArray(rows), 'decisionTracking 须为对象')
+        const entries = Object.entries(rows)
+        requireInput(entries.length <= MAX_FINDINGS, 'decisionTracking 条目超过上限')
+        return [key, Object.fromEntries(entries.map(([id, trackVal]) => {
+          requireInput(new RegExp(`^${prefix}-[0-9]{1,8}$`).test(id), `decisionTracking ID 与轴不匹配：${id}`)
+          return [id, normalizeTracking(trackVal, `${role}.decisionTracking.${id}`)]
+        }))]
+      }
       const columns = QUALITY_SECTIONS[key]?.[1]
       requireInput(columns && (!['coverage', 'deviations'].includes(key) || role === 'spec-fidelity') &&
         Array.isArray(rows) && rows.length <= MAX_FINDINGS, `无效的双轴证据：${key}`)
@@ -295,7 +364,7 @@ export function normalizeQualityEvidence(input = {}) {
 }
 
 // 回复定位标识同一次决定；重发旧回复不得越过后来的撤回或重开。
-function qualityDecisions(prior, pending, axis) {
+function qualityDecisions(prior, pending, axis, decisionTracking = null) {
   const existing = section(prior ?? '', '处理记录') ?? ''
   const history = new Map(), last = new Map()
   const key = (id, origin) => JSON.stringify([id, origin])
@@ -325,12 +394,28 @@ function qualityDecisions(prior, pending, axis) {
       append([item.id, '依据失效', '—', `报告核对：${digestText(old)}`, '发现已关闭或原文不再匹配'])
     }
   }
+  const trackingMap = decisionTracking && typeof decisionTracking === 'object' ? decisionTracking : {}
+  const pendingIds = new Set((pending ?? []).map(row => row[0]))
+  for (const trackedId of Object.keys(trackingMap)) {
+    requireInput(pendingIds.has(trackedId), `decisionTracking 指向了未在本次 decisions 中出现的 ID：${trackedId}`)
+  }
   for (const row of pending ?? []) {
     const item = axis.find(item => item.id === row[0])
-    if (row[1] !== '修复' || !/；任务 SHA-256：[a-f0-9]{64}$/.test(row[4])) { append(row); continue }
-    requireInput(item?.status === 'open', `${row[0]} 须为本轴开放发现`)
-    const hash = digestText(`| ${findingRow(item).map(cell).join(' | ')} |`)
-    append([...row.slice(0, 4), `${row[4]}；发现 SHA-256：${hash}`])
+    const track = trackingMap[row[0]] ?? null
+    if (row[1] === '修复') {
+      requireInput(!track, `${row[0]} 处理方式为「修复」，禁止附加 decisionTracking`)
+      if (!/；任务 SHA-256：[a-f0-9]{64}$/.test(row[4])) { append(row); continue }
+      requireInput(item?.status === 'open', `${row[0]} 须为本轴开放发现`)
+      const hash = digestText(`| ${findingRow(item).map(cell).join(' | ')} |`)
+      append([...row.slice(0, 4), `${row[4]}；发现 SHA-256：${hash}`])
+      continue
+    }
+    if (track) {
+      requireInput(row[1] === 'risk-accepted', `${row[0]} 只有 risk-accepted 决定可附加 decisionTracking`)
+      append([...row.slice(0, 4), `${row[4]}${formatTrackSuffix(track)}`])
+      continue
+    }
+    append(row)
   }
   return result
 }
@@ -338,7 +423,7 @@ function qualityDecisions(prior, pending, axis) {
 function qualitySections(prior, evidence = {}, axis) {
   const sections = []
   for (const [key, [heading, columns]] of Object.entries(QUALITY_SECTIONS)) {
-    const pending = key === 'decisions' ? qualityDecisions(prior, evidence[key], axis) : evidence[key]
+    const pending = key === 'decisions' ? qualityDecisions(prior, evidence[key], axis, evidence.decisionTracking) : evidence[key]
     const existing = prior?.split(`\n## ${heading}\n`)[1]?.split(/\n## /)[0].trim()
     const append = !['coverage', 'deviations'].includes(key)
     if (!append && pending?.length === 0) {
@@ -386,6 +471,27 @@ export function renderQualityReview(change, findings, baseline, { prior, evidenc
   return { reports, summary, verdict, counts: counts(findings) }
 }
 
+/** 校验遗留问题完整复合定位键：<归档目录名>/<评审维度>-<问题编号>（拒绝短编号或越界路径）。 */
+function validateBacklogItemKey(itemKey) {
+  requireInput(typeof itemKey === 'string' && !itemKey.includes('\0') && !itemKey.includes('\\') && !itemKey.includes('..'),
+    `backlogChecks.itemKey 非法：${itemKey}`)
+  const parts = itemKey.split('/')
+  requireInput(parts.length === 2 && SAFE_ARCHIVE_DIR.test(parts[0]),
+    `backlogChecks.itemKey 必须为完整复合定位键 <归档目录名>/<评审维度>-<问题编号>（拒绝短编号）：${itemKey}`)
+  const rest = parts[1]
+  let matched = false
+  for (const [dim, prefix] of Object.entries(ROLE_PREFIX)) {
+    if (rest.startsWith(`${dim}-`)) {
+      const id = rest.slice(dim.length + 1)
+      requireInput(new RegExp(`^${prefix}-[0-9]{1,8}$`).test(id), `backlogChecks.itemKey 编号前缀与维度不匹配：${itemKey}`)
+      matched = true
+      break
+    }
+  }
+  requireInput(matched, `backlogChecks.itemKey 评审维度无效：${itemKey}`)
+  return itemKey
+}
+
 /** 验证引用 CLI 计算的条件依据与指纹，报告只渲染通过字段白名单。 */
 export function normalizeVerification(input) {
   const issues = objectArray(input.issues, 'issues').map(item => {
@@ -395,6 +501,23 @@ export function normalizeVerification(input) {
   const checks = objectArray(input.checks ?? [], 'checks').map(item => {
     requireInput(typeof item.passed === 'boolean', '验证核对项缺少布尔结果')
     return { passed: item.passed, name: checkedText(item.name, 'check.name'), evidence: checkedText(item.evidence, 'check.evidence', { optional: true }) }
+  })
+  const seenBacklogKeys = new Set()
+  const backlogChecks = objectArray(input.backlogChecks ?? [], 'backlogChecks', MAX_FINDINGS).map(item => {
+    const itemKey = validateBacklogItemKey(item.itemKey)
+    requireInput(!seenBacklogKeys.has(itemKey), `backlogChecks 包含重复定位键：${itemKey}`)
+    seenBacklogKeys.add(itemKey)
+    requireInput(typeof item.taskId === 'string' && SAFE_TASK_ID.test(item.taskId), `backlogChecks.taskId 无效：${item.taskId}`)
+    requireInput(typeof item.passed === 'boolean', `backlogChecks.passed 须为布尔值：${itemKey}`)
+    requireInput(typeof item.evidencePath === 'string' && SAFE_EVIDENCE_PATH.test(item.evidencePath) && !item.evidencePath.includes('..'),
+      `backlogChecks.evidencePath 须为相对切片路径 evidence/slice-<id>.md：${item.evidencePath}`)
+    let sliceFingerprint = ''
+    if (item.sliceFingerprint !== undefined && item.sliceFingerprint !== '') {
+      requireInput(typeof item.sliceFingerprint === 'string' && GIT_TREE_FP.test(item.sliceFingerprint),
+        `backlogChecks.sliceFingerprint 格式无效：${item.sliceFingerprint}`)
+      sliceFingerprint = item.sliceFingerprint
+    }
+    return { itemKey, taskId: item.taskId, passed: item.passed, evidencePath: item.evidencePath, sliceFingerprint }
   })
   const scorecard = objectArray(input.scorecard ?? [], 'scorecard').map(item => [
     checkedText(item.dimension, 'scorecard.dimension'), checkedText(item.result, 'scorecard.result'),
@@ -407,7 +530,7 @@ export function normalizeVerification(input) {
     mvpActual = { files: value.files, lines: value.lines }
   }
   return {
-    issues, checks, scorecard, mvpActual,
+    issues, checks, backlogChecks, scorecard, mvpActual,
     mode: checkedText(input.mode, 'mode', { optional: true }) || '全量',
     reuse: checkedText(input.specFidelityReuse, 'specFidelityReuse', { optional: true }) || '不复用（本轮独立核对）',
   }
@@ -434,9 +557,9 @@ function mvpComparison({ estimate, limits, actual }) {
   ].join('\n')
 }
 
-export function renderVerification(change, { issues, checks, conditions, fingerprint, scorecard, mode, reuse, comparison = null }) {
+export function renderVerification(change, { issues, checks, backlogChecks = [], conditions, fingerprint, scorecard, mode, reuse, comparison = null }) {
   const criticalCount = issues.filter(item => item.severity === 'CRITICAL').length
-  const verdict = criticalCount || conditions.some(item => !item.current) || checks.some(item => !item.passed) ? 'FAIL' : 'PASS'
+  const verdict = criticalCount || conditions.some(item => !item.current) || checks.some(item => !item.passed) || backlogChecks.some(item => !item.passed) ? 'FAIL' : 'PASS'
   return {
     verdict, criticalCount,
     report: report([
@@ -444,6 +567,13 @@ export function renderVerification(change, { issues, checks, conditions, fingerp
       `- Verify Mode: ${cell(mode)}\n- Spec Fidelity Reuse: ${cell(reuse)}`,
       `## Summary\n\n${table(['Dimension', 'Status'], [...scorecard, ['评审条件', conditions.every(item => item.current) ? '已闭环' : '存在未闭环条件']])}`,
       `## 核对\n\n${table(['检查项', '结果', '依据'], checks.map(item => [item.name, item.passed ? '通过' : '未通过', item.evidence]))}`,
+      ...(backlogChecks.length ? [`## 遗留问题逐项核对\n\n${table(['问题定位键', '关联任务', '结果', '切片证据', '证据指纹'], backlogChecks.map(item => [
+        `\`${item.itemKey}\``,
+        `\`${item.taskId}\``,
+        item.passed ? '通过' : '未通过',
+        `\`${item.evidencePath}\``,
+        item.sliceFingerprint ? `\`${item.sliceFingerprint}\`` : '',
+      ]))}`] : []),
       `## 评审条件\n\n${conditions.length ? table(['条件', '条件原文', '映射任务或行号', '当前处理记录', '状态'], conditions.map(item => [
         item.id, item.wording, item.location, item.handling ? `${item.handling.path} · ${item.handling.decision}` : '', item.current ? '已闭环' : '未闭环',
       ])) : '无'}`,

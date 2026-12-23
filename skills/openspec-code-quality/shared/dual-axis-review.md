@@ -123,7 +123,7 @@ Spec Fidelity 的每条 finding 在「建议修复」列开头写 `[分类 <动�
 - 「有条件通过」的每个条件必须对应 `tasks.md` 的一个勾选项，或者（只需修改规划产物时）对应该产物的 `<文件>:<行号>`，或者已记为 risk accepted、误报；来自 Major 的条件都没有时视同 Blocker（沿用 `../../openspec-technical-review/shared/gate-policy.md`），来自 Minor 的条件只询问，用户回答之前与之后都不阻断归档。
 - **条件的来源**：条件只能来自 Major，或来自只需修改规划产物的 Minor（经 `/opsx:update` 修改，不改变实现指纹）。要改代码才能修复的 Minor 不列为条件，只有这类 Minor 时结论写「通过」。例外：Standards 的 Minor 违反项目约定时可以列为条件，限两类：仓库中没有先例的新写法（`git grep` 找不到同类写法）、注释与代码不一致；列为条件时，Standards 在结论段写出该 finding ID，结论为「有条件通过」，Step 6 询问该条。这类 Minor 保持 `open`，不阻断归档，由完成清单的「没做与遗留」列出；用户决定修复时，按「修复与重跑」新增任务再做。
 - 按 `../../openspec-technical-review/shared/finding-card.md`「质量评审分组询问」只执行用户明确选择的合法动作。未决行保留原状态和原阻断，可补问。先写双轴已明确的回复，再问 Sonar。
-- 按 ID 在对应轴的原始报告写「处理记录」、更新「Finding 台账」，逐项写决定人、日期、来源、理由及依据。用户名取项目的 `git config user.name`，为空时停止留痕。「来源」按实际回复填写：单问用 `AskUserQuestion，交互会话`，整表用 `整表确认，交互会话`。旧式记录末行分别写 `> 来源：AskUserQuestion，交互会话` 或 `> 来源：整表确认，交互会话`。误报与 `risk accepted` 按 `gate-policy.md` 第 4 节写驳回人或接受人，保留台账行，状态分别改为 `false-positive` 或 `risk-accepted`。代码修复和补任务写关联任务，改措辞写拟改的规划落点，复核前保持 `open`。
+- 按 ID 在对应轴的原始报告写「处理记录」、更新「Finding 台账」，逐项写决定人、日期、来源、理由及依据。用户名取项目的 `git config user.name`，为空时停止留痕。「来源」按实际回复填写：单问用 `AskUserQuestion，交互会话`，整表用 `整表确认，交互会话`。旧式记录末行分别写 `> 来源：AskUserQuestion，交互会话` 或 `> 来源：整表确认，交互会话`。误报与 `risk accepted` 按 `gate-policy.md` 第 4 节写驳回人或接受人，保留台账行，状态分别改为 `false-positive` 或 `risk-accepted`。当用户对 `risk-accepted` 项明确约定后续处理时，通过 `opsx quality-publish` 的 `evidence.<轴>.decisionTracking` 提交结构化跟踪意图与提醒条件（仅作用于非「修复」行，保留原五列表结构与「修复」行末尾发现摘要后缀，自由文本禁止嵌入 `[opsx-track:` 哨兵前缀）；普通风险接受不提交该字段，不自动进入遗留问题清单。代码修复和补任务写关联任务，改措辞写拟改的规划落点，复核前保持 `open`。
 - 写完更新 `review/code-review-summary.md` 中开放 Blocker、Major 数和裁决，运行 `implementation-gate.mjs review`。
 - **任一轴未闭环 Blocker 未清零时不得 `/opsx:archive`**。
 ## 命令级校验

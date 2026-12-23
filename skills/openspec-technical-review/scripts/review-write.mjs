@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /** 技术评审产物的本机写入入口。只在最终复核和实际写入期间持有保护，不等待人工输入。 */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, openSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { closeSync, existsSync, openSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { readActionCategory } from './lib/render-markdown.mjs'
 import { GIT_TREE_FINGERPRINT as FINGERPRINT, readVerifyFields, SLICE_HEADING } from './verify-report-fields.mjs'
@@ -1560,6 +1560,173 @@ function validateFiles(files) {
 function writeSyncRecord(root, sync) {
   atomic(root, SYNC, '# 归档主规格同步\n\n' + `- 状态：${sync.state}\n\n` + '```json\n' + JSON.stringify(sync, null, 2) + '\n```\n')
 }
+const BACKLOG_MANIFEST_REL = join('evidence', 'attachments', 'backlog-manifest.json')
+const BACKLOG_TIMEOUT_MS = 60 * 1000
+const BACKLOG_ALL_DIMS = ['business', 'architecture', 'concurrency', 'performance', 'database', 'security', 'standards', 'spec-fidelity']
+
+/** 仅提取本次归档涉及的报告 LF 摘要、有效决定与问题标识（过滤代码围栏并按台账终态与最新记录取数，不含正文也不授予权限）。 */
+function buildBacklogManifest(root, targetArchiveDir) {
+  const reportDigests = {}
+  const items = []
+  const seenKeys = new Set()
+  for (const dim of BACKLOG_ALL_DIMS) {
+    const rel = `review/${dim}.md`
+    const body = text(root, rel)
+    if (body === null) continue
+    const normalized = body.replace(/\r\n?/g, '\n')
+    reportDigests[rel] = digestText(normalized)
+    const isQuality = dim === 'standards' || dim === 'spec-fidelity'
+    const ledgerBody = unfencedBody(section(normalized, h => h === LEDGER).body)
+    const recordBody = unfencedBody(section(normalized, h => h === '处理记录').body)
+    if (isQuality) {
+      const ledgerRiskAccepted = new Set()
+      for (const row of tableRows(ledgerBody)) {
+        const [id, , , status = ''] = row.cells
+        if (ID.test(id) && status.trim().toLowerCase() === 'risk-accepted') ledgerRiskAccepted.add(id)
+      }
+      const latestById = new Map()
+      for (const row of tableRows(recordBody)) {
+        const [id, action = '', , , reason = ''] = row.cells
+        if (ID.test(id)) latestById.set(id, { action: action.trim().toLowerCase(), reason })
+      }
+      for (const id of ledgerRiskAccepted) {
+        const latest = latestById.get(id)
+        if (!latest || latest.action !== 'risk-accepted') continue
+        if (!/\[opsx-track:v1\s+\{"track":true\b/.test(latest.reason)) continue
+        const itemKey = `${targetArchiveDir}/${dim}-${id}`
+        if (seenKeys.has(itemKey)) continue
+        seenKeys.add(itemKey)
+        items.push({ itemKey, dimension: dim, id, reviewStatus: 'risk-accepted' })
+      }
+    } else {
+      const latestById = new Map()
+      let curId = null
+      for (const line of recordBody.split('\n')) {
+        const h = /^###\s+([A-Z]+-\d+)\s*·\s*(\S+)\s*$/.exec(line.trim())
+        if (h) {
+          curId = h[1]
+          latestById.set(curId, { action: '', tracked: false })
+          continue
+        }
+        if (!curId) continue
+        const cur = latestById.get(curId)
+        const act = /^- 处理方式[：:]\s*(.*)$/.exec(line.trim())
+        if (act) cur.action = act[1].trim().toLowerCase()
+        if (/\[opsx-track:v1\s+\{"track":true\b/.test(line)) cur.tracked = true
+      }
+      for (const row of tableRows(ledgerBody)) {
+        const [id, , , status = ''] = row.cells
+        const st = status.trim().toLowerCase()
+        if (!ID.test(id)) continue
+        const latest = latestById.get(id)
+        if (latest && /撤销/.test(latest.action)) continue
+        const isDeferred = st === 'deferred' && (!latest || !latest.action || latest.action === 'deferred')
+        const isTrackedRisk = st === 'risk-accepted' && latest?.action === 'risk-accepted' && latest.tracked
+        if (!isDeferred && !isTrackedRisk) continue
+        const itemKey = `${targetArchiveDir}/${dim}-${id}`
+        if (seenKeys.has(itemKey)) continue
+        seenKeys.add(itemKey)
+        items.push({ itemKey, dimension: dim, id, reviewStatus: st })
+      }
+    }
+  }
+  const prop = text(root, 'proposal.md') || ''
+  const hasRepairSource = /^## 来源遗留问题\s*$/m.test(prop) && /^- Repair-ID[：:]\s*\S+/m.test(prop)
+  if (items.length === 0 && !hasRepairSource) return null
+  return {
+    manifestVersion: 1,
+    targetArchiveDir,
+    hasRepairSource,
+    items,
+    reports: reportDigests,
+    createdAt: new Date().toISOString(),
+  }
+}
+
+/** 逐级校验目录边界写入 evidence/attachments/backlog-manifest.json，不递归建目录，失败只返 warning 不阻断归档。 */
+function tryWriteBacklogManifest(root, targetArchiveDir) {
+  const createdDirs = []
+  let createdFile = false
+  try {
+    const manifest = buildBacklogManifest(root, targetArchiveDir)
+    if (!manifest) return { createdFile: false, createdDirs: [], warning: null }
+    const rootReal = realpathSync(root)
+    let cur = rootReal
+    for (const seg of ['evidence', 'attachments']) {
+      const next = join(cur, seg)
+      if (!existsSync(next)) {
+        mkdirSync(next, { mode: 0o755 })
+        createdDirs.push(next)
+      }
+      const st = lstatSync(next)
+      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`路径不是普通目录：${seg}`)
+      const nextReal = realpathSync(next)
+      const rel = relative(rootReal, nextReal)
+      if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error(`路径越出变更目录：${seg}`)
+      cur = nextReal
+    }
+    const targetFile = join(cur, 'backlog-manifest.json')
+    if (existsSync(targetFile)) {
+      const fst = lstatSync(targetFile)
+      if (fst.isSymbolicLink() || !fst.isFile()) throw new Error('backlog-manifest.json 不是普通文件')
+    }
+    atomic(cur, 'backlog-manifest.json', `${JSON.stringify(manifest, null, 2)}\n`)
+    createdFile = true
+    return { createdFile, createdDirs, warning: null }
+  } catch (error) {
+    cleanupManifest(root, createdFile, createdDirs)
+    return { createdFile: false, createdDirs: [], warning: `来源清单写入失败（不阻断归档）：${error.message}` }
+  }
+}
+
+function cleanupManifest(root, createdFile, createdDirs) {
+  if (createdFile) {
+    try { unlinkSync(join(root, BACKLOG_MANIFEST_REL)) } catch { /* ignore */ }
+  }
+  for (let i = createdDirs.length - 1; i >= 0; i--) {
+    try {
+      const dir = createdDirs[i]
+      if (existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir)
+    } catch { /* ignore */ }
+  }
+}
+
+/** 释放归档锁后以带超时子进程动态调用同级 openspec-backlog/scripts/backlog.mjs（禁止顶层静态 import）。 */
+function invokeBacklogRegisterAfterUnlock(archivedPath, manifestWarning) {
+  const warnings = manifestWarning ? [manifestWarning] : []
+  try {
+    const selfReal = realpathSync(fileURLToPath(import.meta.url))
+    const backlogScript = join(dirname(selfReal), '..', '..', 'openspec-backlog', 'scripts', 'backlog.mjs')
+    if (!existsSync(backlogScript)) {
+      return { skipped: true, skipReason: 'module-missing', registered: [], existing: [], failed: [], pendingChecks: [], warnings: [...warnings, '未安装 openspec-backlog 模块，已跳过自动登记'] }
+    }
+    const st = lstatSync(backlogScript)
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return { skipped: true, skipReason: 'invalid-module', registered: [], existing: [], failed: [], pendingChecks: [], warnings: [...warnings, 'openspec-backlog 脚本不是普通文件，已跳过自动登记'] }
+    }
+    // 从归档目标 <planningRoot>/openspec/changes/archive/<dir> 上推目标规划库根 planningRoot
+    const planningRoot = dirname(dirname(dirname(dirname(resolve(archivedPath)))))
+    const res = spawnSync(process.execPath, [backlogScript, 'register', '--archive', archivedPath, '--root', planningRoot, '--source-mode', 'auto', '--json'], {
+      encoding: 'utf8',
+      timeout: BACKLOG_TIMEOUT_MS,
+      maxBuffer: 16 * 1024 * 1024,
+      env: { ...process.env, OPENSPEC_TELEMETRY: '0' },
+    })
+    if (res.error) {
+      return { skipped: true, skipReason: 'exec-error', registered: [], existing: [], failed: [], pendingChecks: [], warnings: [...warnings, `归档后登记执行异常：${res.error.message}`] }
+    }
+    if (res.status !== 0) {
+      const detail = (res.stderr || res.stdout || `退出码 ${res.status}`).trim()
+      return { skipped: false, skipReason: null, registered: [], existing: [], failed: [{ itemKey: basename(archivedPath), error: detail }], pendingChecks: [], warnings: [...warnings, `归档后登记返回非零退出码：${detail}`] }
+    }
+    const parsed = JSON.parse(res.stdout)
+    if (warnings.length) parsed.warnings = [...warnings, ...(parsed.warnings || [])]
+    return parsed
+  } catch (error) {
+    return { skipped: true, skipReason: 'exec-error', registered: [], existing: [], failed: [], pendingChecks: [], warnings: [...warnings, `归档后登记执行或解析失败：${error.message}`] }
+  }
+}
+
 function archiveChange(root, request, moved) {
   const summary = text(root, SUMMARY)
   checkAdmission(root)
@@ -1591,9 +1758,16 @@ function archiveChange(root, request, moved) {
   const target = archiveTarget(root, request.target)
   const sync = validateSync(root, request.sync)
   if (sync.choice !== 'not-needed' || contents(root, SYNC) !== null) writeSyncRecord(root, sync)
-  renameSync(root, target)
+  // 严格推迟到 archiveTarget/validateSync/writeSyncRecord 全通过后紧邻 renameSync 前写入来源清单
+  const manifestState = tryWriteBacklogManifest(root, basename(target))
+  try {
+    renameSync(root, target)
+  } catch (error) {
+    cleanupManifest(root, manifestState.createdFile, manifestState.createdDirs)
+    throw error
+  }
   moved(target)
-  return { archived: target, sync: sync.state }
+  return { archived: target, sync: sync.state, _manifestWarning: manifestState.warning }
 }
 function archived(path) {
   const parent = realpathSync(dirname(path))
@@ -1690,7 +1864,7 @@ function main() {
   if (verb === 'planning-landing') return planningLanding(active(path).path, request)
   if (verb === 'sync' || verb === 'resume-sync') return syncMain(path, verb, request)
   const { path: root } = active(path)
-  return underLock(root, LOCK, moved => {
+  const result = underLock(root, LOCK, moved => {
     const current = snapshot(path)
     requireThat(current.directory.path === root, '取得保护时规划目录链接已变化')
     const verifyReplay = verb === 'verify' && request.statePatch && request.expected?.reports &&
@@ -1704,6 +1878,12 @@ function main() {
     if (verb === 'publish') return publish(root, request, replay)
     return withdraw(root, request, verb === 'recover')
   })
+  if (verb === 'archive') {
+    const { archived: archivedDir, sync, _manifestWarning } = result
+    const backlog = invokeBacklogRegisterAfterUnlock(archivedDir, _manifestWarning)
+    return { archived: archivedDir, sync, backlog }
+  }
+  return result
 }
 
 try {

@@ -1184,3 +1184,28 @@ test('受管批量登记只免纯代码修复重签，保留首签、技术条�
     for (const token of ['--batch', 'auto-verified', '首次批准', '技术条件', '补任务', 'opsx approve']) assert.ok(doc.includes(token), `${file}: ${token}`)
   }
 })
+
+test('遗留问题清单：命令、技能、进度视图、归档出口与发布契约保持一致', async () => {
+  const backlogSkill = await read('skills/openspec-backlog/SKILL.md')
+  const backlogCmd = await read('claude/commands/opsx/backlog.md')
+  assert.ok(backlogCmd.includes('openspec-backlog'))
+  for (const token of ['preview-import', 'reserve-repair', 'commit-repair', 'release-pending', 'unlock', 'backlogChecks']) {
+    assert.ok(backlogSkill.includes(token), `openspec-backlog/SKILL.md 缺少 ${token}`)
+  }
+  const pub = await read(REVIEW_RULES + '/artifact-publication.md')
+  for (const token of ['[opsx-track:', 'decisionTracking', 'backlogChecks']) assert.ok(pub.includes(token), `artifact-publication.md 缺少 ${token}`)
+  const progressSkill = await read('skills/openspec-change-progress/SKILL.md')
+  assert.ok(progressSkill.includes('backlog') && progressSkill.includes('/opsx:backlog'))
+  const archiveSkill = await read('skills/openspec-archive-change/SKILL.md')
+  assert.ok(archiveSkill.includes('openspec-backlog/scripts/backlog.mjs'))
+  const copyBack = await read('skills/openspec-archive-change/shared/worktree-copy-back.md')
+  assert.ok(copyBack.includes('.copy-tmp-') && copyBack.includes('--source-mode copy-back'))
+  const verifySkill = await read('skills/openspec-verify-change/SKILL.md')
+  assert.ok(verifySkill.includes('backlogChecks'))
+  const updateSkill = await read('skills/openspec-update-change/SKILL.md')
+  assert.ok(updateSkill.includes('/opsx:backlog') && updateSkill.includes('fixing'))
+  for (const docFile of ['README.md', 'workflow/README.md', 'workflow/OpenSpec-AI-研发流程.md', 'CONTEXT.md']) {
+    const text = await read(docFile)
+    assert.ok(text.includes('/opsx:backlog'), `${docFile} 缺少 /opsx:backlog`)
+  }
+})

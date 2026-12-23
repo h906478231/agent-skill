@@ -1363,9 +1363,21 @@ function cmdFinish(argv) {
     return EXIT.BLOCKED
   }
 
-  const archived = JSON.parse(archiveRes.stdout).archived ?? target
+  const archiveOut = JSON.parse(archiveRes.stdout)
+  const archived = archiveOut.archived ?? target
+  const backlog = archiveOut.backlog ?? null
+  if (backlog && (backlog.skipped || (backlog.failed && backlog.failed.length > 0) || (backlog.warnings && backlog.warnings.length > 0))) {
+    const notices = []
+    if (backlog.skipped && backlog.recoveryHint) notices.push(backlog.recoveryHint)
+    else if (backlog.skipped) notices.push(`遗留问题自动登记已跳过（${backlog.skipReason || '未知原因'}）`)
+    if (backlog.failed?.length) {
+      notices.push(`遗留问题登记失败 ${backlog.failed.length} 项：${backlog.failed.map(f => `${f.itemKey}（${f.error}）`).join('；')}。请修复权限或异常后运行 /opsx:backlog 恢复登记`)
+    }
+    if (backlog.warnings?.length) notices.push(`告警：${backlog.warnings.join('；')}`)
+    process.stderr.write(`[backlog] 归档已成功，但遗留问题登记有提示：${notices.join(' | ')}\n`)
+  }
   process.stdout.write(
-    JSON.stringify({ ok: true, change: changeName, archived, sync: 'not-needed', next: `/opsx:recap ${changeName}` }) + '\n'
+    JSON.stringify({ ok: true, change: changeName, archived, sync: 'not-needed', next: `/opsx:recap ${changeName}`, ...(backlog ? { backlog } : {}) }) + '\n'
   )
   return EXIT.OK
 }

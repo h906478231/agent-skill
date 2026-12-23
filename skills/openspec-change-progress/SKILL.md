@@ -40,9 +40,9 @@ node <PROGRESS> [--json] [--gate <path>]   # 在项目目录中运行
 - 不在 propose、apply、quality、verify、archive 的流程中自动运行，不属于任何卡点。
 ## 如何阅读输出
 
-默认输出 Markdown 表格，列为变更、做什么、分级、变更状态、阶段、任务、待决定、卡点、下一步。卡点只写第一条，多于一条时附「（共 N 条）」。表格下方列出各变更的告警，再在「变更状态：」下列出暂缓变更的原因与时间、状态无法核验的变更与原因（原因按普通文本显示，转义换行、控制字符与表格分隔符）；两个以上未暂缓的变更已开始实现时输出一行「提示：」；最后一行写已归档变更数与最近一个。原样显示给用户，不改写。
+默认输出 Markdown 表格，列为变更、做什么、分级、变更状态、阶段、任务、待决定、卡点、下一步。卡点只写第一条，多于一条时附「（共 N 条）」。表格下方列出各变更的告警，再在「变更状态：」下列出暂缓变更的原因与时间、状态无法核验的变更与原因（原因按普通文本显示，转义换行、控制字符与表格分隔符）；两个以上未暂缓的变更已开始实现时输出一行「提示：」；在归档统计行之前输出只读遗留问题摘要（状态数量、到期来源、遗漏登记、待核对或读取告警）；最后一行仍写已归档变更数与最近一个。原样显示给用户，不改写。
 
-`--json` 输出 `{ root, active, implementing, archived, changeStateVersion }`。`implementing` 是已开始实现的变更名（阶段为 quality、verify、archive，或阶段为 apply 并且已有勾选任务），暂缓的历史变更仍在其中。除暂缓的变更外仍有两个以上时告诉用户：同一检出同一时间只实现一个变更，规则见 `../openspec-technical-review/shared/phases.md`「同一检出只实现一个变更」。这只是提示，不改变阶段与下一步，不阻断任何命令。`changeStateVersion` 只在每次成功读取的门禁都提供状态契约时为 `1`，否则为 `null`。`active` 中每个条目的字段：
+`--json` 输出 `{ root, active, implementing, archived, changeStateVersion, backlog }`。`backlog` 由同一可信安装根下的 `openspec-backlog/scripts/backlog.mjs` 以只读带超时子进程生成，含 `status`（`ok` / `module-missing` / `error`）、`counts`、`due`、`pendingChecks`、`missing`、`businessConditions`、`warnings`，不改原五个字段与退出码，不为已归档变更运行门禁；模块缺失、来源不可信或单文件损坏只记录在 `backlog.warnings` 中，绝不谎报零遗漏。`implementing` 是已开始实现的变更名（阶段为 quality、verify、archive，或阶段为 apply 并且已有勾选任务），暂缓的历史变更仍在其中。除暂缓的变更外仍有两个以上时告诉用户：同一检出同一时间只实现一个变更，规则见 `../openspec-technical-review/shared/phases.md`「同一检出只实现一个变更」。这只是提示，不改变阶段与下一步，不阻断任何命令。`changeStateVersion` 只在每次成功读取的门禁都提供状态契约时为 `1`，否则为 `null`。`active` 中每个条目的字段：
 
 | 字段 | 读法 |
 |---|---|
@@ -62,7 +62,7 @@ node <PROGRESS> [--json] [--gate <path>]   # 在项目目录中运行
 
 - `archived` 只有 `name` 与 `date`（目录名不是 `YYYY-MM-DD-<名称>` 时 `date` 为 `null`）。已归档变更不运行门禁：归档后的提交会让切片证据过期，在已归档变更上运行门禁只会得到假阻断项。
 - `next` 是建议，不是指令。签字、变更终点、risk accepted 等只能由用户决定的动作，下一步只写「人工……」，agent 不代做。
-- 已归档变更交付了什么，看完成清单（skill `openspec-change-recap`，`/opsx:recap`），本视图不汇总。
+- 已归档变更交付了什么，看完成清单（skill `openspec-change-recap`，`/opsx:recap`），本视图不汇总；归档后明确后续处理的遗留问题处理与恢复见 `/opsx:backlog`。
 ## 不负责
 
 - HTML 页面、常驻服务、自动刷新、团队共享、推送云舟。

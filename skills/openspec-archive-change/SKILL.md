@@ -80,7 +80,7 @@ Archive a completed change in the experimental workflow.
 
 6. **Display summary**
 
-   移动成功并释放保护后，仅在 `sync.choice` 为 `"sync"` 时调用 `review-write.mjs resume-sync`。已归档的同步续办按 `../openspec-technical-review/shared/phase6-verification.md` 直接续办，只同步，不重复移动、不做归档后外部步骤。
+   移动成功并释放保护后，`review-write.mjs archive` 会以带超时子进程动态调用同级 `openspec-backlog/scripts/backlog.mjs` 登记本次归档的明确遗留决定并核对承接修复结果（不阻断归档，工作树且归档被忽略时跳过写入临时工作树并延后到第 9 步主检出登记）。仅在 `sync.choice` 为 `"sync"` 时调用 `review-write.mjs resume-sync`。已归档的同步续办按 `../openspec-technical-review/shared/phase6-verification.md` 直接续办，只同步，不重复移动、不触发自动登记、不做归档后外部步骤。
 
    Show archive completion summary including:
    - Change name

@@ -356,7 +356,7 @@ test('两个变更已开始实现时，表格在已归档行之前输出提示�
   change(p, 'alpha', { tier: 'L0', tasks: [true, false] })
   change(p, 'beta', { tier: 'L0', tasks: [true, false] })
   const json = viewOf(p)
-  assert.deepEqual(Object.keys(json).sort(), ['active', 'archived', 'changeStateVersion', 'implementing', 'root'])
+  assert.deepEqual(Object.keys(json).sort(), ['active', 'archived', 'backlog', 'changeStateVersion', 'implementing', 'root'])
   assert.deepEqual([...json.implementing].sort(), ['alpha', 'beta'])
   const result = p.run()
   assert.equal(result.code, 0, result.err)
@@ -797,4 +797,70 @@ test('变更暂缓：项目根不是检出根时条目状态未知，下一步�
   assert.match(item.changeState.error, /不属于选定项目/)
   assert.equal(item.changeDirectory, null)
   assert.match(item.next, /修复变更状态/)
+})
+
+// ---------------------------------------------------------------------------
+// add-archived-finding-backlog Slice 03：只读遗留问题摘要、可信根隔离、故障降级与无写盘
+// ---------------------------------------------------------------------------
+
+test('遗留问题清单：无活跃变更、损坏记录、超限/非常规文件、.copy-tmp-* 与模块缺失均不阻塞进度且末行仍为归档统计', t => {
+  const p = project()
+  t.after(p.cleanup)
+  // 无活跃变更 + 一条有效记录 + 一条损坏记录 + 一条超限文件 + .copy-tmp-* 临时目录 + 孤立 .tmp. 文件
+  p.write('openspec/changes/archive/2026-12-22-demo-src/proposal.md', '## Why\n\n已归档。\n')
+  p.write('openspec/changes/archive/.copy-tmp-1234/proposal.md', '## Why\n\n临时复制目录。\n')
+  const validRec = {
+    schemaVersion: 1,
+    source: {
+      change: 'demo-src', archiveDir: '2026-12-22-demo-src', archiveDate: '2026-12-22',
+      dimension: 'standards', id: 'STD-01', decisionId: 'quality:standards:STD-01:1',
+      reviewStatus: 'risk-accepted', relPath: 'openspec/changes/archive/2026-12-22-demo-src/review/standards.md',
+      line: 10, fileDigest: 'a'.repeat(64), digest: 'b'.repeat(64),
+    },
+    problem: { severity: 'Major', feature: 'f', location: 'a.mjs:1', modules: 'm', summary: '需延期跟踪项', trigger: 't', impact: 'i', recommendation: 'r' },
+    decision: { actor: 'tigger', date: '2026-12-22', source: '会话', reason: '后续处理', destination: '未建' },
+    reminder: { type: 'date', date: '2020-01-01', raw: '2020-01-01' },
+    status: 'pending',
+    repair: { pending: null, active: null, history: [] },
+    revision: 1,
+    history: [{ revision: 1, action: 'import', fromStatus: null, toStatus: 'pending', actor: 'tigger', at: '2026-12-22T00:00:00Z', basis: '导入', requestId: 'r1', payloadHash: 'c'.repeat(64) }],
+  }
+  p.write('openspec/backlog/2026-12-22-demo-src/standards-STD-01.json', JSON.stringify(validRec, null, 2))
+  p.write('openspec/backlog/2026-12-22-demo-src/standards-STD-02.json', '{broken json')
+  p.write('openspec/backlog/2026-12-22-demo-src/.standards-STD-01.json.tmp.999', '{not scanned')
+  p.write('openspec/backlog/2026-12-22-demo-src/standards-STD-03.json', 'x'.repeat(2 * 1024 * 1024 + 64))
+
+  const before = snapshot(join(p.repo, 'openspec'))
+  const json = viewOf(p)
+  assert.equal(json.backlog.status, 'ok')
+  assert.equal(json.backlog.counts.pending, 1)
+  assert.equal(json.backlog.due.length, 1)
+  assert.equal(json.backlog.due[0].itemKey, '2026-12-22-demo-src/standards-STD-01')
+  assert.ok(json.backlog.warnings.length >= 2, JSON.stringify(json.backlog.warnings))
+  // 原 archived 仅包含真实归档（不含 .copy-tmp-* 或只保留 name/date）
+  assert.ok(json.archived.some(a => a.name === 'demo-src' && a.date === '2026-12-22'))
+  // 只读不写盘
+  assert.deepEqual(snapshot(join(p.repo, 'openspec')), before)
+
+  const table = p.run()
+  assert.equal(table.code, 0, table.err)
+  const lines = table.out.trimEnd().split('\n')
+  assert.ok(table.out.includes('遗留问题：'), table.out)
+  assert.ok(table.out.includes('到期提醒（1 项）'), table.out)
+  assert.ok(table.out.includes('清单告警'), table.out)
+  assert.ok(lines[lines.length - 1].startsWith('已归档 '), table.out)
+
+  // 未安装 openspec-backlog 模块且项目检出内放置未核验同名脚本时，绝不执行项目检出内脚本，返回 module-missing 且退出码 0
+  const marker = join(p.repo, 'untrusted-ran.txt')
+  p.write('openspec-backlog/scripts/backlog.mjs', `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(marker)}, 'bad')\n`)
+  const onlyGateRoot = realpathSync(mkdtempSync(join(tmpdir(), 'progress-nogate-backlog-')))
+  t.after(() => rmSync(onlyGateRoot, { recursive: true, force: true }))
+  const copiedGate = join(onlyGateRoot, GATE_RELATIVE)
+  cpSync(dirname(dirname(gate)), dirname(dirname(copiedGate)), { recursive: true })
+  p.configure({ trustedSkillRoots: [repoSkills, p.trusted, onlyGateRoot] })
+  const missingMod = p.run(['--json', '--gate', copiedGate])
+  assert.equal(missingMod.code, 0, missingMod.err)
+  assert.equal(missingMod.json().backlog.status, 'module-missing')
+  assert.equal(missingMod.json().backlog.counts, null)
+  assert.equal(existsSync(marker), false, '严禁执行项目检出内的未核验 backlog.mjs')
 })

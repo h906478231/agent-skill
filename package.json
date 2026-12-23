@@ -29,7 +29,8 @@
     "opsx": "./skills/openspec-technical-review/scripts/opsx.mjs"
   },
   "scripts": {
-    "test": "node scripts/run-tests.mjs verify test:handoff test:migration test:hook test:review-workflow test:gate test:opsx test:ste test:change-model test:video test:recap test:progress test:consistency test:upstream test:runner test:workflow",
+    "test": "node scripts/run-tests.mjs verify test:handoff test:migration test:hook test:review-workflow test:gate test:opsx test:ste test:change-model test:video test:recap test:progress test:backlog test:consistency test:upstream test:runner test:workflow",
+    "test:backlog": "node --test scripts/test-backlog.mjs",
     "test:workflow": "node --test scripts/test-workflow-rules.mjs scripts/test-workflow-orders.mjs scripts/test-workflow-eval.mjs",
     "workflow:eval": "node scripts/workflow-eval.mjs",
     "test:opsx": "node --test scripts/test-opsx-cli.mjs",
