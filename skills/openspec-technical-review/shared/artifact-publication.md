@@ -1,6 +1,6 @@
 # OpenSpec 产物发布
 
-在实现仓运行 `opsx`，或调用 `node skills/openspec-technical-review/scripts/opsx.mjs`。三条发布命令从 stdin 接收 UTF-8 JSON，最多 512 KiB。每次发布最多 100 条 finding。CLI 计算摘要、数量、裁决和指纹。报告保留 Markdown，受管变更的状态只保存索引与结构化元数据。
+在实现仓运行 `opsx`，或调用 `node <SKILL_DIR>/scripts/opsx.mjs`（`<SKILL_DIR>` 为本次已确认的技术评审 Skill 安装目录，缺件时报告相对路径并停止，不借用其他版本）。三条发布命令从 stdin 接收 UTF-8 JSON，最多 512 KiB。每次发布最多 100 条 finding。CLI 计算摘要、数量、裁决和指纹。报告保留 Markdown，受管变更的状态只保存索引与结构化元数据。
 ## 技术评审
 
 分发前固定 `review-write.mjs snapshot <changeRoot>` 的完整输出和 `review-write.mjs publication-context <changeRoot>` 的 `baselineSequence`。两者随原始规划文本一起分发。原样传给 `opsx review-publish <change>`，快照过期时按新输入重新评审。

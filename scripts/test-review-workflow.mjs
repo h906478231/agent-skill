@@ -28,24 +28,32 @@ const preReview = selection()
 const approvedBusiness = { role: 'business', verdict: '通过', blockers: [], findings: [],
   businessCoverage: [{ rule: '退券', scenario: '退款/退券', basis: '确认记录', conclusion: '相符' }] }
 
+const DEFAULT_SKILL_DIR = '/installed/v1/openspec-technical-review'
+
 /** 运行一次 workflow，返回结果、重跑的维度标签与汇总 prompt。 */
-async function run(args, { reviewResult, capture, coverage, objectConstructor = Object } = {}) {
+async function run(args, { reviewResult, capture, coverage, objectConstructor = Object, rawArgs = false } = {}) {
+  const effectiveArgs = rawArgs || !args || Object.prototype.hasOwnProperty.call(args, 'skillDir')
+    ? args
+    : { skillDir: DEFAULT_SKILL_DIR, ...args }
   const labels = []
   const reviewPrompts = []
   const prompts = {}
-  const baseline = { assumptionsValid: true, proposal: '固定方案正文', design: '固定设计正文', originalHashes: { 'proposal.md': 'a'.repeat(64), 'design.md': 'b'.repeat(64), 'tasks.md': 'c'.repeat(64) }, tasksHash: 'd'.repeat(64), registrationBase: 4 }
+  const schemas = {}
+  const baseline = { priorReview: false, assumptionsValid: true, proposal: '固定方案正文', design: '固定设计正文', originalHashes: { 'proposal.md': 'a'.repeat(64), 'design.md': 'b'.repeat(64), 'tasks.md': 'c'.repeat(64) }, tasksHash: 'd'.repeat(64), registrationBase: 4 }
   let summaryPrompt = ''
-  const agent = async (prompt, { label }) => {
+  const agent = async (prompt, { label, schema }) => {
     labels.push(label)
     prompts[label] = prompt
+    schemas[label] = schema
     if (label === 'capture-input') {
+      if (capture && Object.prototype.hasOwnProperty.call(capture, 'raw')) return capture.raw
       const originalHashes = { ...baseline.originalHashes, 'specs/demo/spec.md': 'f'.repeat(64) }
       return { ...baseline, originalHashes, planningTexts: { 'tasks.md': '固定任务', 'specs/demo/spec.md': '固定退券规格' },
-        previous: args.preReview?.previous, factsValid: true, coverageRequired: args.preReview.business ? ['退款/退券'] : [], reusable: args.roles ? args.preReview.roles : [],
-        writeSnapshot: JSON.stringify({ previous: args.preReview?.previous, planning: originalHashes, taskContent: baseline.tasksHash,
-          reports: Object.fromEntries((capture?.reviewedRoles ?? args.preReview.roles).map(key => [`review/${key}.md`, '1'.repeat(64)])) }), ...capture }
+        previous: effectiveArgs.preReview?.previous, factsValid: true, coverageRequired: effectiveArgs.preReview.business ? ['退款/退券'] : [], reusable: effectiveArgs.roles ? effectiveArgs.preReview.roles : [],
+        writeSnapshot: JSON.stringify({ previous: effectiveArgs.preReview?.previous, planning: originalHashes, taskContent: baseline.tasksHash,
+          reports: Object.fromEntries((capture?.reviewedRoles ?? effectiveArgs.preReview.roles).map(key => [`review/${key}.md`, '1'.repeat(64)])) }), ...capture }
     }
-    if (label === 'check-coverage') return coverage ?? { status: 'covered', roles: args.roles ?? [], locations: ['design.md:10-11'] }
+    if (label === 'check-coverage') return coverage ?? { status: 'covered', roles: effectiveArgs.roles ?? [], locations: ['design.md:10-11'] }
     if (label.startsWith('review:')) reviewPrompts.push(prompt)
     if (label === 'summarize') {
       summaryPrompt = prompt
@@ -55,13 +63,163 @@ async function run(args, { reviewResult, capture, coverage, objectConstructor = 
   }
   const parallel = fns => Promise.all(fns.map(fn => fn()))
   const workflow = new Workflow('args', 'agent', 'parallel', 'phase', 'log', 'Object', body)
-  const result = await workflow(args, agent, parallel, () => {}, () => {}, objectConstructor)
-  return { result, reviewed: labels.filter(l => l.startsWith('review:')).map(l => l.slice(7)), summaryPrompt, labels, reviewPrompts, prompts }
+  const result = await workflow(effectiveArgs, agent, parallel, () => {}, () => {}, objectConstructor)
+  return { result, reviewed: labels.filter(l => l.startsWith('review:')).map(l => l.slice(7)), summaryPrompt, labels, reviewPrompts, prompts, schemas }
 }
 
 test('缺 change 直接报错，不回落到演示变更', async () => {
   await assert.rejects(run(undefined), /缺少必填参数 change/)
   await assert.rejects(run({ level: 'L2' }), /缺少必填参数 change/)
+})
+
+test('缺 skillDir、空白或非字符串在首次 agent 调用前直接报错', async () => {
+  for (const args of [
+    { change: 'demo', preReview },
+    { change: 'demo', preReview, skillDir: '' },
+    { change: 'demo', preReview, skillDir: '   ' },
+    { change: 'demo', preReview, skillDir: null },
+    { change: 'demo', preReview, skillDir: 123 },
+    { change: 'demo', preReview, skillDir: ['/installed/v1'] },
+  ]) {
+    let called = 0
+    const workflow = new Workflow('args', 'agent', 'parallel', 'phase', 'log', 'Object', body)
+    await assert.rejects(
+      workflow(args, async () => { called++; return {} }, fns => Promise.all(fns.map(fn => fn())), () => {}, () => {}, Object),
+      /skillDir/,
+    )
+    assert.equal(called, 0, `非法 skillDir 不得调用 agent：${JSON.stringify(args.skillDir)}`)
+  }
+})
+
+test('双版本隔离：全链路只出现选定版本，无探测回退、无裸脚本与裸跨 Skill 文件名', async () => {
+  const v1 = '/installed/v1/openspec-technical-review'
+  const v2 = '/installed/v2/openspec-technical-review'
+  const barePattern = /(?<![/\w.-])(?:implementation-gate\.mjs|review-write\.mjs|opsx\.mjs|operating-assumptions\.md|finding-format\.md|gate-policy\.md|artifact-publication\.md|closed-loop-verification\.md|finding-card\.md)\b/
+  for (const [chosen, other] of [[v1, v2], [v2, v1]]) {
+    for (const managed of [true, false]) {
+      const args = {
+        change: 'demo',
+        skillDir: chosen,
+        preReview: selection(['database', 'security'], false, 'L2'),
+        roles: ['security'],
+        changedLocations: {
+          locations: ['design.md:10-11'],
+          originalHashes: { 'proposal.md': 'a'.repeat(64), 'design.md': 'b'.repeat(64), 'tasks.md': 'c'.repeat(64), 'specs/demo/spec.md': 'f'.repeat(64) },
+        },
+      }
+      const out = await run(args, { capture: { managed, priorReview: true } })
+      assert.deepEqual(out.labels, ['capture-input', 'check-coverage', 'review:security', 'summarize'])
+      for (const [label, prompt] of Object.entries(out.prompts)) {
+        assert.ok(prompt.includes(chosen), `${label}（managed=${managed}）缺少选定目录 ${chosen}`)
+        assert.ok(!prompt.includes(other), `${label}（managed=${managed}）泄露另一版本 ${other}`)
+        assert.doesNotMatch(prompt, /~\/\.claude\/skills|Glob 搜|\*\*\/openspec-technical-review/, `${label} 不得含跨版本探测`)
+        assert.doesNotMatch(prompt, barePattern, `${label}（managed=${managed}）存在未绑定目录的裸文件名：\n${prompt.match(barePattern)?.[0]}`)
+      }
+      assert.ok(out.prompts['capture-input'].includes(`node ${chosen}/scripts/implementation-gate.mjs pre-review openspec/changes/demo`))
+      assert.ok(out.prompts['capture-input'].includes(`${chosen}/../openspec-explore/shared/operating-assumptions.md`))
+      if (!managed) {
+        assert.ok(out.summaryPrompt.includes(`${chosen}/../openspec-explore/shared/operating-assumptions.md`))
+      }
+    }
+  }
+})
+
+test('按需缺件短路拦截：missingAssets 优先于基线与运行假设校验，无关等级与未选专项不误阻断', async () => {
+  const chosen = '/installed/v1/openspec-technical-review'
+  // 场景 A：仅返回 { missingAssets }，不含快照与哈希；schema 允许且优先抛错，不分发任何角色。
+  const shortCircuitLabels = []
+  const workflow = new Workflow('args', 'agent', 'parallel', 'phase', 'log', 'Object', body)
+  let capturedSchema = null
+  await assert.rejects(
+    workflow(
+      { change: 'demo', skillDir: chosen, preReview: selection(['security'], false, 'L2') },
+      async (_prompt, { label, schema }) => {
+        shortCircuitLabels.push(label)
+        if (label === 'capture-input') {
+          capturedSchema = schema
+          return { missingAssets: ['scripts/review-write.mjs', 'scripts/implementation-gate.mjs'] }
+        }
+        throw new Error(`不应调用 ${label}`)
+      },
+      fns => Promise.all(fns.map(fn => fn())),
+      () => {},
+      () => {},
+      Object,
+    ),
+    err => {
+      assert.match(err.message, /scripts\/review-write\.mjs/)
+      assert.match(err.message, /scripts\/implementation-gate\.mjs/)
+      assert.doesNotMatch(err.message, /无法固定评审输入|运行假设缺失/)
+      return true
+    },
+  )
+  assert.deepEqual(shortCircuitLabels, ['capture-input'])
+  assert.ok(capturedSchema?.properties?.missingAssets, 'capture-input schema 缺少 missingAssets 字段')
+  assert.ok(!capturedSchema?.required?.includes('writeSnapshot'), '缺件短路时 schema 不得强制要求 writeSnapshot')
+  assert.ok(!capturedSchema?.required?.includes('tasksHash'), '缺件短路时 schema 不得强制要求 tasksHash')
+
+  // 场景 B：L2/L3 缺 operating-assumptions.md 且 assumptionsValid: false，优先报缺件而非运行假设缺失。
+  await assert.rejects(
+    run(
+      { change: 'demo', skillDir: chosen, preReview: selection(['security'], false, 'L2') },
+      { capture: { missingAssets: ['../openspec-explore/shared/operating-assumptions.md'], assumptionsValid: false } },
+    ),
+    err => {
+      assert.match(err.message, /\.\.\/openspec-explore\/shared\/operating-assumptions\.md/)
+      assert.doesNotMatch(err.message, /运行假设缺失/)
+      return true
+    },
+  )
+
+  // 场景 C：L1 首轮仅选 security，必读清单不含 operating-assumptions.md，也不含未选专项角色文件，正常放行。
+  const l1 = await run({ change: 'demo', skillDir: chosen, preReview: selection(['security'], false, 'L1') })
+  assert.deepEqual(l1.reviewed, ['security'])
+  const l1Capture = l1.prompts['capture-input']
+  assert.ok(l1Capture.includes('roles/security.md'))
+  assert.ok(!l1Capture.includes('roles/performance.md'))
+  assert.ok(!l1Capture.includes('roles/database.md'))
+  assert.ok(!l1Capture.includes('operating-assumptions.md'))
+})
+
+test('基线完整性校验：无 missingAssets 时省略或非布尔 priorReview 直接抛错，不跳过重跑范围核对', async () => {
+  const chosen = '/installed/v1/openspec-technical-review'
+  const validRawBase = {
+    assumptionsValid: true,
+    proposal: '固定方案正文',
+    design: '固定设计正文',
+    originalHashes: { 'proposal.md': 'a'.repeat(64), 'design.md': 'b'.repeat(64), 'tasks.md': 'c'.repeat(64), 'specs/demo/spec.md': 'f'.repeat(64) },
+    planningTexts: { 'tasks.md': '固定任务', 'specs/demo/spec.md': '固定退券规格' },
+    tasksHash: 'd'.repeat(64),
+    registrationBase: 4,
+    previous: preReview.previous,
+    factsValid: true,
+    coverageRequired: [],
+    reusable: [],
+    writeSnapshot: JSON.stringify({
+      previous: preReview.previous,
+      planning: { 'proposal.md': 'a'.repeat(64), 'design.md': 'b'.repeat(64), 'tasks.md': 'c'.repeat(64), 'specs/demo/spec.md': 'f'.repeat(64) },
+      taskContent: 'd'.repeat(64),
+      reports: { 'review/security.md': '1'.repeat(64) },
+    }),
+  }
+  // 完全省略 priorReview 键时直接抛错停止，不得进入 check-coverage 或分发角色。
+  await assert.rejects(
+    run(
+      { change: 'demo', skillDir: chosen, preReview: selection(['security'], false, 'L2') },
+      { capture: { raw: validRawBase } },
+    ),
+    /无法固定评审输入和登记基线/,
+  )
+  for (const invalidPriorReview of [undefined, null, 'true', 1]) {
+    await assert.rejects(
+      run(
+        { change: 'demo', skillDir: chosen, preReview: selection(['security'], false, 'L2') },
+        { capture: { priorReview: invalidPriorReview } },
+      ),
+      /无法固定评审输入和登记基线/,
+      `非法 priorReview 应抛错：${JSON.stringify(invalidPriorReview)}`,
+    )
+  }
 })
 
 test('旧参数、空集合、未知或重复角色、未选理由和信号冲突在分发前拒绝', async () => {

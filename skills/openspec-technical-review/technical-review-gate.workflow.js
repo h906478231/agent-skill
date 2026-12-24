@@ -16,20 +16,15 @@ if (!args || !args.change) {
 const change = args.change
 const base = `openspec/changes/${change}`
 
-// skills 根目录随 agent 而不同（~/.claude/skills、~/.codex/skills、~/.config/opencode/skills、
-// ~/.cursor/skills、~/.gemini/skills、项目级 .claude/skills、直接使用本仓时的 ./skills），
-// 脚本环境没有文件系统 API，无法自己探测 —— 因此要么由调用方传入 skillDir，要么让子 agent 自行定位。
-// 任何情况下都不写死单一绝对路径。
-const skillDir = (args && args.skillDir) || null
-const SD = skillDir || '<SKILL_DIR>'
-const locateHint = skillDir
-  ? `本 skill 的安装目录（下称 SKILL_DIR）为：${skillDir}`
-  : [
-      `先定位本 skill 的安装目录（下称 SKILL_DIR）：依次探测 $CLAUDE_PROJECT_DIR/.claude/skills、~/.claude/skills、`,
-      `~/.codex/skills、~/.config/opencode/skills、~/.cursor/skills、~/.gemini/skills、./skills，`,
-      `取第一个存在 openspec-technical-review/SKILL.md 的目录；都不命中则用 Glob 搜 **/openspec-technical-review/SKILL.md。`,
-      `项目级优先于全局。下文所有 <SKILL_DIR> 均替换为该路径。`,
-    ].join('')
+// 脚本环境没有文件系统 API，无法自行核实安装来源 —— 因此 skillDir 为必填非空字符串
+//（兼容调用方明确传入的项目内源码开发副本路径）；缺失、非字符串或空白时在首次 agent() 调用前直接抛错。
+if (typeof args.skillDir !== 'string' || !args.skillDir.trim()) {
+  throw new Error('缺少必填参数 skillDir：请由主调用方传入已核实的 openspec-technical-review 安装目录（兼容项目明确选择的源码开发副本）')
+}
+const rawSkillDir = args.skillDir.trim()
+const skillDir = rawSkillDir.replace(/\/+$/, '') || rawSkillDir
+const SD = skillDir
+const locateHint = `本 skill 的安装目录（下称 SKILL_DIR）为：${SD}。所有同包规则、脚本与跨 skill 必读文件一律以此目录为基准定位；任一必读文件缺失时立即停止并报告缺失的相对路径，严禁搜索或借用其他安装版本，不得发布通过结论。`
 
 // 每个专项评审角色：读取同版提案、设计、规格，返回结构化结果。
 // 角色提示词固化在 <SKILL_DIR>/roles/<key>.md，子 agent 需先读取该文件作为自身评审准则。
@@ -117,19 +112,32 @@ phase('Review')
 const keys = rs => rs.map(r => r.key).join(', ')
 // 角色与汇总共用同一份评审输入；文件读取交给子 agent，workflow 本身不访问文件系统。
 const assumptionsRequired = level === 'L2' || level === 'L3'
+const closedLoopNeeded = Boolean(requested.length || args.changedLocations !== undefined || args.frozen)
+const requiredAssets = [
+  'shared/finding-format.md',
+  'shared/gate-policy.md',
+  'shared/artifact-publication.md',
+  'scripts/implementation-gate.mjs',
+  'scripts/review-write.mjs',
+  'scripts/opsx.mjs',
+  ...scope.map(r => `roles/${r.key}.md`),
+  ...(assumptionsRequired ? ['../openspec-explore/shared/operating-assumptions.md'] : []),
+  ...(closedLoopNeeded ? ['shared/closed-loop-verification.md'] : []),
+]
 const baseline = await agent(
   [
     locateHint,
+    `第一步（前置缺件核对）：先核对 ${SD} 下本次必读相对路径是否全部存在：${JSON.stringify(requiredAssets)}；若检测到重跑（已有任一纳入维度报告或汇总）或 design.md 含「## 评审意见闭环记录」，一并核对 ${SD}/shared/closed-loop-verification.md（未选专项与当前等级不需要的文件不列入）。发现任何缺件时立即短路，跳过依赖缺失脚本或规则的步骤，严禁借用其他安装版本，仅返回 { "missingAssets": [<缺失相对路径>] }。`,
     assumptionsRequired ? `用固定 design 正文按 ${SD}/../openspec-explore/shared/operating-assumptions.md 核对运行假设；缺失或不符时返回 assumptionsValid: false，不分发给评审角色。` : '本等级不要求检查运行假设；assumptionsValid 返回 true。',
     `按 ${SD}/shared/gate-policy.md 第 5 节，在分发前固定 ${base} 的规划内容与文件集合。`,
     `行文输入须与脚本快照中的原始摘要、任务内容摘要一致。通过 node ${SD}/scripts/review-write.mjs publication-context ${base} 读取 baselineSequence 作为 registrationBase。存在 .opsx/state.json 或受管标记即为受管，状态缺失时停止。`,
-    `调用 implementation-gate.mjs pre-review ${base}，核对判定与 ${JSON.stringify(decision)} 中的等级、方案、角色、信号和未选理由一致。返回实际 previous；检查事实摘录、版本与全部直接调用方，缺失或矛盾、重要规则未选业务、判定不符时 factsValid=false。独立列出所有重要规则对应的能力/场景名 coverageRequired；返回 priorPending 和已核对可沿用角色 reusable。冻结时核实业务阻断处理记录后才返回 businessResolved=true。`,
+    `调用 node ${SD}/scripts/implementation-gate.mjs pre-review ${base}，核对判定与 ${JSON.stringify(decision)} 中的等级、方案、角色、信号和未选理由一致。返回实际 previous；检查事实摘录、版本与全部直接调用方，缺失或矛盾、重要规则未选业务、判定不符时 factsValid=false。独立列出所有重要规则对应的能力/场景名 coverageRequired；返回 priorPending 和已核对可沿用角色 reusable。冻结时核实业务阻断处理记录后才返回 businessResolved=true。`,
     `只读，返回 proposal、design 的全文、planningTexts（tasks.md 及所有 specs 文件的原文）、originalHashes（相对路径到哈希）、tasksHash、registrationBase、priorReview（是否已有任一纳入维度的报告或汇总）。分发前运行 node ${SD}/scripts/review-write.mjs snapshot ${base}，将完整 JSON 输出作为字符串放入 writeSnapshot，并核对与固定规划一致。无法读取或验证时不要编造值。`,
   ].join('\n'),
   { label: 'capture-input', phase: 'Review', schema: {
     type: 'object', additionalProperties: false,
-    required: ['previous', 'factsValid', 'coverageRequired', 'proposal', 'design', 'planningTexts', 'originalHashes', 'tasksHash', 'registrationBase', 'priorReview', 'writeSnapshot', 'assumptionsValid'],
     properties: {
+      missingAssets: { type: 'array', items: { type: 'string', minLength: 1 } },
       proposal: { type: 'string', minLength: 1 },
       design: { type: 'string', minLength: 1 },
       planningTexts: { type: 'object', additionalProperties: { type: 'string' } },
@@ -145,15 +153,24 @@ const baseline = await agent(
     },
   } }
 )
+const missingAssets = Array.isArray(baseline?.missingAssets)
+  ? baseline.missingAssets.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean)
+  : []
+if (missingAssets.length) {
+  throw new Error(`选定安装目录（${SD}）缺少本次评审必需文件，停止分发，不借用其他安装版本：${missingAssets.join(', ')}`)
+}
 const isHash = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value)
 if (!baseline?.proposal?.trim() || !baseline?.design?.trim() || !isHash(baseline.tasksHash) ||
+    typeof baseline.writeSnapshot !== 'string' || !baseline.writeSnapshot.trim() ||
+    !baseline.planningTexts || typeof baseline.planningTexts !== 'object' ||
+    typeof baseline.priorReview !== 'boolean' ||
     !Number.isSafeInteger(baseline.registrationBase) || baseline.registrationBase < 0 ||
     !['proposal.md', 'design.md', 'tasks.md'].every(path => isHash(baseline.originalHashes?.[path])) ||
     !Object.values(baseline.originalHashes).every(isHash)) {
   throw new Error('无法固定评审输入和登记基线，停止评审，不发布可签字裁决')
 }
 if (assumptionsRequired && baseline.assumptionsValid !== true) throw new Error('运行假设缺失或不符合要求，停止分发；先用 /opsx:update 补写')
-const { proposal, design, planningTexts, priorReview, writeSnapshot, managed, assumptionsValid: _assumptionsValid, ...inputVersion } = baseline
+const { proposal, design, planningTexts, priorReview, writeSnapshot, managed, assumptionsValid: _assumptionsValid, missingAssets: _missingAssets, ...inputVersion } = baseline
 const { originalHashes } = inputVersion
 const rangeRule = `${SD}/shared/closed-loop-verification.md「重走时的评审范围」`
 
@@ -245,15 +262,15 @@ const review = async r => {
       ``,
       locateHint,
       ``,
-      `第一步：读取以下三个文件，作为本次评审的准则；只读本维度上一轮 ${base}/review/${r.key}.md（存在时），不读其他维度或汇总：`,
+      `第一步：读取以下文件作为本次评审的准则（任一必读文件缺失时立即停止并报告缺失相对路径，严禁借用其他安装版本，不得发布通过结论）；只读本维度上一轮 ${base}/review/${r.key}.md（存在时），不读其他维度或汇总：`,
       `  · ${SD}/roles/${r.key}.md —— 你的角色定位、审查清单、本维度闭环判据；`,
       `  · ${SD}/shared/finding-format.md —— finding 10 个字段、五条硬规则、维度结论取值；`,
-      `  · ${SD}/shared/closed-loop-verification.md —— 上轮闭环验证规则。`,
+      `  · ${SD}/shared/closed-loop-verification.md —— 上轮闭环验证规则（仅重跑或 design.md 含「## 评审意见闭环记录」时必读）。`,
       `第二步：只使用下面传入的 proposal.md、design.md 和增量规格正文；不重新读取磁盘上的方案。先读取「运行假设」区块（如有），用其威胁模型与规模上限判断触发场景。`,
       JSON.stringify({ 'proposal.md': proposal, 'design.md': design, ...specs }),
       `第三步（上轮闭环验证）：按 ${rangeRule} 先处理上轮闭环。仅当 design.md 末尾存在「## 评审意见闭环记录」区块时执行，完全按 ${SD}/shared/closed-loop-verification.md 的规则处理其中「维度」属于你（${r.title}）的每一行，并结合角色文件里的「本维度闭环判据」判定。你是全新上下文，没有上轮记忆 —— 不做这一步就会重复报同一问题或漏掉验证。`,
       `第四步：按 ${rangeRule}。${range} 不读取该范围以外的登记结论，不读取 review-summary.md 或其他维度的报告。`,
-      `围绕 ${r.focus} 逐项审查。每条 finding 含 id/severity(Blocker|Major|Minor)/location/plainLanguage/trigger/impact/fix，字段含义与硬规则以 ${SD}/shared/finding-format.md 为准。触发方式代码按硬规则 4；Blocker 与 Major 的 impact 以目标关系前缀 [目标 N]、[原有] 或 [不命中] 开头，判据见 finding-format.md 硬规则 5，写不出 N 时不得写 [目标 N]。缺码或错码的 Blocker、Major 连同 ID、触发场景、位置和后果先放入 pendingTriggers，不先写入「建议」或「假设外观察」，也不凭格式降级。新问题用新 ID，避免与闭环记录中的历史 ID 冲突。`,
+      `围绕 ${r.focus} 逐项审查。每条 finding 含 id/severity(Blocker|Major|Minor)/location/plainLanguage/trigger/impact/fix，字段含义与硬规则以 ${SD}/shared/finding-format.md 为准。触发方式代码按硬规则 4；Blocker 与 Major 的 impact 以目标关系前缀 [目标 N]、[原有] 或 [不命中] 开头，判据见 ${SD}/shared/finding-format.md 硬规则 5，写不出 N 时不得写 [目标 N]。缺码或错码的 Blocker、Major 连同 ID、触发场景、位置和后果先放入 pendingTriggers，不先写入「建议」或「假设外观察」，也不凭格式降级。新问题用新 ID，避免与闭环记录中的历史 ID 冲突。`,
       managed
         ? `第五步：返回结构化 Findings、ledger、pendingTriggers 和 closures。核对修复已落地的历史 finding 在 closures 提供原 ID 和可定位的 basis。未核实的条目保持开放。report 返回空文本，Markdown 由发布命令生成。`
         : `第五步：为存量变更返回拟发布的 Markdown（report）、Finding 台账（ledger）和 Findings，不直接写入 ${base}/review/${r.key}.md。`,
@@ -289,16 +306,18 @@ const reuseNote = [
 
 const summary = await agent(
   (managed ? [
+    locateHint,
     reuseNote,
-    `按 ${SD}/shared/artifact-publication.md 与 gate-policy.md 核对角色结果、历史台账、条件落点、撤销和运行假设。`,
+    `按 ${SD}/shared/artifact-publication.md 与 ${SD}/shared/gate-policy.md 核对角色结果、历史台账、条件落点、撤销和运行假设。`,
     `新条件保留来源 finding ID、原文和待处理状态。实质阻断或条件未闭环时按 Step 3 交主会话；运行假设放宽须全量重审。`,
     `调用 node ${SD}/scripts/opsx.mjs review-publish ${change}，从 stdin 传 expected、baselineSequence、round、roles、rerun、findings、closures 和 conditions，tier 为 ${level}。roles 为纳入维度 [${keys(scope)}]，rerun 为重跑维度 [${keys(rerun)}]。expected 原样取分发前固定快照，baselineSequence 为 ${inputVersion.registrationBase}。改写了规划或快照丢失时停止发布。`,
-    `按 artifact-publication.md 转录已复核的 closures 和人工处理决定。未经用户决定不得标记 risk-accepted、false-positive 或 deferred。`,
+    `按 ${SD}/shared/artifact-publication.md 转录已复核的 closures 和人工处理决定。未经用户决定不得标记 risk-accepted、false-positive 或 deferred。`,
     `结构化结果：${JSON.stringify(reviews)}。字段转换：businessImpact → feature，module → modules，plainLanguage → summary，fix → recommendation，role 来自评审维度。`,
     `固定写入版本：${writeSnapshot ?? '无，停止发布'}`,
     `只在 CLI 返回可批准时提示负责人运行 opsx approve ${change}。`,
   ] : [
     `你是技术评审门禁的汇总人。`,
+    locateHint,
     reuseNote,
     `本轮重跑维度的结构化结论如下（JSON）：`,
     JSON.stringify(reviews, null, 2),
@@ -308,30 +327,30 @@ const summary = await agent(
     `1) 摘要（给非设计者看）：三句话说清「发现了什么 / 能不能开工 / 卡在哪」，不使用专有名词。有不针对具体问题的阻断或提示时，第一句写 ${SD}/shared/finding-card.md「流程提示句」中对应的句子。`,
     `2) 业务影响地图：按业务功能分组列出 Blocker/Major/Minor 数量与主要风险。表格之后按 ${SD}/shared/finding-card.md 的格式、用词规则与固定句子为每条开放问题写问题卡片。`,
     `3) 代码改动范围：按代码模块聚合改动类型与预估影响，用于工作量评估。`,
-    `4) 先复核 pendingTriggers（按 finding-format.md 硬规则 4），场景成立则补正代码并按后果定级，再按范围分流；确认不成立才归入假设外观察，在疑似误报检测保留原 ID 与依据。归入假设外观察只适用于本轮新发现的待核对条目；台账已有的开放 Blocker 与 Major 不因触发场景落到收窄后的假设外而改变状态。后果足以阻断且未核实则请原维度补证，保持 BLOCKED。不保存待核对条目中间文件。误报检测另按 gate-policy.md 第 4 节处理。`,
-    `5) 门禁裁决：对全部纳入维度（重跑+沿用）求值，判定规则见 gate-policy.md。未闭环 Blocker = findings 表中 severity=Blocker 且 status=open（含缺省）的项，不含 impact 前缀为 [不命中] 或 [原有] 的项。先核对目标关系前缀，缺失或不符合判据时补正，在汇总写出补正的 ID 与依据。`,
+    `4) 先复核 pendingTriggers（按 ${SD}/shared/finding-format.md 硬规则 4），场景成立则补正代码并按后果定级，再按范围分流；确认不成立才归入假设外观察，在疑似误报检测保留原 ID 与依据。归入假设外观察只适用于本轮新发现的待核对条目；台账已有的开放 Blocker 与 Major 不因触发场景落到收窄后的假设外而改变状态。后果足以阻断且未核实则请原维度补证，保持 BLOCKED。不保存待核对条目中间文件。误报检测另按 ${SD}/shared/gate-policy.md 第 4 节处理。`,
+    `5) 门禁裁决：对全部纳入维度（重跑+沿用）求值，判定规则见 ${SD}/shared/gate-policy.md。未闭环 Blocker = findings 表中 severity=Blocker 且 status=open（含缺省）的项，不含 impact 前缀为 [不命中] 或 [原有] 的项。先核对目标关系前缀，缺失或不符合判据时补正，在汇总写出补正的 ID 与依据。`,
     `6) 各维度结论一览表（维度 | 结论 | Blocker数 | Major数 | Minor数 | 本轮重跑/沿用上轮/未纳入/不适用）。「假设外观察」与「建议」不计入计数、维度结论或门禁裁决，不复制到汇总。`,
     `7) 疑似误报检测：列出可能的误报、过度建议、跨维度矛盾，分「自动降级建议」与「需人工判断」两类。`,
     `8) 已确认风险详细清单：按维度+严重级别汇总，使用完整 10 字段表格（含「影响业务功能」「涉及代码模块」「闭环状态」）。`,
-    `9) 待处理条件：按 gate-policy.md 第 1、5 节说明修复是否新增机制，将待选择条目交主会话；尚未决定或未写入所选修复时保持 BLOCKED。`,
+    `9) 待处理条件：按 ${SD}/shared/gate-policy.md 第 1、5 节说明修复是否新增机制，将待选择条目交主会话；尚未决定或未写入所选修复时保持 BLOCKED。`,
     `10) 跨维度冲突清单：不同维度建议互相矛盾时列出，冲突项必须在 design.md 闭环、不得同时进入 tasks.md。`,
-    `11) 条件清单按 gate-policy.md 第 1 节；对应任务或行号也接受只改规划的 <文件>:<行号>。新条件写为待处理，保存来源 finding ID、维度及原文；无落点的已处理条件仍视同 Blocker。`,
+    `11) 条件清单按 ${SD}/shared/gate-policy.md 第 1 节；对应任务或行号也接受只改规划的 <文件>:<行号>。新条件写为待处理，保存来源 finding ID、维度及原文；无落点的已处理条件仍视同 Blocker。`,
     `12) 上轮闭环验证结果（仅当各维度 review 中存在「上轮闭环验证」小节时）：汇总哪些历史 finding 已闭环、哪些声称已闭环但实际未闭环，并给出各自的 status 取值。任何「声称已闭环但实际未闭环」的项一律按未闭环 Blocker 计入裁决。`,
     `13) 术语表：只列本次评审实际出现的专有名词 → 白话解释。这是让签字人真正读懂 Blocker 的前提。`,
     `14) 分级结论：按固定判定 ${level} 列方案、信号、专项和未选理由，不覆盖分级行。`,
-    `15) 评审输入版本：按 gate-policy.md 第 5 节转录分发时固定的原始 SHA-256、任务内容 SHA-256 与登记基线序号，不用当前值替换。输入无法确认或当前文件集合或原始哈希不一致时，裁决为 BLOCKED，不发布可签字裁决。`,
+    `15) 评审输入版本：按 ${SD}/shared/gate-policy.md 第 5 节转录分发时固定的原始 SHA-256、任务内容 SHA-256 与登记基线序号，不用当前值替换。输入无法确认或当前文件集合或原始哈希不一致时，裁决为 BLOCKED，不发布可签字裁决。`,
     `分发时固定的输入版本：${JSON.stringify(inputVersion)}`,
-    `16) 定稿与签字后修改：覆盖汇总前先读取既有 review-summary.md（如存在）。按 gate-policy.md 第 5 节写「定稿轮：R<n>」与登记表，保留旧登记行。尚未达到定稿条件时不新写定稿轮。收窄范围或接受风险清除最后一条实质 Blocker 后，也先处理条件再定稿。运行假设放宽（含混合或方向无法判断）须保持 BLOCKED 并全量重审；措辞与用户选择的收窄不重走，方向判据见 operating-assumptions.md。`,
-    `17) 收敛检查：按 gate-policy.md 第 6 节，自第 3 轮起写表，列为轮次 | 纳入维度数 | 新增 Blocker | 新增 Major | 开放 Blocker。第 1、2 轮不写此节，只在既有小节保留统计依据。从第 3 轮的评审结果起冻结方案，裁决为 BLOCKED 时只列收窄范围、移到后续变更、risk accepted。`,
-    `18) 人工确认区：人工确认区是最后一节，正文引用这几行时不从行首写起。不生成独立签字示例，代码块和 HTML 注释也不例外。签字说明使用普通文字，只在人工确认区保留待用户填写的签字行。按 gate-policy.md「机器可读裁决行」的格式先写 "Gate-Level: ${level}" 与 "Gate-Verdict: <READY_FOR_HUMAN_APPROVAL 或 BLOCKED，取第 5 项裁决>" 两行，再留一行 "Technical Review Approved: __________"（待人工填写），并注明批准前禁止 /opsx:apply；L3 追加一行 "复核: __________"（建议第二人复核，非必填）。`,
-    `使用 ${SD}/scripts/opsx.mjs review-publish ${change} 发布，按 artifact-publication.md 传同版 expected、baselineSequence、previous、roles、rerun、pendingRoles 和结构化结果。`,
+    `16) 定稿与签字后修改：覆盖汇总前先读取既有 review-summary.md（如存在）。按 ${SD}/shared/gate-policy.md 第 5 节写「定稿轮：R<n>」与登记表，保留旧登记行。尚未达到定稿条件时不新写定稿轮。收窄范围或接受风险清除最后一条实质 Blocker 后，也先处理条件再定稿。运行假设放宽（含混合或方向无法判断）须保持 BLOCKED 并全量重审；措辞与用户选择的收窄不重走，方向判据见 ${SD}/../openspec-explore/shared/operating-assumptions.md。`,
+    `17) 收敛检查：按 ${SD}/shared/gate-policy.md 第 6 节，自第 3 轮起写表，列为轮次 | 纳入维度数 | 新增 Blocker | 新增 Major | 开放 Blocker。第 1、2 轮不写此节，只在既有小节保留统计依据。从第 3 轮的评审结果起冻结方案，裁决为 BLOCKED 时只列收窄范围、移到后续变更、risk accepted。`,
+    `18) 人工确认区：人工确认区是最后一节，正文引用这几行时不从行首写起。不生成独立签字示例，代码块和 HTML 注释也不例外。签字说明使用普通文字，只在人工确认区保留待用户填写的签字行。按 ${SD}/shared/gate-policy.md「机器可读裁决行」的格式先写 "Gate-Level: ${level}" 与 "Gate-Verdict: <READY_FOR_HUMAN_APPROVAL 或 BLOCKED，取第 5 项裁决>" 两行，再留一行 "Technical Review Approved: __________"（待人工填写），并注明批准前禁止 /opsx:apply；L3 追加一行 "复核: __________"（建议第二人复核，非必填）。`,
+    `使用 ${SD}/scripts/opsx.mjs review-publish ${change} 发布，按 ${SD}/shared/artifact-publication.md 传同版 expected、baselineSequence、previous、roles、rerun、pendingRoles 和结构化结果。`,
     `固定写入版本：${writeSnapshot ?? '无，停止发布'}`,
-    `若本轮裁决为 BLOCKED，按 gate-policy.md 第 6 节判断是否提供收敛选项；第 1、2 轮回改方案时，明确提示回改 design.md 后须登记 Blocker 的闭环记录。只给出决策所需的信息，不替用户选择。`,
+    `若本轮裁决为 BLOCKED，按 ${SD}/shared/gate-policy.md 第 6 节判断是否提供收敛选项；第 1、2 轮回改方案时，明确提示回改 design.md 后须登记 Blocker 的闭环记录。只给出决策所需的信息，不替用户选择。`,
   ]).join('\n'),
   { label: 'summarize', phase: 'Summarize' }
 )
 
-log(`技术评审汇总已返回（${incremental ? '增量重走' : '全量'}），先确认共用写入入口成功落盘。按 SKILL.md 的 Step 3 处理开放 finding。可签字时${managed ? `请在终端运行：opsx approve ${change}` : '请负责人在旧报告写入 Technical Review Approved'}。`)
+log(`技术评审汇总已返回（${incremental ? '增量重走' : '全量'}），先确认共用写入入口成功落盘。按 ${SD}/SKILL.md 的 Step 3 处理开放 finding。可签字时${managed ? `请在终端运行：opsx approve ${change}` : '请负责人在旧报告写入 Technical Review Approved'}。`)
 
 return { change, level, pendingRoles, mode: incremental ? 'incremental' : 'full',
   rerun: rerun.map(r => r.key), reuse: reuse.map(r => r.key), notApplicable: skipped.map(r => r.key), skipped, reviews, summary }

@@ -1,4 +1,5 @@
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -210,10 +211,14 @@ test('运行假设：无仓库决策文档时，三个角色和模板读取同�
     }
     if (file === OPERATING_ASSUMPTIONS) assert.match(fencedBlock(text, '## 运行假设'), /^- 威胁模型：按技能共享规则$/m)
   }
+  // 项目存在含义不同的同名 ADR 时，威胁模型仍只来自已安装的 finding-format.md，不读取项目 ADR。
+  await mkdir(join(root, 'docs/adr'), { recursive: true })
+  await writeFile(join(root, 'docs/adr/0016-unrelated.md'), '# 项目自定义 ADR-0016\n\n与威胁模型无关。\n')
   const format = await readFile(join(root, shared), 'utf8')
   const section = format.split('## 运行假设与威胁模型\n')[1]?.split('\n## ')[0]
   assert.ok(section, '缺少运行假设与威胁模型一节')
-  assert.match(section, /旧设计.*按 ADR-0016.*默认.*无需读取/)
+  const mapping = parseLegacyThreatModelMapping(format)
+  assert.equal(mapping.ok, true, `finding-format.md 缺少合法的旧字段兼容映射表：${JSON.stringify(mapping)}`)
   assert.match(section, /^- 约束流程内 agent.*出错.*走捷径.*不会有意伪造.*必须报告.*有意伪造默认不计入裁决/m)
   assert.match(section, /^- 外部输入与对外发送的内容按攻击者评审.*外部文本交给流程内 agent 的入口也算外部输入/m)
   assert.match(section, /^- 运行假设明确列出要防有意伪造的检查时，针对这些检查按攻击者评审/m)
@@ -1211,22 +1216,138 @@ test('遗留问题清单：命令、技能、进度视图、归档出口与发�
 })
 
 /**
- * 工作流执行规则随 Skill 提供（bundle-workflow-rules-with-skills D2）。
+ * 工作流执行规则随 Skill 提供（bundle-workflow-rules-with-skills D2、isolate-portable-skill-rules D3）。
  * 业务项目只安装 Skill 与命令，没有本仓的 docs/adr/ 和 workflow/；执行规则不得引用源码仓文档或本仓决策编号。
  */
-const SOURCE_REPO_REF = /ADR-\d{4}|docs\/adr\/\d{4}|workflow\/[^\s`'"()（）]*\.md|决策 ?[①-⑳]/
+const SOURCE_REPO_REF = /ADR-\d{4}|docs\/adr\/\d{4}|workflow\/[^\s`'"]*\.md|决策\s*[①-⑳㉑-㉟㊱-㊿]/
 const FINDING_FORMAT = `${REVIEW_RULES}/finding-format.md`
 const BASELINE_REMINDER_PATH = /(?<=仅维护本仓 OpenSpec 工作流且存在\s*)`?workflow\/business-rules\/README\.md`?/
+const LEGACY_THREAT_HEADER = ['旧字段值', '映射目标']
+const LEGACY_THREAT_SOURCE = '按 ADR-0016'
+const LEGACY_THREAT_TARGET = '按技能共享规则'
+
+function parsePipeCells(line) {
+  const trimmed = line.trim()
+  if (!trimmed.startsWith('|') || !trimmed.endsWith('|') || trimmed.length < 2) return null
+  return trimmed.slice(1, -1).split('|')
+}
+
+function unwrapOptionalTicks(cell) {
+  const trimmed = cell.trim()
+  const match = /^`([^`]+)`$/.exec(trimmed)
+  return match ? match[1] : trimmed
+}
+
+function nextFenceState(line, fence) {
+  if (fence) {
+    const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)
+    if (close && close[1][0] === fence.char && close[1].length >= fence.length) {
+      return { fence: null, fencedLine: true }
+    }
+    return { fence, fencedLine: true }
+  }
+  const open = /^ {0,3}(`{3,})([^`]*)$/.exec(line) || /^ {0,3}(~{3,})(.*)$/.exec(line)
+  if (open) return { fence: { char: open[1][0], length: open[1].length }, fencedLine: true }
+  return { fence: null, fencedLine: false }
+}
+
+/**
+ * 围栏感知小节解析器（运行假设检查与 findSourceRepoRefs 共用）：
+ * 仅扫描 `## 运行假设与威胁模型` 顶层正文（遇下一 `##` 或 `###` 等任意标题即止），
+ * 跳过反引号与波浪号代码围栏，校验全文件仅该小节存在恰好 1 条合法两列表格映射。
+ */
+function parseLegacyThreatModelMapping(text) {
+  const lines = text.split('\n').map(line => line.replace(/\r$/, ''))
+  let fence = null
+  let inTargetTopLevel = false
+  const validInTarget = []
+  const invalidInTarget = []
+  const outsideTarget = []
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const state = nextFenceState(line, fence)
+    fence = state.fence
+    if (state.fencedLine) continue
+
+    if (/^## 运行假设与威胁模型[ \t]*$/.test(line)) {
+      inTargetTopLevel = true
+      continue
+    }
+    if (/^#{1,6}[ \t]+/.test(line)) {
+      inTargetTopLevel = false
+      continue
+    }
+
+    const headerCells = parsePipeCells(line)
+    if (!headerCells || headerCells.length !== 2) continue
+    if (headerCells[0].trim() !== LEGACY_THREAT_HEADER[0] || headerCells[1].trim() !== LEGACY_THREAT_HEADER[1]) continue
+
+    if (i + 1 >= lines.length) continue
+    const sepCells = parsePipeCells(lines[i + 1])
+    if (!sepCells || sepCells.length !== 2 || !sepCells.every(cell => /^:?-+:?$/.test(cell.trim()))) continue
+
+    i += 2
+    let rowCount = 0
+    for (; i < lines.length; i++) {
+      const rowLine = lines[i]
+      const rowFence = nextFenceState(rowLine, fence)
+      if (rowFence.fencedLine) {
+        fence = rowFence.fence
+        break
+      }
+      if (!rowLine.trim().startsWith('|')) {
+        i--
+        break
+      }
+      rowCount++
+      const rawCells = parsePipeCells(rowLine)
+      const isValid = Boolean(
+        rawCells &&
+        rawCells.length === 2 &&
+        unwrapOptionalTicks(rawCells[0]) === LEGACY_THREAT_SOURCE &&
+        unwrapOptionalTicks(rawCells[1]) === LEGACY_THREAT_TARGET,
+      )
+      if (inTargetTopLevel) {
+        if (isValid) validInTarget.push({ lineIndex: i, lineNumber: i + 1 })
+        else invalidInTarget.push({ lineIndex: i, lineNumber: i + 1 })
+      } else {
+        outsideTarget.push({ lineIndex: i, lineNumber: i + 1 })
+      }
+    }
+    if (rowCount === 0 && inTargetTopLevel) {
+      invalidInTarget.push({ lineIndex: i - 1, lineNumber: i })
+    }
+  }
+
+  const ok = validInTarget.length === 1 && invalidInTarget.length === 0 && outsideTarget.length === 0
+  return {
+    ok,
+    validLineIndex: ok ? validInTarget[0].lineIndex : null,
+    validLineNumber: ok ? validInTarget[0].lineNumber : null,
+    validInTarget,
+    invalidInTarget,
+    outsideTarget,
+  }
+}
+
+function stripAllowedFirstCell(line) {
+  const parts = line.split('|')
+  if (parts.length < 3) return line
+  parts[1] = parts[1].replace(LEGACY_THREAT_SOURCE, '')
+  return parts.join('|')
+}
 
 function findSourceRepoRefs(file, text) {
   const hits = []
+  const legacyMapping = file === FINDING_FORMAT ? parseLegacyThreatModelMapping(text) : null
   text.split('\n').forEach((line, index) => {
     let rest = line
     if (rest.trimStart().startsWith('仅维护本仓 OpenSpec 工作流且存在')) {
       rest = rest.replace(BASELINE_REMINDER_PATH, '')
     }
-    if (file === FINDING_FORMAT) {
-      rest = rest.replace('按 ADR-0016', '')
+    if (legacyMapping?.ok && index === legacyMapping.validLineIndex) {
+      rest = stripAllowedFirstCell(rest)
     }
     if (SOURCE_REPO_REF.test(rest)) hits.push(`${file}:${index + 1}`)
   })
@@ -1246,6 +1367,77 @@ async function bundledRuleFiles() {
   return [...skillFiles, ...commandFiles].sort()
 }
 
+test('执行规则随 Skill 提供：固定两列表格映射独立于说明文案，非法位置与同行额外引用均失败', () => {
+  const validDoc = (note = '任意改写后的说明文字，不读取项目同名文档。', row = '| `按 ADR-0016` | `按技能共享规则` |') => [
+    '## 运行假设与威胁模型',
+    '',
+    note,
+    '',
+    '| 旧字段值 | 映射目标 |',
+    '| --- | --- |',
+    row,
+  ].join('\n')
+
+  // 改写说明文案或去反引号仍通过，且不触发 SOURCE_REPO_REF。
+  for (const sample of [
+    validDoc('说明文案完全重写：历史字段映射到本节默认威胁模型，无需改动旧设计。'),
+    validDoc('说明二', '| 按 ADR-0016 | 按技能共享规则 |'),
+  ]) {
+    const parsed = parseLegacyThreatModelMapping(sample)
+    assert.equal(parsed.ok, true)
+    assert.equal(parsed.validLineNumber, 7)
+    assert.deepEqual(findSourceRepoRefs(FINDING_FORMAT, sample), [])
+  }
+
+  // 反例：无映射、重复、错值/错编号、错小节、三级标题下、反引号与波浪号围栏伪映射均失败。
+  const invalidCases = [
+    ['无映射', '## 运行假设与威胁模型\n\n仅说明文字，无表格。\n'],
+    ['重复行', `${validDoc()}\n| \`按 ADR-0016\` | \`按技能共享规则\` |\n`],
+    ['重复表', `${validDoc()}\n\n| 旧字段值 | 映射目标 |\n| --- | --- |\n| \`按 ADR-0016\` | \`按技能共享规则\` |\n`],
+    ['错编号', validDoc('说明', '| `按 ADR-0099` | `按技能共享规则` |')],
+    ['错目标', validDoc('说明', '| `按 ADR-0016` | `按其他规则` |')],
+    ['错小节', '## 字段\n\n| 旧字段值 | 映射目标 |\n| --- | --- |\n| `按 ADR-0016` | `按技能共享规则` |\n'],
+    ['三级标题下', '## 运行假设与威胁模型\n\n### 历史兼容\n\n| 旧字段值 | 映射目标 |\n| --- | --- |\n| `按 ADR-0016` | `按技能共享规则` |\n'],
+    ['反引号围栏伪映射', '## 运行假设与威胁模型\n\n```md\n| 旧字段值 | 映射目标 |\n| --- | --- |\n| `按 ADR-0016` | `按技能共享规则` |\n```\n'],
+    ['波浪号围栏伪映射', '## 运行假设与威胁模型\n\n~~~md\n| 旧字段值 | 映射目标 |\n| --- | --- |\n| `按 ADR-0016` | `按技能共享规则` |\n~~~\n'],
+    ['第 1 格附加引用', validDoc('说明', '| `按 ADR-0016` 另见 ADR-0099 | `按技能共享规则` |')],
+    ['第 2 格附加引用', validDoc('说明', '| `按 ADR-0016` | `按技能共享规则` 另见 ADR-0099 |')],
+    ['多余第 3 列引用', validDoc('说明', '| `按 ADR-0016` | `按技能共享规则` | 见 ADR-0099 |')],
+  ]
+  for (const [label, doc] of invalidCases) {
+    assert.equal(parseLegacyThreatModelMapping(doc).ok, false, `解析器应拒绝：${label}`)
+    if (doc.includes('ADR-')) {
+      assert.ok(findSourceRepoRefs(FINDING_FORMAT, doc).length > 0, `引用扫描应拒绝：${label}`)
+    }
+  }
+
+  // 合法映射行存在时，同文件其他行（正文、围栏内、带圈编号、括号路径）仍逐行命中。
+  const mixed = [
+    validDoc(),
+    '新增规则：必须按 ADR-0016 执行。',
+    '依据决策 ㉑',
+    '依据决策㊿',
+    '见 `workflow/研发流程（新版）.md`',
+    '见 [说明](workflow/guide(v2).md)',
+    '```md',
+    '| `按 ADR-0016` | `按技能共享规则` |',
+    '```',
+  ].join('\n')
+  assert.deepEqual(
+    findSourceRepoRefs(FINDING_FORMAT, mixed),
+    [8, 9, 10, 11, 12, 14].map(n => `${FINDING_FORMAT}:${n}`),
+  )
+
+  // 同行单格排除本身也不放行第 1 格其余文本、第 2 格与第 3 列的额外引用。
+  for (const dirtyRow of [
+    '| `按 ADR-0016` 另见 ADR-0016 | `按技能共享规则` |',
+    '| `按 ADR-0016` | `按技能共享规则` 另见 ADR-0099 |',
+    '| `按 ADR-0016` | `按技能共享规则` | 见 ADR-0099 |',
+  ]) {
+    assert.equal(SOURCE_REPO_REF.test(stripAllowedFirstCell(dirtyRow)), true, dirtyRow)
+  }
+})
+
 test('执行规则随 Skill 提供：扫描 Skill 与命令，不依赖源码仓文档或本仓决策编号', async () => {
   // 反例样本：各类源码仓引用均须命中，包括放行行上的其他引用。
   const sampleFile = 'skills/openspec-sample/SKILL.md'
@@ -1260,17 +1452,13 @@ test('执行规则随 Skill 提供：扫描 Skill 与命令，不依赖源码仓
     [`${sampleFile}:1`],
   )
   assert.deepEqual(
-    findSourceRepoRefs(FINDING_FORMAT, '旧设计中的「按 ADR-0016」沿用默认判据，另见 ADR-0099'),
+    findSourceRepoRefs(FINDING_FORMAT, '旧设计中的「按 ADR-0016」沿用本节默认判据，无需读取决策文档。'),
     [`${FINDING_FORMAT}:1`],
   )
 
-  // 放行与占位写法：本仓基线提醒、finding-format.md 的旧设计兼容与业务项目 ADR 占位符不误报。
+  // 放行与占位写法：本仓基线提醒与业务项目 ADR 占位符不误报。
   assert.deepEqual(
     findSourceRepoRefs(sampleFile, '仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。'),
-    [],
-  )
-  assert.deepEqual(
-    findSourceRepoRefs(FINDING_FORMAT, '旧设计中的「按 ADR-0016」沿用本节默认判据，无需读取决策文档。'),
     [],
   )
   assert.deepEqual(findSourceRepoRefs(sampleFile, '记录到 `docs/adr/NNNN-<slug>.md`（ADR-NNNN）'), [])
@@ -1290,6 +1478,268 @@ test('执行规则随 Skill 提供：原则只写在 AGENTS.md 基本原则，CL
   const principles = sectionBody(agents, '基本原则')
   assert.ok(principles.includes(BUNDLED_RULE_PRINCIPLE), 'AGENTS.md「基本原则」缺少随 Skill 提供执行规则的原则原文')
   assert.ok(!claude.includes(BUNDLED_RULE_PRINCIPLE), 'CLAUDE.md 不应重复该原则')
+  assert.match(principles, /规则由职责所属 Skill 维护/)
+  assert.match(principles, /项目规范由项目提供/)
+  assert.match(principles, /选定安装定位/)
+  assert.match(principles, /非契约.*不作为测试/)
+  assert.ok(agents.includes('仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时'), 'AGENTS.md 应保留本仓业务规则提醒')
+})
+
+test('独立安装回归：仅复制最少必读资源到临时项目可定位且缺件报错，同包共享规则与命令无 Glob 后备', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'portable-skill-install-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+
+  // 按实际相对布局复制最少必读资源到两份同名安装（v1、v2），不复制整仓，不读本机安装。
+  const minimalAssets = [
+    'openspec-technical-review/SKILL.md',
+    'openspec-technical-review/technical-review-gate.workflow.js',
+    'openspec-technical-review/roles/architecture.md',
+    'openspec-technical-review/roles/concurrency.md',
+    'openspec-technical-review/roles/database.md',
+    'openspec-technical-review/roles/performance.md',
+    'openspec-technical-review/roles/security.md',
+    'openspec-technical-review/roles/business.md',
+    'openspec-technical-review/shared/finding-format.md',
+    'openspec-technical-review/shared/closed-loop-verification.md',
+    'openspec-technical-review/shared/gate-policy.md',
+    'openspec-technical-review/shared/gate-levels.md',
+    'openspec-technical-review/shared/apply-gate-check.md',
+    'openspec-technical-review/shared/artifact-publication.md',
+    'openspec-technical-review/shared/finding-card.md',
+    'openspec-technical-review/shared/user-prompt-contract.md',
+    'openspec-technical-review/shared/implementation-gate-check.md',
+    'openspec-technical-review/scripts/implementation-gate.mjs',
+    'openspec-technical-review/scripts/review-write.mjs',
+    'openspec-technical-review/scripts/opsx.mjs',
+    'openspec-explore/shared/operating-assumptions.md',
+    'openspec-explore/shared/first-principles.md',
+    'openspec-change-overview/shared/phase3-gate.md',
+  ]
+  for (const version of ['v1', 'v2']) {
+    for (const rel of minimalAssets) {
+      const target = join(root, version, rel)
+      await mkdir(dirname(target), { recursive: true })
+      await copyFile(new URL(`../skills/${rel}`, import.meta.url), target)
+    }
+  }
+  // 临时项目没有源码仓 README、docs/adr/ 或 workflow/。
+  assert.equal(existsSync(join(root, 'README.md')), false)
+  assert.equal(existsSync(join(root, 'workflow')), false)
+
+  const v1Skill = join(root, 'v1/openspec-technical-review')
+  const v2Skill = join(root, 'v2/openspec-technical-review')
+
+  // 从复制后的真实工作流提取按需必读相对路径，并按选定安装目录真实执行缺件拦截校验。
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
+  const runInstalledWorkflow = async (skillDir, trace = []) => {
+    const workflowSource = await readFile(join(skillDir, 'technical-review-gate.workflow.js'), 'utf8')
+    const workflow = new AsyncFunction('args', 'agent', 'parallel', 'phase', 'log', 'Object', workflowSource.replace('export const meta', 'const meta'))
+    const preReview = {
+      decision: 'required',
+      tier: 'L2',
+      business: true,
+      roles: ['architecture'],
+      solution: '完整方案',
+      signals: [],
+      previous: 'e'.repeat(64),
+      excluded: {
+        concurrency: '无并发变化',
+        performance: '无性能变化',
+        database: '无数据库变化',
+        security: '无安全变化',
+      },
+    }
+    let extractedRequiredAssets = null
+    const originalHashes = {
+      'proposal.md': 'a'.repeat(64),
+      'design.md': 'b'.repeat(64),
+      'tasks.md': 'c'.repeat(64),
+      'specs/demo/spec.md': 'f'.repeat(64),
+    }
+    const agent = async (prompt, { label }) => {
+      trace.push(label)
+      if (label === 'capture-input') {
+        const match = /先核对 [^\n]+ 下本次必读相对路径是否全部存在：(\[[^\]\n]+\])/.exec(prompt)
+        assert.ok(match, '工作流 capture-input 提示词缺少必读相对路径清单')
+        extractedRequiredAssets = JSON.parse(match[1])
+        const missingAssets = extractedRequiredAssets.filter(rel => !existsSync(resolve(skillDir, rel)))
+        if (missingAssets.length) return { missingAssets }
+        return {
+          proposal: '固定方案正文',
+          design: '固定设计正文',
+          planningTexts: { 'tasks.md': '固定任务', 'specs/demo/spec.md': '固定规格' },
+          originalHashes,
+          tasksHash: 'd'.repeat(64),
+          registrationBase: 0,
+          priorReview: false,
+          assumptionsValid: true,
+          managed: true,
+          previous: preReview.previous,
+          factsValid: true,
+          coverageRequired: ['独立安装定位'],
+          reusable: [],
+          writeSnapshot: JSON.stringify({
+            previous: preReview.previous,
+            planning: originalHashes,
+            taskContent: 'd'.repeat(64),
+            reports: {},
+          }),
+        }
+      }
+      if (label === 'check-coverage') return { status: 'covered', roles: ['architecture'], locations: ['design.md:1-2'] }
+      if (label === 'review:business') {
+        return {
+          role: 'business',
+          verdict: '通过',
+          blockers: [],
+          findings: [],
+          pendingTriggers: [],
+          report: '',
+          ledger: [],
+          businessCoverage: [{ rule: '安装隔离', scenario: '独立安装定位', basis: '规格', conclusion: '相符' }],
+        }
+      }
+      if (label.startsWith('review:')) {
+        return { role: label.slice(7), verdict: '通过', blockers: [], findings: [], pendingTriggers: [], report: '', ledger: [] }
+      }
+      return 'ok'
+    }
+    await workflow(
+      { change: 'demo', skillDir, preReview, roles: ['architecture'] },
+      agent,
+      fns => Promise.all(fns.map(fn => fn())),
+      () => {},
+      () => {},
+      Object,
+    )
+    return { calledLabels: trace, extractedRequiredAssets }
+  }
+
+  // 从复制后的生产规则文件（SKILL.md / roles/*.md / shared/*.md）提取真实相对路径引用并核对存在性。
+  const ruleFilesToCheck = [
+    'SKILL.md',
+    ...ROLE_KEYS.map(role => `roles/${role}.md`),
+    'roles/business.md',
+    'shared/finding-format.md',
+    'shared/artifact-publication.md',
+    'shared/finding-card.md',
+    'shared/user-prompt-contract.md',
+    'shared/implementation-gate-check.md',
+  ]
+  const extractRuleRefs = (skillDir, ruleRel, text) => {
+    const refs = []
+    for (const match of text.matchAll(/<SKILL_DIR>\/([A-Za-z0-9._/-]+\.(?:md|mjs))/g)) {
+      refs.push({ rel: match[1], target: resolve(skillDir, match[1]) })
+    }
+    if (ruleRel === 'SKILL.md') {
+      for (const match of text.matchAll(/`((?:\.\.\/openspec-[a-z-]+\/|shared\/|roles\/|scripts\/)[A-Za-z0-9._/-]+\.(?:md|mjs))`/g)) {
+        refs.push({ rel: match[1], target: resolve(skillDir, match[1]) })
+      }
+    } else if (ruleRel.startsWith('roles/')) {
+      for (const match of text.matchAll(/`(shared\/[A-Za-z0-9._/-]+\.(?:md|mjs))`/g)) {
+        refs.push({ rel: match[1], target: resolve(skillDir, match[1]) })
+      }
+    } else if (ruleRel.startsWith('shared/')) {
+      for (const match of text.matchAll(/`(\.\.\/\.\.\/openspec-explore\/shared\/operating-assumptions\.md)`/g)) {
+        refs.push({ rel: match[1], target: resolve(dirname(join(skillDir, ruleRel)), match[1]) })
+      }
+    }
+    return refs
+  }
+  const findMissingRuleRefs = async skillDir => {
+    const missing = []
+    for (const ruleRel of ruleFilesToCheck) {
+      const rulePath = join(skillDir, ruleRel)
+      if (!existsSync(rulePath)) {
+        missing.push(ruleRel)
+        continue
+      }
+      const text = await readFile(rulePath, 'utf8')
+      const refs = extractRuleRefs(skillDir, ruleRel, text)
+      assert.ok(refs.length > 0, `${ruleRel} 应声明至少一条相对路径引用`)
+      for (const { rel, target } of refs) {
+        if (!existsSync(target)) missing.push(`${ruleRel} -> ${rel}`)
+      }
+    }
+    return missing
+  }
+
+  // 完整的 v1 安装通过真实工作流与全部规则文件相对路径检查。
+  const v1Ok = await runInstalledWorkflow(v1Skill)
+  assert.ok(v1Ok.extractedRequiredAssets.includes('shared/finding-format.md'))
+  assert.ok(v1Ok.extractedRequiredAssets.includes('shared/closed-loop-verification.md'))
+  assert.ok(v1Ok.extractedRequiredAssets.includes('../openspec-explore/shared/operating-assumptions.md'))
+  assert.deepEqual(await findMissingRuleRefs(v1Skill), [])
+
+  // 删除 v1 的两项依赖时，真实工作流直接抛错列出对应相对路径、不分发角色、不借用完整的 v2，且规则文件检查同样检出缺件。
+  await rm(resolve(v1Skill, 'shared/finding-format.md'))
+  await rm(resolve(v1Skill, '../openspec-explore/shared/operating-assumptions.md'))
+  const missingTrace = []
+  await assert.rejects(
+    runInstalledWorkflow(v1Skill, missingTrace),
+    err => {
+      assert.match(err.message, /shared\/finding-format\.md/)
+      assert.match(err.message, /\.\.\/openspec-explore\/shared\/operating-assumptions\.md/)
+      assert.ok(!err.message.includes(v2Skill), 'v1 缺件报错不应引用 v2 路径')
+      return true
+    },
+  )
+  assert.deepEqual(missingTrace, ['capture-input'])
+  const v1MissingRefs = await findMissingRuleRefs(v1Skill)
+  assert.ok(v1MissingRefs.some(entry => entry.endsWith('-> shared/finding-format.md')))
+  assert.ok(v1MissingRefs.some(entry => entry.includes('operating-assumptions.md')))
+  // v2 完整副本仍全部通过，证明两份安装隔离。
+  await runInstalledWorkflow(v2Skill)
+  assert.deepEqual(await findMissingRuleRefs(v2Skill), [])
+
+  // 反例：改坏副本中工作流或规则文件的相对路径时，独立安装回归立即检出。
+  const brokenWorkflowPath = join(v1Skill, 'technical-review-gate.workflow.js')
+  const origWorkflow = await readFile(brokenWorkflowPath, 'utf8')
+  await writeFile(brokenWorkflowPath, origWorkflow.replace('shared/gate-policy.md', 'shared/nonexistent-policy.md'))
+  await assert.rejects(runInstalledWorkflow(v1Skill), /shared\/nonexistent-policy\.md/)
+  const brokenRolePath = join(v2Skill, 'roles/architecture.md')
+  const origRole = await readFile(brokenRolePath, 'utf8')
+  await writeFile(brokenRolePath, origRole.replace('shared/closed-loop-verification.md', 'shared/nonexistent-closed-loop.md'))
+  assert.deepEqual(await findMissingRuleRefs(v2Skill), ['roles/architecture.md -> shared/nonexistent-closed-loop.md'])
+  await writeFile(brokenRolePath, origRole)
+
+  // 六个角色均无仓库 README 探测与 Glob 后备，全部绑定 <SKILL_DIR> 并要求缺件停止。
+  for (const role of [...ROLE_KEYS, 'business']) {
+    const text = await readFile(join(v2Skill, `roles/${role}.md`), 'utf8')
+    assert.doesNotMatch(text, /仓库 README|Glob 搜|\*\*\/openspec-technical-review/, `roles/${role}.md 残留探测或 Glob 后备`)
+    assert.match(text, /<SKILL_DIR>/)
+    assert.match(text, /缺失[^\n]*停止|停止[^\n]*缺/)
+  }
+
+  // artifact-publication.md 不再硬编码源码仓路径。
+  const publication = await readFile(join(v2Skill, 'shared/artifact-publication.md'), 'utf8')
+  assert.doesNotMatch(publication, /node skills\/openspec-technical-review\/scripts\/opsx\.mjs/)
+  assert.match(publication, /node <SKILL_DIR>\/scripts\/opsx\.mjs/)
+
+  // review.md 与同包三份共享规则无跨版本 Glob 后备、无失效「路径约定」引用、缺件不自动回退。
+  const reviewCmd = await read('claude/commands/opsx/review.md')
+  assert.doesNotMatch(reviewCmd, /优先用项目内副本；缺失时从当前 agent 的技能目录解析/)
+  assert.doesNotMatch(reviewCmd, /Glob|\*\*\/openspec-technical-review/)
+  assert.match(reviewCmd, /不自动回退/)
+  for (const sharedName of ['finding-card.md', 'user-prompt-contract.md', 'implementation-gate-check.md']) {
+    const text = await readFile(join(v2Skill, `shared/${sharedName}`), 'utf8')
+    assert.doesNotMatch(text, /Glob 搜|\*\*\/openspec-technical-review|SKILL\.md「路径约定」/, `${sharedName} 残留 Glob 后备或失效引用`)
+    assert.match(text, /缺失[^\n]*停止|报告相对路径并停止/)
+  }
+})
+
+test('数据库评审约定：仅按同版项目依据判定 SQL 目录，未指定时不推定违规并保留通用审查清单', async () => {
+  const dbRole = await read('skills/openspec-technical-review/roles/database.md')
+  assert.doesNotMatch(dbRole, /init 目录建表|test 目录 update\.sql|禁止改 upgrade 目录|见 CLAUDE\.md/)
+  assert.match(dbRole, /同版.*项目.*约定.*出处/)
+  assert.match(dbRole, /未指定[^\n]*不推定目录违规|未规定[^\n]*不推定目录违规/)
+  assert.match(dbRole, /不自行扩大读取范围/)
+  for (const item of ['表结构', '索引', 'SQL 访问模式', '数据增长', '分库分表', '加密与唯一键冲突', '分析型写入']) {
+    assert.ok(dbRole.includes(`**${item}**`), `database.md 缺少通用审查项：${item}`)
+  }
+  const reviewSkill = await read('skills/openspec-technical-review/SKILL.md')
+  assert.match(reviewSkill, /项目.*约定.*同版.*脱敏.*出处/)
+  assert.match(reviewSkill, /不自行扩大读取范围/)
 })
 
 test('执行规则随 Skill 提供：术语表格式文档、测试分类与共享规则出处可独立读取', async () => {

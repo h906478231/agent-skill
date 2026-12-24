@@ -1,7 +1,7 @@
 # 实现阶段门禁校验：Verify 与 Archive（唯一事实源）
 
 > `/opsx:verify` 与 `/opsx:archive` 对**双轴评审**与**切片新鲜证据**的核对方式，以及 `/opsx:archive` 对 **verify 结论字段**的核对方式。`skills/openspec-verify-change/SKILL.md`、`claude/commands/opsx/verify.md`、`skills/openspec-archive-change/SKILL.md`、`claude/commands/opsx/archive.md` 四处都引用本文件，不各写一份。
-> 路径：`<SKILL_DIR>/shared/implementation-gate-check.md`；校验脚本 `<GATE>` = `<SKILL_DIR>/scripts/implementation-gate.mjs`（`<SKILL_DIR>` 为 skill `openspec-technical-review` 的安装目录，解析方式见其 SKILL.md「路径约定」；解析不到时 Glob 搜 `**/openspec-technical-review/scripts/implementation-gate.mjs`），运行需 Node.js ≥ 16。
+> 路径：`<SKILL_DIR>/shared/implementation-gate-check.md`；校验脚本 `<GATE>` = `<SKILL_DIR>/scripts/implementation-gate.mjs`（`<SKILL_DIR>` 为本次已确认的 `openspec-technical-review` 安装目录，其他 skill 跨 skill 按同一安装根 `<SKILL_DIR>/../openspec-technical-review/scripts/implementation-gate.mjs` 解析；缺失时报告相对路径并停止，不搜索或借用其他安装版本），运行需 Node.js ≥ 16。
 > 规则本身不在此重复：双轴评审见 `../../openspec-code-quality/shared/dual-axis-review.md`，切片证据见 `../../openspec-apply-change/shared/slice-evidence.md`。
 ## 适用范围与不追溯
 

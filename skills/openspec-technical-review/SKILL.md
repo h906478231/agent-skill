@@ -13,7 +13,9 @@ description: OpenSpec 技术评审门禁（Technical Review Gate，交叉验证 
 按 status 读取变更根。条件跨文档落点见 `../openspec-change-overview/shared/phase3-gate.md`。核对第一性原理、推荐方案、运行假设、交叉验证与测试 Seam。运行假设见 `../openspec-explore/shared/operating-assumptions.md`。按 `shared/gate-levels.md` 核对已提交分级行、信号下限及每项未选理由。事实摘录缺失、过期或冲突先定向补查，不用旧依据放行。按 `shared/artifact-publication.md` 固定 proposal.md、design.md、specs/、tasks.md、overview.md 与受管时的 .opsx/state.json；按需发布 `review/business.md`。重跑先核对旧台账、条件与未决决定。
 ### Step 1 — 调度维度
 
-手工调度和工作流均以 `pre-review` 的 `required` 判定为准。工作流传 `preReview` 加 `excluded`（放在判定对象内，未选专项键到理由），`roles` 仅限制增量重走。固定提案、设计、规格、任务及判定摘要。若 `business` 为真，先派未参与设计的 `roles/business.md` 独立复核，核对全部重要场景及计算结果；缺项交回补齐，角色不可用则停止。规则未定、事实冲突、需先改行为或业务阻断时，不派专项，列 `pendingRoles`，保持阻断。否则并行分发所选专项，只有业务角色时直接汇总。每个角色只读同版提案、设计和增量规格，不传其他角色结论。明确正反路径、复现条件与目标关系；假设外观察不计入裁决。
+手工入口优先使用明确选定的技术评审 Skill 目录（兼容项目明确选择的源码开发副本）；未显式指定时，仅使用当前会话已加载且可核实的 `<SKILL_DIR>`，无法核实时停止并提示；选定目录缺少本次必需文件时报告缺失相对路径并停止，不自动回退到全局或其他副本，不发布通过结论。工作流入口（`technical-review-gate.workflow.js`）必须显式传入非空 `skillDir`（接受项目明确选择的源码开发副本），全链路脚本、同包规则、角色与跨 Skill 必读文件均绑定到该 `<SKILL_DIR>`，分发前核对按需必读清单并短路拦截缺件。
+
+手工调度和工作流均以 `pre-review` 的 `required` 判定为准。工作流传 `preReview` 加 `excluded`（放在判定对象内，未选专项键到理由），`roles` 仅限制增量重走。固定提案、设计、规格、任务及判定摘要。若 `business` 为真，先派未参与设计的 `roles/business.md` 独立复核，核对全部重要场景及计算结果；缺项交回补齐，角色不可用则停止。规则未定、事实冲突、需先改行为或业务阻断时，不派专项，列 `pendingRoles`，保持阻断。否则并行分发所选专项，只有业务角色时直接汇总。主会话从项目明确约定提取同版、脱敏、有出处的事实摘录随固定输入分发；每个角色只读同版提案、设计、增量规格与分发的事实摘录，不自行扩大读取范围，也不传其他角色结论；项目未规定目录布局时，不将示例当作强制要求。明确正反路径、复现条件与目标关系；假设外观察不计入裁决。
 ### Step 2 — 核对并发布
 
 按 `shared/finding-format.md` 核对角色结果。每轮按 `../openspec-explore/shared/first-principles.md` 核对最小修复的失败证据、替代与代价；扩大范围须先获确认，冻结后不得因建议重启评审。处理误报、条件、已闭环问题与跨维度冲突，避免冲突的设计同时进入实施。用 `opsx review-publish` 发布，固定快照漂移时重新评审。归档或重跑保留原决定、台账、条件来源和定稿轮。
