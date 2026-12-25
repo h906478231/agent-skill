@@ -22,6 +22,11 @@ const TEST_NAME = /\b[A-Z][\w$]*[.#](?!(?:java|kt|kts|groovy|scala|js|mjs|cjs|js
 export const hasClosureLocation = text => LOCATION.test(text) || TEST_NAME.test(text)
 const GOAL = /^\[(目标 [1-9]\d*|不命中|原有)\](?:\s|$)/
 const MAX_FINDINGS = 100
+const MAX_PK_ENTRIES = 100
+const MAX_PK_PATH_BYTES = 256
+const SHA256_LOWER = /^[0-9a-f]{64}$/
+const PK_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
+const PK_ENCODED_TRAVERSAL_RE = /%2e|%2f|%5c|%00/i
 const ACTION_LABELS = { 'fix-code': '修代码', 'add-task': '补任务', 'update-design': '改设计', 'fix-wording': '改措辞' }
 const LEGACY_ACTIONS = { B: 'fix-code', C1: 'add-task', C2: 'update-design', C3: 'fix-wording' }
 const QUALITY_STATUSES = ['open', 'closed', 'risk-accepted', 'false-positive']
@@ -197,6 +202,54 @@ export function qualityHistory(body, role, updated, carried = false) {
   return previous
 }
 
+export function normalizeProjectKnowledge(input, allowedRoles) {
+  if (input === undefined) return undefined
+  requireInput(input && typeof input === 'object' && !Array.isArray(input), 'projectKnowledge 须为对象')
+  const topKeys = Object.keys(input)
+  requireInput(topKeys.every(k => k === 'batchFingerprint' || k === 'entries'), 'projectKnowledge 仅允许 batchFingerprint 与 entries 字段')
+  requireInput(typeof input.batchFingerprint === 'string' && SHA256_LOWER.test(input.batchFingerprint), 'projectKnowledge.batchFingerprint 须为 64 位小写十六进制')
+  requireInput(Array.isArray(input.entries) && input.entries.length >= 1 && input.entries.length <= MAX_PK_ENTRIES, `projectKnowledge.entries 须为 1 至 ${MAX_PK_ENTRIES} 条数组`)
+
+  const seenPaths = new Set()
+  const normalized = input.entries.map((entry, idx) => {
+    requireInput(entry && typeof entry === 'object' && !Array.isArray(entry), `projectKnowledge.entries[${idx}] 须为对象`)
+    const entryKeys = Object.keys(entry)
+    requireInput(entryKeys.every(k => k === 'path' || k === 'sha256' || k === 'roles'), `projectKnowledge.entries[${idx}] 仅允许 path、sha256、roles 受控字段`)
+    const { path: p, sha256: s, roles } = entry
+    requireInput(typeof p === 'string' && p.length > 0 && Buffer.byteLength(p, 'utf8') <= MAX_PK_PATH_BYTES, `projectKnowledge.entries[${idx}].path 无效或超过 ${MAX_PK_PATH_BYTES} 字节`)
+    requireInput(
+      !/[\x00-\x1f\x7f|\\]/.test(p) &&
+      !PK_SCHEME_RE.test(p) &&
+      !PK_ENCODED_TRAVERSAL_RE.test(p) &&
+      !p.startsWith('/') &&
+      !p.endsWith('/') &&
+      !p.includes('//'),
+      `projectKnowledge.entries[${idx}].path 非规范单行相对路径`,
+    )
+    const segments = p.split('/')
+    requireInput(segments.every(seg => seg.length > 0 && seg !== '.' && seg !== '..'), `projectKnowledge.entries[${idx}].path 含非法路径段`)
+    requireInput(!seenPaths.has(p), `projectKnowledge.entries 包含重复路径：${p}`)
+    seenPaths.add(p)
+    requireInput(typeof s === 'string' && SHA256_LOWER.test(s), `projectKnowledge.entries[${idx}].sha256 须为 64 位小写十六进制`)
+    requireInput(Array.isArray(roles) && roles.length >= 1 && new Set(roles).size === roles.length && roles.every(r => typeof r === 'string' && allowedRoles.includes(r)), `projectKnowledge.entries[${idx}].roles 无效`)
+    return { path: p, sha256: s, roles: [...roles] }
+  })
+
+  requireInput(seenPaths.has('AGENTS.md'), 'projectKnowledge.entries 必须包含根 AGENTS.md')
+  normalized.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+  const expectedFp = digestText(normalized.map(e => `${e.path}\0${e.sha256}\n`).join(''))
+  requireInput(expectedFp === input.batchFingerprint, 'projectKnowledge.batchFingerprint 与 entries 规范算式不一致')
+  return { batchFingerprint: input.batchFingerprint, entries: normalized }
+}
+
+function renderProjectKnowledgeSection(projectKnowledge) {
+  if (!projectKnowledge) return ''
+  return `## 项目知识输入\n\n批次指纹：\`${projectKnowledge.batchFingerprint}\`\n\n${table(
+    ['规范相对路径', '内容 SHA-256', '适用角色'],
+    projectKnowledge.entries.map(e => [e.path, e.sha256, e.roles.join('、')]),
+  )}`
+}
+
 export function businessCoverage(value) {
   const rows = objectArray(value, 'businessCoverage', Number.MAX_SAFE_INTEGER)
   requireInput(rows.length, '业务复核必须提供覆盖依据')
@@ -287,6 +340,7 @@ export function renderTechnicalReview(change, input, context) {
     `## 已确认风险详细清单\n\n${table(FINDING_COLUMNS, all.map(findingRow))}`,
     ...(all.length ? [`## 问题卡片\n\n${cards(all)}`] : []),
     `## 「有条件通过」的条件清单\n\n${conditions.length ? table(['条件ID', '来源维度', '来源 finding ID', '条件内容', '对应任务或行号', '状态'], conditions.map(item => [item.id, item.role, item.finding, item.wording, item.location, item.status])) : '无'}`,
+    renderProjectKnowledgeSection(input.projectKnowledge),
     `## 评审输入版本\n\n登记基线序号：${baselineSequence}\n\n任务内容 SHA-256：\`${expected.taskContent}\`\n\n${table(['规划文件', '原始 SHA-256'], Object.entries(expected.planning).filter(([, sha]) => sha !== null))}`,
     ...(verdict === 'READY_FOR_HUMAN_APPROVAL' ? [`定稿轮：${round}`] : []),
     registrations,
@@ -440,7 +494,7 @@ function qualitySections(prior, evidence = {}, axis) {
   return sections
 }
 
-export function renderQualityReview(change, findings, baseline, { prior, evidence, carried = false } = {}) {
+export function renderQualityReview(change, findings, baseline, { prior, evidence, carried = false, projectKnowledge } = {}) {
   const reports = {}
   const summaries = []
   for (const role of QUALITY_AXES) {
@@ -466,8 +520,9 @@ export function renderQualityReview(change, findings, baseline, { prior, evidenc
     `# 双轴评审汇总（${change}）`,
     `## 双轴结论\n\n${table(['评审轴', '结论', 'Blocker 数', 'Major 数', 'Minor 数'], summaries)}`,
     ...(findings.some(item => item.status === 'open') ? [`## 问题卡片\n\n${cards(findings.filter(item => item.status === 'open'))}`] : []),
+    renderProjectKnowledgeSection(projectKnowledge),
     `${baseline.trimEnd()}${carried ? '\n- Carried Axis: spec-fidelity' : ''}\nCode Review Verdict: ${verdict}`,
-  ])
+  ].filter(Boolean))
   return { reports, summary, verdict, counts: counts(findings) }
 }
 

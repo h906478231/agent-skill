@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, existsSync, openSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
-import { readActionCategory } from './lib/render-markdown.mjs'
+import { normalizeProjectKnowledge, readActionCategory } from './lib/render-markdown.mjs'
 import { GIT_TREE_FINGERPRINT as FINGERPRINT, readVerifyFields, SLICE_HEADING } from './verify-report-fields.mjs'
 import { matchesApproval, planningChain, verifiedBaseline, preReview, REVIEW_ROLES as ROLES, requiredRoles, reviewScope } from './lib/pre-review.mjs'
 import { numberedHeader, unfencedIndices, section, cells, tableRows, unfencedBody, planSections, PLAN_FILES, planNumber, readPlanVersion, planDifferences, planRegistrations, verifiedPlan } from './lib/planning.mjs'
@@ -773,7 +773,7 @@ function publish(root, request, replay) {
       requireThat(oldScope.round === scope.round && oldScope.previous === scope.previous &&
         oldScope.planningHash === scope.planningHash && same(oldScope.roles, scope.roles), '冻结后只能补齐原版本待执行专项')
       if (scope.pendingRoles.length) {
-        requireThat(replay || same(scope.pendingRoles, oldScope.pendingRoles) &&
+        requireThat(replay || same([...scope.pendingRoles].sort(), [...oldScope.pendingRoles].sort()) &&
           same(scope.rerun, ['business']) && [...roleData(reports.business).history.values()].some(row =>
             !row.withdrawn && row.original && isOpenGoalBlocker(row.original) &&
             roleData(text(root, rolePath('business'))).findings.byId.has(row.id)),
@@ -790,7 +790,7 @@ function publish(root, request, replay) {
       const business = roleData(reports.business)
       // 原轮次已记录过阻断，允许登记负责人处理结果，但不能把待执行改成通过。
       const resolving = oldScope?.previous === scope.previous && oldScope.round === scope.round &&
-        same(oldScope.pendingRoles, scope.pendingRoles) && [...business.history.values()].some(record =>
+        same([...oldScope.pendingRoles].sort(), [...scope.pendingRoles].sort()) && [...business.history.values()].some(record =>
           !record.withdrawn && record.original && isOpenGoalBlocker(record.original) &&
           business.ledger.byId.get(record.id)?.cells[4] === scope.round)
       requireThat(verdict(request.summary) === BLOCKED && reports.business &&
@@ -886,9 +886,11 @@ function publish(root, request, replay) {
   const indexes = request.statePatch?.technicalReview?.findings ?? []
   requireThat(Array.isArray(indexes) && indexes.length <= 100, '发布状态的 finding 索引无效')
   const findings = indexes.map(({ id, role, severity, goalRelation, actionCategory, status }) => ({ id, role, severity, goalRelation, actionCategory, status }))
+  const projectKnowledge = normalizeProjectKnowledge(request.statePatch?.technicalReview?.projectKnowledge, ROLES)
   const commit = publicationState(root, request, 'technicalReview', digestText(unsignedReview(summary)), {
     verdict: verdict(summary), counts: request.statePatch?.technicalReview?.counts, findings,
     ...(request.previous && { previous: request.previous, pendingRoles: [...waiting] }),
+    ...(projectKnowledge ? { projectKnowledge } : {}),
   })
   const state = !request.statePatch && reviewReceipt(summary) && readManagedState(root)
   const commitCompatibility = state && prepareOpsxState(root, { ...state, technicalReview: {

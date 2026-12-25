@@ -9,7 +9,7 @@
 
 `skills/openspec-*` 与 `claude/commands/opsx` 中供 agent 执行的规则 SHALL 只引用随 Skill 分发的文件，或业务项目自己的文件。它们 MUST NOT 要求读取本仓的 `docs/adr/`、`workflow/` 文档，也 MUST NOT 用本仓决策编号代替规则内容。`AGENTS.md` SHALL 写明这条原则，`CLAUDE.md` 不重复。
 
-下列用法保留：业务项目自己的 `docs/adr/` 与 `CONTEXT.md`、旧设计中的「按 ADR-0016」兼容说明、只在维护本仓时生效的业务规则基线提醒。
+下列用法保留：业务项目自己的 `docs/adr/` 与 `CONTEXT.md` 及旧设计中的「按 ADR-0016」兼容说明。通用 Skill SHALL 从项目声明定位业务规则，不能写死源码仓的基线目录。本仓的维护提醒由项目入口提供。
 
 #### Scenario: 业务项目没有源码仓文档
 - **WHEN** 业务项目安装 Skill 与命令，项目中没有本仓的 `docs/adr/` 与 `workflow/`
@@ -32,12 +32,16 @@
 - **THEN** 测试失败，输出该文件与行号
 
 #### Scenario: 保留用法不误报
-- **WHEN** 文件只含本仓基线提醒、「按 ADR-0016」兼容说明，或 `docs/adr/NNNN-<slug>.md` 占位写法
+- **WHEN** 文件只含通用的项目知识入口说明、「按 ADR-0016」兼容说明，或 `docs/adr/NNNN-<slug>.md` 占位写法
 - **THEN** 测试通过
 
 #### Scenario: 放行文字所在的行另有引用
-- **WHEN** 基线提醒所在的行增加「见 ADR-0099」
+- **WHEN** 旧设计兼容说明所在的行增加「见 ADR-0099」
 - **THEN** 测试仍然失败
+
+#### Scenario: 维护提醒不能作为固定路径的例外
+- **WHEN** 通用 Skill 在本仓维护条件下引用 `workflow/business-rules/README.md`
+- **THEN** 扫描报告文件及行号。本仓 `AGENTS.md` 中指向该文档的项目声明不属于扫描对象
 
 ### Requirement: 技术评审 SHALL 使用本次安装的规则
 

@@ -25,7 +25,7 @@ When ready to implement, run /opsx:apply（本仓自加：先按下文 Output �
 
 **Input**: The user's request should include a change name (kebab-case) OR a description of what they want to build.
 
-仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。提案或 ff 采纳前提示，写入前复核。
+**项目知识导航（本仓自加）**：按 `../openspec-explore/shared/business-rule-discovery.md` 调用 `<SKILL_DIR>/../openspec-explore/scripts/project-knowledge.mjs`（仅使用本次选定安装绝对路径，缺件即报缺失相对路径并停止，不回退其他副本）先 `discover` 再按需 `freeze` 读取项目声明的相关知识与业务规则；涉及业务规则变化时在提案或 `/opsx:ff` 采纳前提示、写入前复核，无导航小节时不新增门槛。
 
 **Steps**
 

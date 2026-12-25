@@ -16,7 +16,7 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
 
 **Input**: Optionally specify a change name. If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
 
-仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。更新前提示，写入前复核。
+**项目知识导航（本仓自加）**：按 `../openspec-explore/shared/business-rule-discovery.md` 调用 `<SKILL_DIR>/../openspec-explore/scripts/project-knowledge.mjs`（仅使用本次选定安装绝对路径，缺件即报缺失相对路径并停止，不回退其他副本）先 `discover` 再按需 `freeze` 读取项目声明的相关知识与业务规则；涉及业务规则变化时在更新采纳前提示、写入前复核，无导航小节时不新增门槛。
 
 **Steps**
 

@@ -20,9 +20,9 @@ Enter explore mode. Think deeply. Visualize freely. Follow the conversation wher
 
 **主规格模式（本仓自加）**：按 `../openspec-technical-review/shared/specs-mode.md` 读取 `specs_mode`。在 `local` 模式下，从当前实现仓代码核实现行行为。`openspec/specs/` 不作为现行基线。
 
----
+**项目知识导航（本仓自加）**：按 `shared/business-rule-discovery.md` 通过 `<SKILL_DIR>/scripts/project-knowledge.mjs` 先 `discover` 再按需 `freeze` 读取项目声明的相关知识与业务规则；无导航小节时沿用既有分析方式，不新增接入门槛。发现业务规则差异时按原输入首次提示、只讨论、不写文件。
 
-仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。首次发现差异就提示，只讨论，不写文件。
+---
 
 ## The Stance
 

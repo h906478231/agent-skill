@@ -6,7 +6,7 @@ description: OpenSpec 实现后双轴独立评审（Phase 5.5）。在 openspec 
 # 实现后双轴评审
 
 MVP 与 L2/L3 必需，L0/L1 推荐。先核对任务、切片证据、实现后修改与适用的变更终点。区分全量和增量，按 `shared/dual-axis-review.md` 判定哪些轴需要重跑、能否沿用；Sonar 适用性取 `shared/sonar-scan.md`。
-仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。定稿后建议改变条件时只报告，主会话采纳前提示，不重开冻结方案。
+**项目知识导航（本仓自加）**：按 `../openspec-explore/shared/business-rule-discovery.md` 调用 `<SKILL_DIR>/../openspec-explore/scripts/project-knowledge.mjs`（仅使用本次选定安装绝对路径，缺件即报缺失相对路径并停止，不回退其他副本）执行 `discover`/`freeze`/`verify`；涉及业务规则定稿后建议改变条件时只报告，主会话采纳前提示，不重开冻结方案。
 
 ## 执行步骤
 ### Step 1 — 固定实现基线
@@ -14,10 +14,10 @@ MVP 与 L2/L3 必需，L0/L1 推荐。先核对任务、切片证据、实现后
 运行 `implementation-gate.mjs baseline <changeRoot>`，已提交实现用 `--base`，增量用 `--since`。固定范围和指纹，评审期间保持实现不变。缺 diff 时先完成 apply。
 ### Step 2 — 两个独立评审者
 
-Standards 与 Spec Fidelity 并行，互不读取对方报告。分发 skill 路径、变更路径、同一基线、独立角色规则（`roles/standards.md`、`roles/spec-fidelity.md`）和适当的旧轴历史。环境不支持子 agent 时依次执行并标明「顺序执行（独立性降级）」。
+进入双轴前，受管变更若 `.opsx/state.json` 存在 `technicalReview.projectKnowledge`，须先以 `<SKILL_DIR>/../openspec-explore/scripts/project-knowledge.mjs verify` 复核（失配即阻断，不复用旧结论）；非受管变更换会话后重跑 `discover`/`freeze` 核对（禁止反解析 Markdown 表格）。Standards 与 Spec Fidelity 并行，互不读取对方报告。主会话经同版 `freeze` 与每批次动态防闭合围栏按最小职责裁剪分发脱敏事实（Standards 只取明文硬约定且不把风格偏好升为硬约定，Spec Fidelity 只取已确认业务规则与场景），连同 skill 路径、变更路径、同一基线、独立角色规则（`roles/standards.md`、`roles/spec-fidelity.md`）和适当的旧轴历史一并交付。环境不支持子 agent 时依次执行并标明「顺序执行（独立性降级）」。
 ### Step 3 — 发布并核对
 
-按 `../openspec-technical-review/shared/artifact-publication.md` 用 `opsx quality-publish` 汇总双轴，核对固定指纹。旧格式报告和增量沿用按 `shared/dual-axis-review.md`。运行 `implementation-gate.mjs review` 核对结果。Sonar 已配置时执行 `shared/sonar-scan.md`。
+按 `../openspec-technical-review/shared/artifact-publication.md` 用 `opsx quality-publish` 汇总双轴（命中项目知识时传入受控 `projectKnowledge` 写入独立 `## 项目知识输入` 节与 `qualityReview.projectKnowledge` 槽位，沿用 Spec Fidelity 时执行对称一致性校验），核对固定指纹。旧格式报告和增量沿用按 `shared/dual-axis-review.md`。运行 `implementation-gate.mjs review` 核对结果。Sonar 已配置时执行 `shared/sonar-scan.md`。
 ### Step 6 — 处理未闭环问题
 
 依据 `shared/dual-axis-review.md`「动作类别」核对开放 Blocker、Major 和列为条件的 Minor，并询问用户。来自 Major 的未处理条件视同 Blocker；来自 Minor 的条件只询问，不阻断归档。无需新一轮时也执行已选方案的闭环检查，不生成新基线。

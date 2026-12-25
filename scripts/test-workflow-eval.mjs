@@ -279,8 +279,8 @@ test('隔离回退两次后旧命令仍可用，恢复只读取历史',async t=>
   const {dir,plan}=setup(t)
   const {cpSync}=await import('node:fs')
   const {createHash}=await import('node:crypto')
-  const maintained=['AGENTS.md', ...['explore','propose','update-change','technical-review','code-quality'].map(name=>`skills/openspec-${name}/SKILL.md`)]
-  const files=['package.json','scripts/workflow-eval.mjs',...maintained]
+  const skills=['explore','propose','update-change','technical-review','code-quality'].map(name=>`skills/openspec-${name}/SKILL.md`)
+  const files=['package.json','scripts/workflow-eval.mjs','AGENTS.md',...skills]
   const repo=join(dir,'repo')
   const copy=file=>cpSync(file,join(repo,file),{recursive:true})
   for (const file of [...files,'workflow/business-rules','scripts/fixtures/workflow','scripts/lib','scripts/test-stage-handoff.mjs','skills/openspec-technical-review/shared/phases.md']) copy(file)
@@ -300,12 +300,19 @@ test('隔离回退两次后旧命令仍可用，恢复只读取历史',async t=>
     return files
   }
   const before=snapshot()
+  let firstDeactivatedAgents=null
   for (let i=0;i<2;i++) {
-    for(const file of maintained) {
-      const path=join(repo,file)
-      writeFileSync(path,readFileSync(path,'utf8').replace(/^仅维护本仓 OpenSpec 工作流.*\n\n/m,''))
-      assert.doesNotMatch(readFileSync(path,'utf8'),/workflow\/business-rules/)
+    for(const file of skills) {
+      assert.doesNotMatch(readFileSync(join(repo,file),'utf8'),/workflow\/business-rules/)
     }
+    const agentsPath=join(repo,'AGENTS.md')
+    const nextAgents=readFileSync(agentsPath,'utf8').replace(/^\|[^\n]*workflow\/business-rules\/README\.md[^\n]*\|\n?/m,'')
+    writeFileSync(agentsPath,nextAgents)
+    assert.doesNotMatch(nextAgents,/workflow\/business-rules/)
+    assert.match(nextAgents,/## 项目知识导航/)
+    assert.match(nextAgents,/workflow\/README\.md/)
+    if (i===0) firstDeactivatedAgents=nextAgents
+    else assert.equal(nextAgents,firstDeactivatedAgents,'二次停用 AGENTS.md 必须幂等')
     const path=join(repo,'package.json')
     const pkg=JSON.parse(readFileSync(path))
     delete pkg.scripts['test:workflow']

@@ -28,8 +28,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { text as planningText, hash as fileHash, section, cells } from './lib/planning.mjs'
 import { batchHash, matchesApproval, planningChain, verifiedBaseline, preReview, parseDecision, decisionRecord, requiredRoles, reviewScope } from './lib/pre-review.mjs'
-import { changedPlanning, digestText, PLANNING_TIERS, planningVersion, prepareOpsxState, publicationMarker, readOpsxState, reviewReceipt, unsignedReview } from './lib/opsx-state.mjs'
-import { businessCoverage, findingIndex, normalizeConditions, normalizeFindings, normalizeQualityEvidence, normalizeTechnicalClosures, normalizeVerification, QUALITY_AXES, qualityHistory, renderQualityReview, renderTechnicalReview, renderVerification, TECHNICAL_ROLES } from './lib/render-markdown.mjs'
+import { changedPlanning, digestText, PLANNING_TIERS, planningVersion, prepareOpsxState, publicationMarker, readOpsxState, reportCommitted, reviewReceipt, unsignedReview } from './lib/opsx-state.mjs'
+import { businessCoverage, findingIndex, normalizeConditions, normalizeFindings, normalizeProjectKnowledge, normalizeQualityEvidence, normalizeTechnicalClosures, normalizeVerification, QUALITY_AXES, qualityHistory, renderQualityReview, renderTechnicalReview, renderVerification, TECHNICAL_ROLES } from './lib/render-markdown.mjs'
 
 /** 退出码常量：成功 / 门禁阻断 / 参数或环境错误。 */
 const EXIT = Object.freeze({ OK: 0, BLOCKED: 1, ERROR: 2 })
@@ -266,8 +266,10 @@ function cmdReviewPublish(argv) {
         pendingRoles.some(k => !roles.includes(k) || rerun.includes(k) || k === 'business') ||
         pendingRoles.length && !(versioned && rerun.includes('business'))) throw new Error('待执行专项与实跑范围不符')
     const old = versioned && reviewScope(planningText(root, 'review-summary.md'))
+    const sortedPending = [...pendingRoles].sort()
+    const oldSortedPending = old?.pendingRoles ? [...old.pendingRoles].sort() : []
     const resolving = old?.pendingRoles?.length > 0 && old.previous === fact.previous && old.round === round &&
-      JSON.stringify(old.pendingRoles) === JSON.stringify(pendingRoles) && input.closures?.some(c => c.role === 'business')
+      JSON.stringify(oldSortedPending) === JSON.stringify(sortedPending) && input.closures?.some(c => c.role === 'business')
     const reused = roles.filter(k => !rerun.includes(k) && !pendingRoles.includes(k))
     if (versioned && reused.length) {
       if (reused.some(k => !old?.reports?.[k] || old.pendingRoles.includes(k) || old.reports[k] !== expected.reports[`review/${k}.md`] ||
@@ -275,11 +277,40 @@ function cmdReviewPublish(argv) {
     }
     if (input.conditions?.some(c => pendingRoles.includes(c.role))) throw new Error('待执行专项不可提交条件')
     const coverage = rerun.includes('business') ? businessCoverage(input.businessCoverage) : undefined
+    const projectKnowledge = normalizeProjectKnowledge(input.projectKnowledge, TECHNICAL_ROLES)
     return { roles, rerun, round, expected, baselineSequence, pendingRoles, resolving, solution: fact.solution, signals: fact.signals, reuseBasis: input.reuseBasis, previous: versioned ? fact.previous : undefined, businessCoverage: coverage, tier: input.tier ?? state?.tier ?? 'MVP',
-      findings: normalizeFindings(input.findings, rerun), closures: normalizeTechnicalClosures(input.closures, rerun), conditions: normalizeConditions(input.conditions) }
+      findings: normalizeFindings(input.findings, rerun), closures: normalizeTechnicalClosures(input.closures, rerun), conditions: normalizeConditions(input.conditions),
+      ...(projectKnowledge !== undefined ? { projectKnowledge } : {}) }
   })
   // resolving 由磁盘上的上次发布推导，不属于请求；中断后重放时它可能变化。
   const receipt = digestText(JSON.stringify({ ...input, resolving: undefined }))
+  const diskSummary = planningText(root, 'review-summary.md')
+  const reused = input.roles.filter(k => !input.rerun.includes(k) && !input.pendingRoles.includes(k))
+  const replaying = Boolean(
+    state &&
+    diskSummary &&
+    !reportCommitted(unsignedReview(diskSummary), state.technicalReview) &&
+    reviewReceipt(diskSummary) === receipt,
+  )
+  let effectiveProjectKnowledge = input.projectKnowledge
+  if (state) {
+    const priorPK = state.technicalReview?.projectKnowledge ?? null
+    if (replaying) {
+      if (effectiveProjectKnowledge === undefined && /^## 项目知识输入[ \t]*$/m.test(diskSummary) && priorPK) {
+        effectiveProjectKnowledge = priorPK
+      }
+    } else if (reused.length > 0 || input.resolving) {
+      if (priorPK) {
+        if (effectiveProjectKnowledge === undefined) {
+          effectiveProjectKnowledge = priorPK
+        } else if (effectiveProjectKnowledge.batchFingerprint !== priorPK.batchFingerprint) {
+          throw new OpsxError('沿用角色或处理业务阻断期间项目知识批次指纹不一致，请按 BR-006 重核业务或全量重跑', EXIT.BLOCKED)
+        }
+      } else if (effectiveProjectKnowledge !== undefined) {
+        throw new OpsxError('原评审批次无项目知识输入，沿用角色或处理业务阻断时禁止新增项目知识批次，请取消沿用并全量重跑', EXIT.BLOCKED)
+      }
+    }
+  }
   const context = reviewWrite('publication-context', root)
   const submitted = input.conditions.filter(item => input.rerun.includes(item.role))
   const conflict = submitted.find(item => context.conditions.some(old =>
@@ -296,12 +327,18 @@ function cmdReviewPublish(argv) {
     return item.status === '已写入' && previous && (previous.landingChanged || previous.status === '待处理' || previous.location !== item.location) && !conditionLandings[item.id]
       ? { ...item, status: '待处理', location: '' } : item
   })
-  const candidate = validatedPublication(() => renderTechnicalReview(change, input, {
+  const candidate = validatedPublication(() => renderTechnicalReview(change, { ...input, projectKnowledge: effectiveProjectKnowledge }, {
     ...context, conditionReady: input.conditions.every(item => item.status !== '待处理'),
   }))
   const { expected, roles, baselineSequence } = input
   const summary = state ? `${publicationMarker(receipt)}\n${candidate.summary}` : candidate.summary
-  const statePatch = { technicalReview: { findings: findingIndex(candidate.findings), counts: candidate.counts } }
+  const statePatch = {
+    technicalReview: {
+      findings: findingIndex(candidate.findings),
+      counts: candidate.counts,
+      ...(effectiveProjectKnowledge ? { projectKnowledge: effectiveProjectKnowledge } : {}),
+    },
+  }
   const result = reviewWrite('publish', root, { expected, roles, baselineSequence, reports: candidate.reports, summary, receipt, statePatch, conditionLandings, previous: input.previous })
   process.stdout.write(`${JSON.stringify(result)}\n`)
   return EXIT.OK
@@ -317,13 +354,14 @@ function cmdQualityPublish(argv) {
   const { change, root, repo, flags } = publicationArgs('quality-publish', argv)
   const cleanBaseline = body => body.replace(/^- Baseline Recorded At:.*\n/m, '').trimEnd()
   const field = (body, key) => body.match(new RegExp(`^- ${key}: (\\S+)$`, 'm'))?.[1]
-  const { expectedFingerprint, fixedBaseline, findings, evidence, carried } = publicationInput(input => {
+  const { expectedFingerprint, fixedBaseline, findings, evidence, carried, projectKnowledge } = publicationInput(input => {
     if (typeof input.baseline !== 'string' || !field(input.baseline, 'Fingerprint') || !field(input.baseline, 'Base Commit')) throw new Error('双轴发布需要评审前固定的基线')
     if (input.carriedAxis !== undefined && input.carriedAxis !== 'spec-fidelity') throw new Error('只有 Spec Fidelity 可以沿用')
     const carried = input.carriedAxis === 'spec-fidelity'
     const evidence = normalizeQualityEvidence(input.evidence)
     if (carried && evidence['spec-fidelity']) throw new Error('沿用 Spec Fidelity 时不可替换该轴证据')
-    return { expectedFingerprint: input.expectedFingerprint, carried, evidence,
+    const projectKnowledge = normalizeProjectKnowledge(input.projectKnowledge, QUALITY_AXES)
+    return { expectedFingerprint: input.expectedFingerprint, carried, evidence, projectKnowledge,
       fixedBaseline: cleanBaseline(input.baseline),
       findings: normalizeFindings(input.findings, carried ? ['standards'] : QUALITY_AXES, { quality: true }) }
   })
@@ -360,8 +398,22 @@ function cmdQualityPublish(argv) {
     if (state && carriedSpec && state.qualityReview?.reports?.['review/spec-fidelity.md']?.digest !== digestText(prior['spec-fidelity'])) {
       throw new OpsxError('沿用的规格轴缺少原发布依据', EXIT.BLOCKED)
     }
-    const candidate = validatedPublication(() => renderQualityReview(change, all, baseline, { carried, evidence, prior }))
-    const receipt = publicationMarker(digestText(JSON.stringify([baseline, all])))
+    let effectiveProjectKnowledge = projectKnowledge
+    if (state && carried) {
+      const priorPK = state.qualityReview?.projectKnowledge ?? null
+      if (priorPK) {
+        if (effectiveProjectKnowledge === undefined) {
+          effectiveProjectKnowledge = priorPK
+        } else if (effectiveProjectKnowledge.batchFingerprint !== priorPK.batchFingerprint) {
+          throw new OpsxError('沿用 Spec Fidelity 时项目知识批次指纹不一致，请取消沿用并全量重跑双轴评审', EXIT.BLOCKED)
+        }
+      } else if (effectiveProjectKnowledge !== undefined) {
+        throw new OpsxError('原双轴评审无项目知识输入，沿用 Spec Fidelity 时禁止新增项目知识批次，请取消沿用并全量重跑', EXIT.BLOCKED)
+      }
+    }
+    const candidate = validatedPublication(() => renderQualityReview(change, all, baseline, { carried, evidence, prior, projectKnowledge: effectiveProjectKnowledge }))
+    const receiptPayload = effectiveProjectKnowledge ? [baseline, all, effectiveProjectKnowledge] : [baseline, all]
+    const receipt = publicationMarker(digestText(JSON.stringify(receiptPayload)))
     const reports = Object.entries({ ...candidate.reports, 'code-review-summary': candidate.summary }).map(([name, body]) =>
       [`review/${name}.md`, state ? `${receipt}\n${body}` : body])
     const commit = state && prepareOpsxState(root, { ...state, qualityReview: {
@@ -370,6 +422,7 @@ function cmdQualityPublish(argv) {
         ...(carriedSpec ? [['review/spec-fidelity.md', state.qualityReview.reports['review/spec-fidelity.md']]] : []),
         ...reports.map(([file, body]) => [file, { digest: digestText(body) }]),
       ]),
+      ...(effectiveProjectKnowledge ? { projectKnowledge: effectiveProjectKnowledge } : {}),
     } })
     try { mkdirSync(reviewDir) } catch (error) { if (error.code !== 'EEXIST') throw error }
     if (!lstatSync(reviewDir).isDirectory()) throw new OpsxError('评审报告目录不是普通目录')

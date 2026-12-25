@@ -1221,7 +1221,6 @@ test('遗留问题清单：命令、技能、进度视图、归档出口与发�
  */
 const SOURCE_REPO_REF = /ADR-\d{4}|docs\/adr\/\d{4}|workflow\/[^\s`'"]*\.md|决策\s*[①-⑳㉑-㉟㊱-㊿]/
 const FINDING_FORMAT = `${REVIEW_RULES}/finding-format.md`
-const BASELINE_REMINDER_PATH = /(?<=仅维护本仓 OpenSpec 工作流且存在\s*)`?workflow\/business-rules\/README\.md`?/
 const LEGACY_THREAT_HEADER = ['旧字段值', '映射目标']
 const LEGACY_THREAT_SOURCE = '按 ADR-0016'
 const LEGACY_THREAT_TARGET = '按技能共享规则'
@@ -1343,9 +1342,6 @@ function findSourceRepoRefs(file, text) {
   const legacyMapping = file === FINDING_FORMAT ? parseLegacyThreatModelMapping(text) : null
   text.split('\n').forEach((line, index) => {
     let rest = line
-    if (rest.trimStart().startsWith('仅维护本仓 OpenSpec 工作流且存在')) {
-      rest = rest.replace(BASELINE_REMINDER_PATH, '')
-    }
     if (legacyMapping?.ok && index === legacyMapping.validLineIndex) {
       rest = stripAllowedFirstCell(rest)
     }
@@ -1448,6 +1444,10 @@ test('执行规则随 Skill 提供：扫描 Skill 与命令，不依赖源码仓
   assert.deepEqual(findSourceRepoRefs(sampleFile, '普通行见 `workflow/business-rules/README.md`'), [`${sampleFile}:1`])
   assert.deepEqual(findSourceRepoRefs(sampleFile, '其他文件写按 ADR-0016'), [`${sampleFile}:1`])
   assert.deepEqual(
+    findSourceRepoRefs(sampleFile, '仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。'),
+    [`${sampleFile}:1`],
+  )
+  assert.deepEqual(
     findSourceRepoRefs(sampleFile, '仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，见 ADR-0099'),
     [`${sampleFile}:1`],
   )
@@ -1456,11 +1456,8 @@ test('执行规则随 Skill 提供：扫描 Skill 与命令，不依赖源码仓
     [`${FINDING_FORMAT}:1`],
   )
 
-  // 放行与占位写法：本仓基线提醒与业务项目 ADR 占位符不误报。
-  assert.deepEqual(
-    findSourceRepoRefs(sampleFile, '仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时，按该文件核对业务规则基线。'),
-    [],
-  )
+  // 放行与占位写法：通用项目知识导航说明与业务项目 ADR 占位符不误报。
+  assert.deepEqual(findSourceRepoRefs(sampleFile, '按 `../openspec-explore/shared/business-rule-discovery.md` 发现项目声明。'), [])
   assert.deepEqual(findSourceRepoRefs(sampleFile, '记录到 `docs/adr/NNNN-<slug>.md`（ADR-NNNN）'), [])
 
   // 全量扫描：skills/openspec-* 的 .md 与 .workflow.js，以及 claude/commands/opsx 的 .md。
@@ -1482,7 +1479,10 @@ test('执行规则随 Skill 提供：原则只写在 AGENTS.md 基本原则，CL
   assert.match(principles, /项目规范由项目提供/)
   assert.match(principles, /选定安装定位/)
   assert.match(principles, /非契约.*不作为测试/)
-  assert.ok(agents.includes('仅维护本仓 OpenSpec 工作流且存在 `workflow/business-rules/README.md` 时'), 'AGENTS.md 应保留本仓业务规则提醒')
+  const navSection = sectionBody(agents, '项目知识导航')
+  assert.match(navSection, /workflow\/business-rules\/README\.md/, 'AGENTS.md「项目知识导航」应声明本仓业务规则基线入口')
+  assert.match(navSection, /直接修改前先比较原输入，核实决定后再写入/, 'AGENTS.md 基线声明行应保留直接修改前提示')
+  assert.ok(!(await bundledRuleFiles()).includes('AGENTS.md'), '本仓 AGENTS.md 不属于通用 Skill 扫描对象')
 })
 
 test('独立安装回归：仅复制最少必读资源到临时项目可定位且缺件报错，同包共享规则与命令无 Glob 后备', async t => {
@@ -1513,6 +1513,8 @@ test('独立安装回归：仅复制最少必读资源到临时项目可定位�
     'openspec-technical-review/scripts/opsx.mjs',
     'openspec-explore/shared/operating-assumptions.md',
     'openspec-explore/shared/first-principles.md',
+    'openspec-explore/shared/business-rule-discovery.md',
+    'openspec-explore/scripts/project-knowledge.mjs',
     'openspec-change-overview/shared/phase3-gate.md',
   ]
   for (const version of ['v1', 'v2']) {

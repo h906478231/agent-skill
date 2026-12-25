@@ -309,3 +309,32 @@ test('本仓库当前的阶段表通过检查：交接、委托命令、引用�
   assert.ok(stageRows.length >= 10, `阶段表只解析出 ${stageRows.length} 行`)
   assert.ok(elapsed < 1000, `检查耗时 ${Math.round(elapsed)} ms，超过 1 秒`)
 })
+
+test('跨阶段项目知识交接：七个阶段入口共用发现规则，受管双槽位与非受管降级及命令授权边界齐全', async () => {
+  const { existsSync, readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  // 最小隔离副本只复制 phases.md，不要求存在全部完整阶段文件
+  if (!existsSync(join(REPO_ROOT, 'skills/openspec-explore/shared/business-rule-discovery.md'))) return
+  for (const name of [
+    'openspec-explore',
+    'openspec-propose',
+    'openspec-update-change',
+    'openspec-technical-review',
+    'openspec-apply-change',
+    'openspec-code-quality',
+    'openspec-verify-change',
+  ]) {
+    const body = readFileSync(join(REPO_ROOT, `skills/${name}/SKILL.md`), 'utf8')
+    assert.match(body, /business-rule-discovery\.md/, `${name} 未接入项目知识发现规则`)
+    assert.match(body, /project-knowledge\.mjs/, `${name} 未绑定只读脚本定位`)
+  }
+  const quality = readFileSync(join(REPO_ROOT, 'skills/openspec-code-quality/SKILL.md'), 'utf8')
+  const verify = readFileSync(join(REPO_ROOT, 'skills/openspec-verify-change/SKILL.md'), 'utf8')
+  const apply = readFileSync(join(REPO_ROOT, 'skills/openspec-apply-change/SKILL.md'), 'utf8')
+  assert.match(quality, /technicalReview\.projectKnowledge/)
+  assert.match(quality, /qualityReview\.projectKnowledge/)
+  assert.match(verify, /technicalReview\.projectKnowledge.*qualityReview\.projectKnowledge/)
+  assert.match(verify, /禁止反解析 Markdown 表格/)
+  assert.match(apply, /technicalReview\.projectKnowledge/)
+  assert.match(apply, /逐字字面授权/)
+})

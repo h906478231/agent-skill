@@ -1,7 +1,7 @@
 import test from 'node:test'
 import { resolveVersion } from './lib/workflow-replay.mjs'
 import assert from 'node:assert/strict'
-import { cpSync, existsSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -79,10 +79,54 @@ test('已有决定也提醒，重复、异源与版本冲突保留原记录', t 
   assert.equal(readFileSync(current, 'utf8'), saved)
 })
 test('维护入口共用提醒，场景索引可重建', () => {
-  for (const name of ['AGENTS.md', ...['explore','propose','update-change','technical-review','code-quality'].map(n => `skills/openspec-${n}/SKILL.md`)]) {
-    assert.match(readFileSync(name,'utf8'), /workflow\/business-rules\/README.md/)
+  const agents = readFileSync('AGENTS.md', 'utf8')
+  assert.match(agents, /## 项目知识导航/)
+  assert.match(agents, /workflow\/business-rules\/README\.md/)
+  assert.match(agents, /直接修改前先比较原输入，核实决定后再写入/)
+
+  for (const [name, timing] of [
+    ['explore', /首次提示|只讨论/],
+    ['propose', /\/opsx:ff.*采纳前提示.*写入前复核/],
+    ['update-change', /更新采纳前提示.*写入前复核/],
+    ['technical-review', /只报告.*主会话采纳前提示/],
+    ['code-quality', /只报告.*主会话采纳前提示/],
+  ]) {
+    const body = readFileSync(`skills/openspec-${name}/SKILL.md`, 'utf8')
+    assert.doesNotMatch(body, /workflow\/business-rules\/README\.md/, `skills/openspec-${name}/SKILL.md 不应硬编码本仓路径`)
+    assert.match(body, /business-rule-discovery\.md/, `skills/openspec-${name}/SKILL.md 应引用共享发现说明`)
+    assert.match(body, timing, `skills/openspec-${name}/SKILL.md 缺少对应提醒时机`)
   }
+  const ffCmd = readFileSync('claude/commands/opsx/ff.md', 'utf8')
+  assert.match(ffCmd, /skills\/openspec-propose\/SKILL\.md/, '/opsx:ff 应转调 openspec-propose 保留提醒覆盖')
   assert.ok(readFileSync('workflow/business-rules/README.md','utf8').includes(command('index').out))
+})
+
+test('同一退款输入触发提醒：普通业务项目通过导航发现规则且不依赖本仓资产', t => {
+  const proj = mkdtempSync(join(tmpdir(), 'refund-biz-'))
+  t.after(() => rmSync(proj, { recursive: true, force: true }))
+  const ruleRel = 'docs/rules/points.md'
+  const ruleText = '规则 R-POINTS-01：每满 1 元得 1 分，两笔各 1.60 元按逐笔取整共得 2 分（合计取整为 3 分，改前须核实决定）。\n'
+  writeFileSync(join(proj, 'AGENTS.md'), [
+    '# 业务项目',
+    '## 项目知识导航',
+    '| 触发场景 | 类型 | 入口 |',
+    '| --- | --- | --- |',
+    `| 退款、退货和积分变动 | 文档 | [积分规则](${ruleRel}) |`,
+  ].join('\n'))
+  mkdirSync(join(proj, 'docs/rules'), { recursive: true })
+  writeFileSync(join(proj, ruleRel), ruleText)
+  assert.equal(existsSync(join(proj, 'workflow/business-rules')), false)
+  const script = resolve('skills/openspec-explore/scripts/project-knowledge.mjs')
+  const disc = spawnSync(process.execPath, [script, 'discover', '--root', proj], { encoding: 'utf8' })
+  assert.equal(disc.status, 0, disc.stderr || disc.stdout)
+  assert.equal(JSON.parse(disc.stdout).navigation.entries[0].path, ruleRel)
+  const frz = spawnSync(process.execPath, [script, 'freeze', '--root', proj, '--select', ruleRel], { encoding: 'utf8' })
+  assert.equal(frz.status, 0, frz.stderr || frz.stdout)
+  const frozen = JSON.parse(frz.stdout)
+  const doc = frozen.documents.find(d => d.path === ruleRel)
+  assert.match(doc.untrustedContent, /1\.60 元.*2 分.*3 分/)
+  // 只读发现与冻结不修改业务规则文件
+  assert.equal(readFileSync(join(proj, ruleRel), 'utf8'), ruleText)
 })
 
 test('同名换前提、弱化断言、移除关联和删规则均报告，纯说明沿用决定', t => {

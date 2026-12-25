@@ -5,7 +5,9 @@
 
 分发前固定 `review-write.mjs snapshot <changeRoot>` 的完整输出和 `review-write.mjs publication-context <changeRoot>` 的 `baselineSequence`。两者随原始规划文本一起分发。原样传给 `opsx review-publish <change>`，快照过期时按新输入重新评审。
 
-发布 JSON 提供 `expected`、`baselineSequence`、`round`（如 `R1`）、`roles`、`findings` 和可选 `rerun`、`tier`、`conditions`、`closures`。`roles` 为全部纳入维度，`rerun` 为重跑维度，省略时重跑全部纳入维度。新版传固定 `previous`、L 等级 `tier` 与全部应审 `roles`（五专项中选中的键，需业务时加 `business`）。实跑 `rerun`、有本轮业务阻断依据的 `pendingRoles`、有原报告与逐项 `reuseBasis` 的沿用项互斥且覆盖应审集合。待执行不链接旧报告，补齐前维持阻断；中断须核对原凭据、版本、摘要再重放原请求。
+发布 JSON 提供 `expected`、`baselineSequence`、`round`（如 `R1`）、`roles`、`findings` 和可选 `rerun`、`tier`、`conditions`、`closures`、`projectKnowledge`。`roles` 为全部纳入维度，`rerun` 为重跑维度，省略时重跑全部纳入维度。新版传固定 `previous`、L 等级 `tier` 与全部应审 `roles`（五专项中选中的键，需业务时加 `business`）。实跑 `rerun`、有本轮业务阻断依据的 `pendingRoles`、有原报告与逐项 `reuseBasis` 的沿用项互斥且覆盖应审集合。待执行不链接旧报告，补齐前维持阻断；中断须核对原凭据、版本、摘要再重放原请求。
+
+可选 `projectKnowledge: { batchFingerprint, entries: [{ path, sha256, roles }] }` 仅接受受控元数据（1–100 条、必含根 `AGENTS.md`、规范单行相对路径唯一且 ≤ 256 字节、64 位小写哈希、`roles` 限当前命令有效枚举、`batchFingerprint` 等于按 `path` 码点升序逐行 `${path}\0${sha256}\n` 的 SHA-256，不含正文与自由文本场景，复用 64 KiB 状态预检），渲染为独立 `## 项目知识输入` 节（保持 `## 评审输入版本` 原样）并写入受管状态对应槽位，纳入发布摘要（`quality-publish` 无有效该字段时沿用原 `[baseline, all]` 算式）。受管下存在沿用角色（`reused.length > 0`）、同轮处理业务阻断（`resolving === true`，`pendingRoles` 按排序副本比对）或 `quality-publish` 传 `carriedAxis: "spec-fidelity"` 时执行对称一致性校验：原槽位存在时指纹须一致、省略显式沿用原批次；原槽位为空时新传入（「无→有」）退出 1 阻断并要求全量重跑（仅允许同为省略保持「无→无」）；无沿用且非同轮处理阻断或全量双轴允许首次写入、替换或清空；同凭据未提交重放保护避免中断后因 `resolving` 翻转误拦。
 
 实跑业务须传非空 `businessCoverage`，每行提供 `rule, scenario, basis, conclusion`，计算项同时提供 `expectedResult, designResult`。主会话核对重要规则无遗漏。业务问题用 `BIZ-`。每条 finding 提供 `id, role, severity, feature, location, modules, summary, trigger, impact, recommendation`。技术评审的 `trigger` 以 `[T1]`–`[T4]` 开头，`impact` 以 `[目标 N]`、`[不命中]` 或 `[原有]` 开头。条件提供 `id, role, finding, wording, location, status`。首次上报须为待处理，其他状态退出 1 且保留原产物。落点变化或此前待处理时，提交重新核对的 `landingText`，写入端逐字核对当前落点。
 
@@ -14,7 +16,7 @@
 受管变更定稿后提示「请在终端运行：`opsx approve <变更名>`」。旧变更的签字与条件处理见 `user-prompt-contract.md` 与 `gate-policy.md`。
 ## 双轴评审
 
-给两个独立评审者同一份 `implementation-gate.mjs baseline <changeRoot>` 结果。完成后将固定基线原文作为 `baseline`，同两轴 `findings` 一起传给 `opsx quality-publish <change>`。轴为 `standards`、`spec-fidelity`，Blocker 的 `trigger` 以 `[B1]`–`[B5]` 开头。增量基线使用 `--since`，等价增量按沿用规则传 `carriedAxis: "spec-fidelity"`。
+给两个独立评审者同一份 `implementation-gate.mjs baseline <changeRoot>` 结果。完成后将固定基线原文作为 `baseline`，同两轴 `findings` 及可选受控 `projectKnowledge`（`roles` 限 `standards`、`spec-fidelity`，规则见上节）一起传给 `opsx quality-publish <change>`。轴为 `standards`、`spec-fidelity`，Blocker 的 `trigger` 以 `[B1]`–`[B5]` 开头。增量基线使用 `--since`，等价增量按沿用规则传 `carriedAxis: "spec-fidelity"`。
 
 Spec Fidelity 用 `actionCategory` 指定 `fix-code`、`add-task`、`update-design`、`fix-wording`。CLI 兼容旧前缀并规范成新前缀。需要保留的已处理项同时提供 `status`、`closure`、`firstRound` 与 `closedRound`。闭环依据写可定位的文件行号、测试或处理记录；按 ID 保留历史类别。
 每轴可传 `evidence` 下该轴的二维数组。规格轴另有四列 `coverage`（需求或场景、实现、测试证据、状态）和三列 `deviations`（偏离和 ID、设计状况、动作）。两轴的 `closures` 为 ID、结果、证据，`decisions` 为 ID、处理方式、决定人与日期、来源、理由及依据，`suggestions` 每行一个建议；另可传可选 `decisionTracking` 对象为非「修复」的明确后续决定附加结构化跟踪与提醒条件（保留五列表与修复行摘要后缀）。

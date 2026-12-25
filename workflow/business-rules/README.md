@@ -74,5 +74,5 @@ npm run workflow:eval -- --old c4ea12f --candidate WORKTREE --mode offline
 ## 隔离回退
 
 1. 停止发起新运行。等待当前写入结束，或中断后记录最后提交阶段。保留历史版本、决定、原输入、测试副本、完成与中断记录的路径和 SHA-256。在独立副本演练，勿覆盖工作区的其他修改。
-2. 只移除 `AGENTS.md` 和五个技能中以「仅维护本仓 OpenSpec 工作流」开头的提醒。五个技能为 `openspec-explore`、`openspec-propose`、`openspec-update-change`、`openspec-technical-review`、`openspec-code-quality`。从 `package.json` 的 `test` 移除 `test:workflow`，撤下 `test:workflow`、`workflow:eval` 和 `scripts/workflow-eval.mjs`。已撤下的项无需处理。保留规则、独立预期、测试资源和旧入口。
+2. 只从本仓根 `AGENTS.md` 的 `## 项目知识导航` 表中精准移除指向 `workflow/business-rules/README.md` 的基线声明行（含直接修改前提示），保留 `## 项目知识导航` 表头与其他项目导航行；通用 Skill 已不含本仓固定路径，无需改动。从 `package.json` 的 `test` 移除 `test:workflow`，撤下 `test:workflow`、`workflow:eval` 和 `scripts/workflow-eval.mjs`。已撤下的项无需处理。保留规则、独立预期、测试资源和旧入口。
 3. 重复停用，执行 `npm run test:handoff`。检查没有新增模型请求，对照原路径和摘要。发现差异立即停止。恢复上述入口后只读取历史，不自动接续或认可。`scripts/test-workflow-eval.mjs` 在临时副本验证这组步骤。

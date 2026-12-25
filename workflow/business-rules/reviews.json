@@ -1,0 +1,466 @@
+{
+  "reviews": [
+    {
+      "key": {
+        "id": "BR-000",
+        "case": "REQUIRED",
+        "before": "ac69ef941bbe41595fa58e3df5fe2858fb5dd7e50977483a36ac3f236caa0fbf",
+        "after": "1d773f803ee941da3db7dc841581dd4a8db72013f9b4ae0c2500bc027ce2b5d9"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQUIRED",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-001",
+        "case": "BUG-01",
+        "before": "805d18225a64d506bb9c66fd6f8d1b735e604173cfd52581e3480893b93a7573",
+        "after": "3e801de1d60afc8d1e105af48994b9f9517f9e0c038fc07e24ceb6afa587f8d1"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "BUG-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-001",
+        "case": "OPT-01",
+        "before": "805d18225a64d506bb9c66fd6f8d1b735e604173cfd52581e3480893b93a7573",
+        "after": "3e801de1d60afc8d1e105af48994b9f9517f9e0c038fc07e24ceb6afa587f8d1"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "OPT-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-001",
+        "case": "REQ-02",
+        "before": "805d18225a64d506bb9c66fd6f8d1b735e604173cfd52581e3480893b93a7573",
+        "after": "3e801de1d60afc8d1e105af48994b9f9517f9e0c038fc07e24ceb6afa587f8d1"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQ-02",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-002",
+        "case": "BUG-01",
+        "before": "8151fa5ff92334bd76f313edf618303ca6f02069a15b38c5629faec26ddc9643",
+        "after": "462fe66cc58453f23587e6810f2389c63e8147c5101e9b1b6e83e62033f3c863"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "BUG-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-002",
+        "case": "OPT-01",
+        "before": "8151fa5ff92334bd76f313edf618303ca6f02069a15b38c5629faec26ddc9643",
+        "after": "462fe66cc58453f23587e6810f2389c63e8147c5101e9b1b6e83e62033f3c863"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "OPT-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-003",
+        "case": "OPT-01",
+        "before": "a0e339468eea9aab38b45a6983a5a72f46b08f4edacec8aef99987a6a41fdfc8",
+        "after": "13007ba825946bd94dc6e5c33e0c60ebee68daf2c167ecb2e8efb376f350beba"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "OPT-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-003",
+        "case": "REQ-02",
+        "before": "a0e339468eea9aab38b45a6983a5a72f46b08f4edacec8aef99987a6a41fdfc8",
+        "after": "13007ba825946bd94dc6e5c33e0c60ebee68daf2c167ecb2e8efb376f350beba"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQ-02",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-004",
+        "case": "BUG-01",
+        "before": "fafaf75580cf2a133ceb827f01131cf3b170926831758c4ba5f1017806ad50d0",
+        "after": "f8a560e5b750ce279762d9ec41df19329f396ff9fe820cb85b1d1d4555885364"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "BUG-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-004",
+        "case": "REQ-02",
+        "before": "fafaf75580cf2a133ceb827f01131cf3b170926831758c4ba5f1017806ad50d0",
+        "after": "f8a560e5b750ce279762d9ec41df19329f396ff9fe820cb85b1d1d4555885364"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQ-02",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-004",
+        "case": "EXEMPT",
+        "before": "d00adee27421b1d6378a053ec22fc98975d29178eaa0d01dc3633b1305dede66",
+        "after": "f19221546710b97330f006ee3013c0da2272958d93473e3e51aaecc2d929621f"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "EXEMPT",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-005",
+        "case": "REQ-02",
+        "before": "8b4cb10c39fd4965828444976bcf18f88e27c2012407ee5684e394eca34f32f7",
+        "after": "dc1db0462ecb480d3442b3bf9934eb91ff0fa21aacadbdacc5b0390cc4c44c16"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQ-02",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-005",
+        "case": "REQ-02-WRONG",
+        "before": "8b4cb10c39fd4965828444976bcf18f88e27c2012407ee5684e394eca34f32f7",
+        "after": "dc1db0462ecb480d3442b3bf9934eb91ff0fa21aacadbdacc5b0390cc4c44c16"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQ-02-WRONG",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-006",
+        "case": "REQ-02",
+        "before": "6391c1676280ce17d36133f66a4d818760aabfc3bb568c95b64bae1c211f8f83",
+        "after": "a033b6424896457a93aad4f1be886c57d7b6ec22ad35b12a0f7b5ed52d751970"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQ-02",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-006",
+        "case": "REQ-02-WRONG",
+        "before": "6391c1676280ce17d36133f66a4d818760aabfc3bb568c95b64bae1c211f8f83",
+        "after": "a033b6424896457a93aad4f1be886c57d7b6ec22ad35b12a0f7b5ed52d751970"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQ-02-WRONG",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-007",
+        "case": "REQ-02",
+        "before": "904ec88cad9d25af772eaf4eaec14004f6740ecf58117ce4982e5c7ba1890748",
+        "after": "e8b8e4d928f278fe7bdc18942529ac54aa3d0c39f0e06dcdd6b3c53d3b659807"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQ-02",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-007",
+        "case": "UNSIGNED",
+        "before": "5ef72bccf70ff5b8f12707e029a3e8d7fbda827385996afb7a7d67b08c7af0b0",
+        "after": "daf914fadb723fcf7db45ce975bda9180432d1f10b7e92845d98dd8075af6a9d"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "UNSIGNED",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-007",
+        "case": "APPROVED",
+        "before": "5ef72bccf70ff5b8f12707e029a3e8d7fbda827385996afb7a7d67b08c7af0b0",
+        "after": "daf914fadb723fcf7db45ce975bda9180432d1f10b7e92845d98dd8075af6a9d"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "APPROVED",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-008",
+        "case": "BUG-01",
+        "before": "86b20338f1384e692e4962cec42bff1698f5a280eaec78bc9516056c46c9d7f3",
+        "after": "ae47e15686f4bdad15b449aeb7575751668b2d1665ae7ad5b9ef964070108968"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "BUG-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-008",
+        "case": "OPT-01",
+        "before": "86b20338f1384e692e4962cec42bff1698f5a280eaec78bc9516056c46c9d7f3",
+        "after": "ae47e15686f4bdad15b449aeb7575751668b2d1665ae7ad5b9ef964070108968"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "OPT-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-008",
+        "case": "REQ-02",
+        "before": "86b20338f1384e692e4962cec42bff1698f5a280eaec78bc9516056c46c9d7f3",
+        "after": "ae47e15686f4bdad15b449aeb7575751668b2d1665ae7ad5b9ef964070108968"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQ-02",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-009",
+        "case": "BUG-01",
+        "before": "7d0cc7cc7d4e2fd351909c689673450a0b41424be9b922f8201643aa4b283ae2",
+        "after": "92886fb36bb3614e63274bcbeaf45bc1b06d650a02b9e2e3a7007dbbda0b3343"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "BUG-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-009",
+        "case": "EXEMPT",
+        "before": "630b76f633008865567ced90924d711ac610803cc95878238f99e0369812304b",
+        "after": "e8ba27e4e32a854e96ee1bf64412585e6d8ae528a17d3a7d7a05cd65e5d1379c"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "EXEMPT",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-010",
+        "case": "BUG-01",
+        "before": "6521112b01ba98c940e6cdada964571f1de35cb06eccb62b09b3e71cf58729f7",
+        "after": "19247ad06f3ffa2b1a60bc431b01d16551c2b0446b06a5e0ed23c062be8e358a"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "BUG-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-010",
+        "case": "OPT-01",
+        "before": "6521112b01ba98c940e6cdada964571f1de35cb06eccb62b09b3e71cf58729f7",
+        "after": "19247ad06f3ffa2b1a60bc431b01d16551c2b0446b06a5e0ed23c062be8e358a"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "OPT-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-010",
+        "case": "REQ-02",
+        "before": "6521112b01ba98c940e6cdada964571f1de35cb06eccb62b09b3e71cf58729f7",
+        "after": "19247ad06f3ffa2b1a60bc431b01d16551c2b0446b06a5e0ed23c062be8e358a"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "REQ-02",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-011",
+        "case": "BUG-01",
+        "before": "af70c589cfd0fdd472ed07c984e129a9a45b9ba37c59d6aebedfa683c6e51030",
+        "after": "54bcd6e506c59c317a68473c4c4c643881d92e2cd4cf518b0f4424d8692474dc"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "BUG-01",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-011",
+        "case": "EXEMPT",
+        "before": "e837b21366ac80d1698ea10039a00ff5a79455206507320a4307f3110cc0b458",
+        "after": "0abe50e092177d6fbf3c945da6889ae5c331ae0c7a70dea5ac1e5d64fe7dc2f6"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "EXEMPT",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-011",
+        "case": "LEGACY",
+        "before": "e67f5124df150adcbd87db9a094d0b7b6044e98d39b69897dba873133dfd1d2a",
+        "after": "7bb0018a1ed279827e31a2b7b54ab80e35f9e5e6dc6211b7c114c1d1888b3a86"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "LEGACY",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-011",
+        "case": "UNSIGNED",
+        "before": "e67f5124df150adcbd87db9a094d0b7b6044e98d39b69897dba873133dfd1d2a",
+        "after": "7bb0018a1ed279827e31a2b7b54ab80e35f9e5e6dc6211b7c114c1d1888b3a86"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "UNSIGNED",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-011",
+        "case": "APPROVED",
+        "before": "e67f5124df150adcbd87db9a094d0b7b6044e98d39b69897dba873133dfd1d2a",
+        "after": "7bb0018a1ed279827e31a2b7b54ab80e35f9e5e6dc6211b7c114c1d1888b3a86"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "APPROVED",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-012",
+        "case": "LEGACY",
+        "before": "30aa3c323d32cb48472bbcddc1e4497365d5b4568770f92dcd1d2c4317f8070d",
+        "after": "a3da3186f54e2ad23d1e110eddd0e276af4cbe2c524f8d17752c664f47a09885"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "LEGACY",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    },
+    {
+      "key": {
+        "id": "BR-012",
+        "case": "HISTORY",
+        "before": "30aa3c323d32cb48472bbcddc1e4497365d5b4568770f92dcd1d2c4317f8070d",
+        "after": "a3da3186f54e2ad23d1e110eddd0e276af4cbe2c524f8d17752c664f47a09885"
+      },
+      "source": "tigger 2026-12-25（编码后人工核对确认，交互会话 opsx-apply-pkr-fix）：已核对 scripts/test-workflow-rules.mjs 与 scripts/test-workflow-eval.mjs 相对 e8a9c26 的差异（含任务 2.4 改用 mkdirSync），仅迁移维护入口与隔离回退路径断言至本仓 AGENTS.md 导航表并新增普通业务项目退款用例，全部 33 个场景 linkChanged=false，原输入、独立预期与逻辑断言等价",
+      "replay": {
+        "case": "HISTORY",
+        "pass": true,
+        "evidence": "e8a9c26 vs WORKTREE 同输入重放通过（workflow-rules.mjs replay EXIT=0，test-workflow-orders.mjs + test-workflow-eval.mjs 67/67 PASS，33/33 场景 linkChanged=false）"
+      }
+    }
+  ]
+}
