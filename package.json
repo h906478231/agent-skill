@@ -29,7 +29,7 @@
     "opsx": "./skills/openspec-technical-review/scripts/opsx.mjs"
   },
   "scripts": {
-    "test": "node scripts/run-tests.mjs verify test:handoff test:project-knowledge test:migration test:hook test:review-workflow test:gate test:opsx test:ste test:change-model test:video test:recap test:progress test:backlog test:consistency test:upstream test:runner test:workflow",
+    "test": "node scripts/run-tests.mjs verify test:handoff test:project-knowledge test:migration test:hook test:review-write test:gate test:opsx test:ste test:change-model test:video test:recap test:progress test:backlog test:consistency test:upstream test:runner test:workflow",
     "test:project-knowledge": "node --test scripts/test-project-knowledge.mjs scripts/test-project-knowledge-publish.mjs",
     "test:backlog": "node --test scripts/test-backlog.mjs",
     "test:workflow": "node --test scripts/test-workflow-rules.mjs scripts/test-workflow-orders.mjs scripts/test-workflow-eval.mjs",
@@ -37,7 +37,7 @@
     "test:opsx": "node --test scripts/test-opsx-cli.mjs",
     "test:gate": "node scripts/run-shards.mjs 4 scripts/test-implementation-gate.mjs",
     "test:hook": "node --test scripts/test-approval-hook.mjs",
-    "test:review-workflow": "node --test scripts/test-review-workflow.mjs",
+    "test:review-write": "node --test scripts/test-review-write.mjs",
     "test:consistency": "node --test scripts/test-doc-consistency.mjs",
     "test:upstream": "node --test scripts/test-upstream-additions.mjs",
     "test:ste": "node --test scripts/test-ste-lint.mjs",

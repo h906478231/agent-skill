@@ -44,9 +44,9 @@ A repair change that fixes defects or remaining items of an archived change SHAL
 
 ### Requirement: Pre-coding technical review SHALL allow skipping dimensions without a review target
 
-评审 SHALL 逐项检查五个技术专项。`gate-levels.md` 不再按 L 等级或 MVP 固定角色集合。每个纳入项说明信号或受影响规则及审查对象。每个排除项给出非空客观理由，允许共用一条具体依据。命中信号的专项与必需业务角色 SHALL NOT 排除。未能判断的专项先查明事实，仍有技术风险时纳入。无需技术专项时允许只选业务角色。免审不调用评审工作流。
+评审 SHALL 逐项检查五个技术专项。`gate-levels.md` 不再按 L 等级或 MVP 固定角色集合。每个纳入项说明信号或受影响规则及审查对象。每个排除项给出非空客观理由，允许共用一条具体依据。命中信号的专项与必需业务角色 SHALL NOT 排除。未能判断的专项先查明事实，仍有技术风险时纳入。无需技术专项时允许只选业务角色。免审不启动技术评审。
 
-`technical-review-gate.workflow.js` SHALL 校验分级、角色全集、信号映射、未选原因和业务复核判定。拒绝未知角色、重复、遗漏、矛盾、空理由、必评集合为空或缺少必选角色。旧 `tier: 'mvp'`、`addRoles`、`skipRoles` 不能单独决定范围。旧调用缺新判定时 SHALL 在分发前停止，提示重新分级。工作流的 `roles` 只用于已核对范围的增量重走。发布命令的 `roles` 则是全部应审角色。分级行与汇总须一致。
+前置校验与发布命令 SHALL 校验分级、角色全集、信号映射、未选原因和业务复核判定，拒绝未知角色、重复、遗漏、矛盾、空理由、必评集合为空或缺少必选角色。旧 `tier: 'mvp'`、`addRoles`、`skipRoles` 不能单独决定范围。缺少新判定时 SHALL 在分发前停止，提示重新分级。发布命令的 `roles` 是全部应审角色。分级行与汇总须一致。
 
 #### Scenario: Full change without database skips database with objective reason
 - **WHEN** 完整方案只改 JSON 写入的重试，不涉及表、索引或 SQL，未改变重要业务规则
@@ -64,9 +64,9 @@ A repair change that fixes defects or remaining items of an archived change SHAL
 - **WHEN** 必评变更未选择任何角色，或未选项的理由为空
 - **THEN** 不调度角色，不发布通过裁决
 
-#### Scenario: MVP tier rejects addRoles and skipRoles
-- **WHEN** 调用仍传旧 MVP 参数和 `addRoles` 或 `skipRoles`，没有按业务影响分级
-- **THEN** 拒绝调用，提示重新分级，不按旧路径免审
+#### Scenario: Legacy MVP parameters without new tiering are rejected
+- **WHEN** 变更仅有旧 MVP 标记而缺少按业务影响提交的新分级判定
+- **THEN** 拒绝分发或准入，提示重新分级，不按旧路径免审
 
 ### Requirement: 按业务后果与技术影响选择编码前评审
 

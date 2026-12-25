@@ -75,22 +75,22 @@ The file SHALL also export single lines that mention the signature marker but ar
 
 ### Requirement: The rule text SHALL state the same reading rule as the hook
 
-`skills/openspec-technical-review/shared/gate-policy.md`「机器可读裁决行」and `skills/openspec-technical-review/shared/apply-gate-check.md` SHALL state the reading rule of the requirement above: the key at the start of the line, and the last matching line. The commands in `apply-gate-check.md` SHALL list all matching lines and SHALL NOT use `grep -m1`.
+`skills/openspec-technical-review/shared/gate-policy.md`「机器可读裁决行」and `skills/openspec-technical-review/shared/apply-gate-check.md` SHALL state that only the last matching verdict or signature line applies, and `apply-gate-check.md` SHALL NOT use `grep -m1`.
 
-`skills/openspec-technical-review/SKILL.md` Step 2 item 16 and the summary prompt of `skills/openspec-technical-review/technical-review-gate.workflow.js` SHALL state the rule for the writer of the summary: the human confirmation section is the last section, and a quote of the verdict line or the signature line in the body does not start at the start of a line. The 「签字格式」 section of `workflow/OpenSpec-AI-研发流程.md` SHALL state that the signature key starts the line and the last matching line applies. `scripts/test-doc-consistency.mjs` SHALL assert these texts.
+The 「签字格式」 section of `workflow/OpenSpec-AI-研发流程.md` SHALL state that the signature key starts the line and the last matching line applies. `scripts/test-doc-consistency.mjs` SHALL assert these texts (`行首` and `最后一行`) in `workflow/OpenSpec-AI-研发流程.md`.
 
 #### Scenario: Apply gate check lists all matching lines
-- **WHEN** `apply-gate-check.md` is read
-- **THEN** its commands do not contain `grep -m1`
-- **AND** its text contains `行首` and `最后一行`
+- **WHEN** `skills/openspec-technical-review/shared/apply-gate-check.md` is read
+- **THEN** it does not contain `grep -m1`
+- **AND** its text contains `最后一行`
 
-#### Scenario: Writer rule in the review skill and the workflow prompt
-- **WHEN** `SKILL.md` Step 2 item 16 and the summary prompt of `technical-review-gate.workflow.js` are read
-- **THEN** both state that the human confirmation section is the last section
-- **AND** both state that a quote of the verdict line or the signature line in the body does not start at the start of a line
+#### Scenario: Reading rule in the process doc and gate policy
+- **WHEN** `workflow/OpenSpec-AI-研发流程.md`「签字格式」and `skills/openspec-technical-review/shared/gate-policy.md`「机器可读裁决行」are read
+- **THEN** `workflow/OpenSpec-AI-研发流程.md` states both `行首` and `最后一行`
+- **AND** `gate-policy.md` states that only the last valid signature field applies
 
-#### Scenario: Rule text removed from one place
-- **WHEN** `gate-policy.md` no longer contains `最后一行`
+#### Scenario: Process doc signature rule removed
+- **WHEN** `workflow/OpenSpec-AI-研发流程.md`「签字格式」no longer contains `行首` or `最后一行`
 - **THEN** `npm run test:consistency` fails and names the file
 
 ### Requirement: Gate and hook SHALL verify state.json approval with legacy fallback
@@ -141,4 +141,3 @@ The file SHALL also export single lines that mention the signature marker but ar
 - **WHEN** 有效批准后只增已核验的纯代码修复任务，连续登记和其余检查均通过
 - **THEN** 实施、归档、hook 与 `ci-check` 的批准检查通过，不修改签字、批准和批准历史
 - **AND** 首签缺失、补任务待批、技术条件待批、断链、凭据不符或仍有待执行专项时均拒绝
-

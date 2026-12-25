@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 /**
  * 规则副本与事实源的一致性测试。
  *
- * 流程文档（workflow/）是面向人的完整汇总，刻意复制了部分规则正文；workflow 脚本也把分级映射写成常量。
+ * 流程文档（workflow/）是面向人的完整汇总，刻意复制了部分规则正文。
  * 此前 finding 字段数、汇总项数、矩阵维度都因「只改了一处」而漂移。这里把带「📌 同步副本」标注的区块
  * 与对应事实源逐项比对，任一侧改动而另一侧没跟上，测试即失败。
  */
@@ -465,12 +465,8 @@ test('签字操作说明：流程文档说明签字行从行首写起，取最�
   for (const word of ['行首', '最后一行']) assert.ok(format.includes(word), `${PROCESS_DOC} 的签字格式缺少：${word}`)
 })
 
-test('工作流读取判定且所有专项共享同版规格和最小修复要求', async () => {
-  const workflow = await read('skills/openspec-technical-review/technical-review-gate.workflow.js')
-  assert.doesNotMatch(workflow, /const LEVEL_ROLES/)
-  assert.match(workflow, /args.preReview/)
+test('所有专项角色共享同版规格和最小修复要求', async () => {
   for (const role of ROLE_KEYS) {
-    assert.ok(workflow.includes(`key: '${role}'`))
     assert.match(await read(`skills/openspec-technical-review/roles/${role}.md`), /同版提案.*增量规格.*最小修复.*代价/)
   }
 })
@@ -629,7 +625,7 @@ function sectionBody(markdown, heading) {
  * verify 不再先刷新 overview：条件以 review-summary.md 为准，结果写进 verification.md「评审条件」，archive 读取该小节。
  * 条件只需修改规划产物时，可以映射到 `<文件>:<行号>` 闭环；任务与行号都没有时才视同 Blocker。
  */
-/** 条件清单表格的列名必须为「对应任务或行号」的文件：技术评审 SKILL.md Step 2 与它的 workflow 副本。 */
+/** 条件清单表格的列名必须为「对应任务或行号」的文件：技术评审 SKILL.md Step 2。 */
 /** 写有「有条件通过」条件映射规则的文件：design D7 列出的 5 个文件与同步文件，以及该规则在其他 skill、命令副本与流程文档中的副本。 */
 /** verify 之前刷新 overview、按 overview 条件矩阵核对的旧写法。 */
 /** 条件只能映射到任务的旧写法。 */
@@ -1492,7 +1488,6 @@ test('独立安装回归：仅复制最少必读资源到临时项目可定位�
   // 按实际相对布局复制最少必读资源到两份同名安装（v1、v2），不复制整仓，不读本机安装。
   const minimalAssets = [
     'openspec-technical-review/SKILL.md',
-    'openspec-technical-review/technical-review-gate.workflow.js',
     'openspec-technical-review/roles/architecture.md',
     'openspec-technical-review/roles/concurrency.md',
     'openspec-technical-review/roles/database.md',
@@ -1530,92 +1525,6 @@ test('独立安装回归：仅复制最少必读资源到临时项目可定位�
 
   const v1Skill = join(root, 'v1/openspec-technical-review')
   const v2Skill = join(root, 'v2/openspec-technical-review')
-
-  // 从复制后的真实工作流提取按需必读相对路径，并按选定安装目录真实执行缺件拦截校验。
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
-  const runInstalledWorkflow = async (skillDir, trace = []) => {
-    const workflowSource = await readFile(join(skillDir, 'technical-review-gate.workflow.js'), 'utf8')
-    const workflow = new AsyncFunction('args', 'agent', 'parallel', 'phase', 'log', 'Object', workflowSource.replace('export const meta', 'const meta'))
-    const preReview = {
-      decision: 'required',
-      tier: 'L2',
-      business: true,
-      roles: ['architecture'],
-      solution: '完整方案',
-      signals: [],
-      previous: 'e'.repeat(64),
-      excluded: {
-        concurrency: '无并发变化',
-        performance: '无性能变化',
-        database: '无数据库变化',
-        security: '无安全变化',
-      },
-    }
-    let extractedRequiredAssets = null
-    const originalHashes = {
-      'proposal.md': 'a'.repeat(64),
-      'design.md': 'b'.repeat(64),
-      'tasks.md': 'c'.repeat(64),
-      'specs/demo/spec.md': 'f'.repeat(64),
-    }
-    const agent = async (prompt, { label }) => {
-      trace.push(label)
-      if (label === 'capture-input') {
-        const match = /先核对 [^\n]+ 下本次必读相对路径是否全部存在：(\[[^\]\n]+\])/.exec(prompt)
-        assert.ok(match, '工作流 capture-input 提示词缺少必读相对路径清单')
-        extractedRequiredAssets = JSON.parse(match[1])
-        const missingAssets = extractedRequiredAssets.filter(rel => !existsSync(resolve(skillDir, rel)))
-        if (missingAssets.length) return { missingAssets }
-        return {
-          proposal: '固定方案正文',
-          design: '固定设计正文',
-          planningTexts: { 'tasks.md': '固定任务', 'specs/demo/spec.md': '固定规格' },
-          originalHashes,
-          tasksHash: 'd'.repeat(64),
-          registrationBase: 0,
-          priorReview: false,
-          assumptionsValid: true,
-          managed: true,
-          previous: preReview.previous,
-          factsValid: true,
-          coverageRequired: ['独立安装定位'],
-          reusable: [],
-          writeSnapshot: JSON.stringify({
-            previous: preReview.previous,
-            planning: originalHashes,
-            taskContent: 'd'.repeat(64),
-            reports: {},
-          }),
-        }
-      }
-      if (label === 'check-coverage') return { status: 'covered', roles: ['architecture'], locations: ['design.md:1-2'] }
-      if (label === 'review:business') {
-        return {
-          role: 'business',
-          verdict: '通过',
-          blockers: [],
-          findings: [],
-          pendingTriggers: [],
-          report: '',
-          ledger: [],
-          businessCoverage: [{ rule: '安装隔离', scenario: '独立安装定位', basis: '规格', conclusion: '相符' }],
-        }
-      }
-      if (label.startsWith('review:')) {
-        return { role: label.slice(7), verdict: '通过', blockers: [], findings: [], pendingTriggers: [], report: '', ledger: [] }
-      }
-      return 'ok'
-    }
-    await workflow(
-      { change: 'demo', skillDir, preReview, roles: ['architecture'] },
-      agent,
-      fns => Promise.all(fns.map(fn => fn())),
-      () => {},
-      () => {},
-      Object,
-    )
-    return { calledLabels: trace, extractedRequiredAssets }
-  }
 
   // 从复制后的生产规则文件（SKILL.md / roles/*.md / shared/*.md）提取真实相对路径引用并核对存在性。
   const ruleFilesToCheck = [
@@ -1666,39 +1575,19 @@ test('独立安装回归：仅复制最少必读资源到临时项目可定位�
     return missing
   }
 
-  // 完整的 v1 安装通过真实工作流与全部规则文件相对路径检查。
-  const v1Ok = await runInstalledWorkflow(v1Skill)
-  assert.ok(v1Ok.extractedRequiredAssets.includes('shared/finding-format.md'))
-  assert.ok(v1Ok.extractedRequiredAssets.includes('shared/closed-loop-verification.md'))
-  assert.ok(v1Ok.extractedRequiredAssets.includes('../openspec-explore/shared/operating-assumptions.md'))
+  // 完整的 v1 安装通过全部规则文件相对路径检查。
   assert.deepEqual(await findMissingRuleRefs(v1Skill), [])
 
-  // 删除 v1 的两项依赖时，真实工作流直接抛错列出对应相对路径、不分发角色、不借用完整的 v2，且规则文件检查同样检出缺件。
+  // 删除 v1 的两项依赖时，规则文件检查直接检出缺件、不借用完整的 v2。
   await rm(resolve(v1Skill, 'shared/finding-format.md'))
   await rm(resolve(v1Skill, '../openspec-explore/shared/operating-assumptions.md'))
-  const missingTrace = []
-  await assert.rejects(
-    runInstalledWorkflow(v1Skill, missingTrace),
-    err => {
-      assert.match(err.message, /shared\/finding-format\.md/)
-      assert.match(err.message, /\.\.\/openspec-explore\/shared\/operating-assumptions\.md/)
-      assert.ok(!err.message.includes(v2Skill), 'v1 缺件报错不应引用 v2 路径')
-      return true
-    },
-  )
-  assert.deepEqual(missingTrace, ['capture-input'])
   const v1MissingRefs = await findMissingRuleRefs(v1Skill)
   assert.ok(v1MissingRefs.some(entry => entry.endsWith('-> shared/finding-format.md')))
   assert.ok(v1MissingRefs.some(entry => entry.includes('operating-assumptions.md')))
   // v2 完整副本仍全部通过，证明两份安装隔离。
-  await runInstalledWorkflow(v2Skill)
   assert.deepEqual(await findMissingRuleRefs(v2Skill), [])
 
-  // 反例：改坏副本中工作流或规则文件的相对路径时，独立安装回归立即检出。
-  const brokenWorkflowPath = join(v1Skill, 'technical-review-gate.workflow.js')
-  const origWorkflow = await readFile(brokenWorkflowPath, 'utf8')
-  await writeFile(brokenWorkflowPath, origWorkflow.replace('shared/gate-policy.md', 'shared/nonexistent-policy.md'))
-  await assert.rejects(runInstalledWorkflow(v1Skill), /shared\/nonexistent-policy\.md/)
+  // 反例：改坏副本中规则文件的相对路径时，独立安装回归立即检出。
   const brokenRolePath = join(v2Skill, 'roles/architecture.md')
   const origRole = await readFile(brokenRolePath, 'utf8')
   await writeFile(brokenRolePath, origRole.replace('shared/closed-loop-verification.md', 'shared/nonexistent-closed-loop.md'))

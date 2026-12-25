@@ -44,7 +44,7 @@ Blocker 与 Major 的「触发场景」单元格 SHALL 以下列代码之一开�
 | `[T3]` | 走捷径：流程内 agent 为通过门禁放宽判断、复用以前的同意或改写记录 |
 | `[T4]` | 外部输入：来自外部输入，按攻击者假设 |
 
-触发场景涉及的数量 SHALL 不超过运行假设的规模上限。交互式与 workflow 的角色 SHALL 把缺码或错码的 Blocker 与 Major 作为待核对条目交给汇总，保留 ID、场景、位置与后果，不得先写入「建议」或「假设外观察」。汇总 SHALL 先复核场景与级别，再按范围分流。缺码或错码但场景明确且在运行假设内时，SHALL 补正代码、按后果定级，不得仅因格式降级。确认不在运行假设内或没有可复现的触发场景时，SHALL 写入「假设外观察」并在疑似误报检测中记原 ID 与依据。可能阻断但场景仍待核对时，SHALL 要求原维度补证，并在完成核对前保持 `BLOCKED`。
+触发场景涉及的数量 SHALL 不超过运行假设的规模上限。评审角色 SHALL 把缺码或错码的 Blocker 与 Major 作为待核对条目交给汇总，保留 ID、场景、位置与后果，不得先写入「建议」或「假设外观察」。汇总 SHALL 先复核场景与级别，再按范围分流。缺码或错码但场景明确且在运行假设内时，SHALL 补正代码、按后果定级，不得仅因格式降级。确认不在运行假设内或没有可复现的触发场景时，SHALL 写入「假设外观察」并在疑似误报检测中记原 ID 与依据。可能阻断但场景仍待核对时，SHALL 要求原维度补证，并在完成核对前保持 `BLOCKED`。
 
 「假设外观察」SHALL 不计入严重级别计数，不影响维度结论与门禁裁决，不向用户询问处理方式。汇总 SHALL 不复制「假设外观察」。Minor SHALL 不要求代码。「假设外观察」与「建议」SHALL 只作为当轮维度报告的可选附录：不编号、不跨轮累加、不进 Finding 台账、不参与台账核对。「假设外观察」每条写出发现与复核确认的不成立原因；「建议」每条写出发现与原严重级别。
 
@@ -88,16 +88,16 @@ Blocker 与 Major 的「触发场景」单元格 SHALL 以下列代码之一开�
 第一轮评审 SHALL 审 proposal.md 与 design.md 全文和同一快照下的增量规格正文。本轮纳入业务复核时，SHALL 先由业务角色独立复核。未纳入时，直接调度本轮应审的技术专项。各角色之间不共享评审结论。重走门禁时，通过登记覆盖核对后，评审范围 SHALL 取下列两类登记的位置：
 
 - **定稿前**：design.md 末尾「评审意见闭环记录」的「落在 design 的哪一节」列。定稿前建议优先只修改 Blocker；凡对 design.md 做了实质修改（无论来自 Blocker、Major 还是主动调整），修改者 SHALL 在闭环记录中补写一行（非 finding 触发的 ID 填 `自改-R<n>`）。
-- **定稿后**：受管变更读 `opsx diff-check` 写入的 `state.planningUpdates`，汇总表仅为只读镜像。仅非受管变更读 `review-summary.md`「定稿与签字后修改」登记表的「文件:行号」列。评审子 agent SHALL 不读取 `review-summary.md`；主会话（或 workflow 调用方通过可选参数 `changedLocations`）SHALL 提取上次评审后登记的位置。只有文件级依据时覆盖相关文件全文，不猜行号。调用方传列表时 SHALL 同时传入该列表所依据的文件集合和逐文件原始 SHA-256。只有与本轮固定输入匹配，且登记覆盖通过核对，才能把位置作为纯文本注入子 agent 的提示词。
+- **定稿后**：受管变更读 `opsx diff-check` 写入的 `state.planningUpdates`，汇总表仅为只读镜像。仅非受管变更读 `review-summary.md`「定稿与签字后修改」登记表的「文件:行号」列。评审子 agent SHALL 不读取 `review-summary.md`；主会话 SHALL 提取上次评审后登记的位置。只有文件级依据时覆盖相关文件全文，不猜行号。只有位置依据的完整文件集合和逐文件原始 SHA-256 与本轮固定输入匹配，且登记覆盖通过核对，才能把位置作为纯文本注入子 agent 的提示词。
 
 评审 agent SHALL 先做上轮闭环验证，再审范围内的位置。按触发场景复核规则处理缺码或错码后，范围外的新发现 SHALL 只有在同时满足以下两条时进入 findings 表：
 
 1. 严重级别为 Blocker，且触发场景以 `[T1]` 至 `[T4]` 之一开头；
 2. 被本次已登记的修改波及（如修改破坏了未修改节的不变量或接口契约），或属于数据损坏与外部安全越权（`[T1]` 正常使用或 `[T4]` 外部输入）。
 
-限范围时，范围外的其他新发现 SHALL 写入「建议」，不影响计数、维度结论与裁决。分发前，主会话或 workflow SHALL 先固定本轮规划原文、文件集合与原始 SHA-256，然后用同一份内容核对登记覆盖、生成位置并分发。核对 SHALL 以上一次完成该维度评审的输入为比较依据。对变更文件，SHALL 核对旧正文与旧哈希，并逐处核对实质差异，包含新增和删除的规划文件；排除任务进度。只有覆盖完整时，才 SHALL 限定范围或沿用旧报告。
+限范围时，范围外的其他新发现 SHALL 写入「建议」，不影响计数、维度结论与裁决。分发前，主会话 SHALL 先固定本轮规划原文、文件集合与原始 SHA-256，然后用同一份内容核对登记覆盖、生成位置并分发。核对 SHALL 以上一次完成该维度评审的输入为比较依据。对变更文件，SHALL 核对旧正文与旧哈希，并逐处核对实质差异，包含新增和删除的规划文件；排除任务进度。只有覆盖完整时，才 SHALL 限定范围或沿用旧报告。
 
-调用方未提供列表的版本，或文件集合、哈希与分发输入不符时，SHALL 不使用该列表，按固定输入重新核对。仍无法核对或存在漏登记时，受影响维度 SHALL 审 proposal.md、design.md 与增量规格全文且不得沿用；不能确定影响时 SHALL 重跑全部纳入维度。主会话 SHALL 核对当前 specs、tasks 与 proposal、design 一致；行为依据缺失时 SHALL 停止并提示补齐规划。
+位置列表未对应本轮固定输入，或文件集合、哈希与分发输入不符时，SHALL 不使用该列表，按固定输入重新核对。仍无法核对或存在漏登记时，受影响维度 SHALL 审 proposal.md、design.md 与增量规格全文且不得沿用；不能确定影响时 SHALL 重跑全部纳入维度。主会话 SHALL 核对当前 specs、tasks 与 proposal、design 一致；行为依据缺失时 SHALL 停止并提示补齐规划。
 
 范围规则 SHALL 只在 `closed-loop-verification.md` 定义。
 
@@ -139,8 +139,8 @@ Blocker 与 Major 的「触发场景」单元格 SHALL 以下列代码之一开�
 - **AND** 安全子 agent 不读取 `review-summary.md` 与其他维度的报告
 
 #### Scenario: 位置列表对应旧版本时不限定范围
-- **WHEN** 调用方传入依据 V1 核对的位置，workflow 固定的送审输入为 V2，文件哈希不一致
-- **THEN** workflow 不注入 V1 的位置，不沿用 V1 的范围判断
+- **WHEN** 已有位置列表依据 V1 核对，本轮固定的送审输入为 V2，文件哈希不一致
+- **THEN** 主会话不注入 V1 的位置，不沿用 V1 的范围判断
 - **AND** 使用 V2 重新核对；无法核对时受影响维度审全文，影响不明时重跑全部纳入维度
 
 #### Scenario: 范围外受波及或数据安全类 Blocker 仍报出
@@ -221,18 +221,17 @@ apply 前置校验 SHALL 在签字校验之后读取条件清单。汇总写有 
 
 - 已闭环的 Blocker 与 Major SHALL 留在台账中，状态为 `closed`，处理依据写 design 的位置或任务编号。它 SHALL 不再进入本轮 findings 表。
 - findings 表 SHALL 只列状态为 `open` 的 finding。
-- `technical-review-gate.workflow.js` 的 `REVIEW_SCHEMA` 中 `status` 枚举 SHALL 包含 `deferred`，与五个状态值一致。
 - 台账的格式 SHALL 只在 `finding-format.md` 定义，闭环时的写法 SHALL 只在 `closed-loop-verification.md` 定义。
 
 评审子 agent SHALL 在审查前读取本维度上一轮的 `review/<role>.md`，从台账得知已处理的 Blocker 与 Major。对状态为 `closed`、`risk-accepted`、`false-positive`、`deferred` 的问题，子 agent SHALL 不换新编号重新报出。处理依据的前提已变化时，子 agent SHALL 沿用原 ID 把状态改为 `open`，并写出变化点。子 agent SHALL 不读取其他维度的报告。
 
-主会话或 workflow SHALL 在写入本轮报告前保留各维度旧报告。分发后，角色 SHALL 返回拟发布报告、台账与 Findings，不直接覆写旧报告。不在本轮范围的开放 Blocker SHALL 沿用原 ID 和完整字段，除非有已核对的同 ID 处理依据。
+主会话 SHALL 在写入本轮报告前保留各维度旧报告。分发后，角色 SHALL 返回拟发布报告、台账与 Findings，不直接覆写旧报告。不在本轮范围的开放 Blocker SHALL 沿用原 ID 和完整字段，除非有已核对的同 ID 处理依据。
 
 发布前 SHALL 逐维度确认：旧台账每个 ID 在本轮恰有一行；开放 Blocker 与 Major 在台账和 Findings 中的 ID、级别、状态相符；旧开放 Blocker 仍按 Blocker 参与裁决，或有该 ID 的已核对闭环依据或用户决定。沿用的维度也 SHALL 核对现有台账与 Findings。本轮报告 SHALL 保留旧报告已经存下的原发现及其对应处理记录。新决定缺少完整原发现时不覆写。旧报告未保存原发现时，SHALL 保留现有记录，只有能核对同 ID 原文才补齐，不得从摘要生成。旧报告没有台账时，SHALL 用旧 Findings 中的开放 Blocker 与 Major 作迁移依据。首轮无旧报告时不做跨轮比较。
 
 ID 缺失或重复、状态或级别不符、缺处理依据时，SHALL 列出维度与 ID，保留该维度旧报告并保持 `BLOCKED`。SHALL 不以行数代替核对，也不核对「假设外观察」和「建议」的条数。
 
-交互式、workflow、用户处理与撤销、update 写汇总登记 SHALL 使用同一写入入口。候选 SHALL 绑定规划文件集合与 SHA-256，以及参与裁决的角色报告和汇总的 SHA-256 或缺失状态。写入入口 SHALL 按变更目录实际路径取得排他保护，在一次保护中复核当前版本并完成写入，不在两个命令之间释放保护。占用、版本不符或无法核对时 SHALL 停止，不写候选。异常退出遗留的保护不得自动接手。
+技术评审发布、用户处理与撤销、update 写汇总登记 SHALL 使用同一写入入口。候选 SHALL 绑定规划文件集合与 SHA-256，以及参与裁决的角色报告和汇总的 SHA-256 或缺失状态。写入入口 SHALL 按变更目录实际路径取得排他保护，在一次保护中复核当前版本并完成写入，不在两个命令之间释放保护。占用、版本不符或无法核对时 SHALL 停止，不写候选。异常退出遗留的保护不得自动接手。
 
 多文件写入 SHALL 先以完整文件写入并确认 `BLOCKED` 汇总，再替换角色报告或与汇总登记同批的规划文件，最后才写与新产物相符的裁决或登记。首次阻断写入失败时 SHALL 不改角色报告或同批规划文件。阻断写入之后的任何失败 SHALL 不发布可签字裁决。中断恢复 SHALL 从当前实际产物重新核对，不继承旧候选。等待用户处理时 SHALL 先发布阻断版并释放保护。最终放行 SHALL 另取保护，核对处理完成后的报告及汇总版本。
 
@@ -275,10 +274,6 @@ ID 缺失或重复、状态或级别不符、缺处理依据时，SHALL 列出�
 #### Scenario: 子 agent 不读取其他维度的报告
 - **WHEN** R2 的并发子 agent 读取上一轮报告
 - **THEN** 它只读取 `review/concurrency.md`
-
-#### Scenario: workflow 的 REVIEW_SCHEMA 包含 deferred
-- **WHEN** 读取 `technical-review-gate.workflow.js` 的 `REVIEW_SCHEMA`
-- **THEN** `findings.items.properties.status.enum` 包含 `open`、`closed`、`risk-accepted`、`false-positive`、`deferred`
 
 ### Requirement: 没有修复的 finding SHALL 留痕
 
