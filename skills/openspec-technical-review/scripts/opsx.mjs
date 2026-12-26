@@ -30,6 +30,22 @@ import { text as planningText, hash as fileHash, section, cells } from './lib/pl
 import { batchHash, matchesApproval, planningChain, verifiedBaseline, preReview, parseDecision, decisionRecord, requiredRoles, reviewScope } from './lib/pre-review.mjs'
 import { changedPlanning, digestText, PLANNING_TIERS, planningVersion, prepareOpsxState, publicationMarker, readOpsxState, reportCommitted, reviewReceipt, unsignedReview } from './lib/opsx-state.mjs'
 import { businessCoverage, findingIndex, normalizeConditions, normalizeFindings, normalizeProjectKnowledge, normalizeQualityEvidence, normalizeTechnicalClosures, normalizeVerification, QUALITY_AXES, qualityHistory, renderQualityReview, renderTechnicalReview, renderVerification, TECHNICAL_ROLES } from './lib/render-markdown.mjs'
+import {
+  DECISION_MAX_BYTES,
+  REQUEST_MAX_BYTES,
+  REVIEW_DECISIONS_FILE,
+  ReviewDecisionError,
+  buildTtyDecisionRequest,
+  computeEffectiveQualityRequired,
+  ensureInstanceIdUnlocked,
+  evaluateReviewDecisions,
+  logicalChangeName,
+  readReviewDecisions,
+  readStdinLimited,
+  resolveRegularPath,
+  sameDecisionIntent,
+  validateDecisionRequest,
+} from './lib/review-decisions.mjs'
 
 /** 退出码常量：成功 / 门禁阻断 / 参数或环境错误。 */
 const EXIT = Object.freeze({ OK: 0, BLOCKED: 1, ERROR: 2 })
@@ -368,7 +384,18 @@ function cmdQualityPublish(argv) {
   const base = flags['--base'] ?? field(fixedBaseline, 'Base Commit')
   const since = flags['--since'] ?? field(fixedBaseline, 'Delta Since')
   const scope = [...(base ? ['--base', base] : []), ...(since ? ['--since', since] : [])]
+  const decisionsBefore = fileHash(root, REVIEW_DECISIONS_FILE)
   return withLock(root, () => {
+    const preNow = preReview(root)
+    const stateCheck = preNow.decision === 'invalid' ? null : readState(root)
+    const reviewDec = evaluateReviewDecisions(root, preNow, planningText(root, 'tasks.md') ?? '', stateCheck)
+    if (!reviewDec.valid) throw new OpsxError(`评审跳过决定损坏：${reviewDec.error}`, EXIT.BLOCKED)
+    if (reviewDec.fileHash !== decisionsBefore) {
+      throw new OpsxError('评审跳过决定在核对期间已变化，请重新核对后发布', EXIT.BLOCKED)
+    }
+    if (reviewDec.stages.quality.skipEffective) {
+      throw new OpsxError('质量评审当前处于人工跳过状态，请先撤回跳过决定后再发布双轴评审报告', EXIT.BLOCKED)
+    }
     const baseline = cleanBaseline(gateOutput('baseline', root, repo, scope))
     const fingerprint = field(baseline, 'Fingerprint')
     if (fixedBaseline !== baseline || (expectedFingerprint !== undefined && expectedFingerprint !== fingerprint)) {
@@ -737,9 +764,14 @@ function cmdCheckPlan(argv) {
   if (fact.decision === 'invalid' || fact.decision === 'legacy' && fact.needsReview) {
     throw new OpsxError(`${fact.reason}，请补查后提交明确判定`, EXIT.BLOCKED)
   }
+  const decisions = evaluateReviewDecisions(changeRoot, fact, planningText(changeRoot, 'tasks.md') ?? '', existingState)
+  if (!decisions.valid) {
+    throw new OpsxError(`评审跳过决定损坏：${decisions.error}`, EXIT.BLOCKED)
+  }
   const exempt = fact.decision === 'exempt'
-  const next = exempt ? `/opsx:apply ${changeName}` : fact.needsReview ? `/opsx:review ${changeName}` : `opsx status ${changeName}`
-  process.stdout.write(JSON.stringify({ ok: true, change: changeName, ...fact, exempt, next }) + '\n')
+  const techSkipped = Boolean(decisions.stages.technical.skipEffective)
+  const next = (exempt || techSkipped) ? `/opsx:apply ${changeName}` : fact.needsReview ? `/opsx:review ${changeName}` : `opsx status ${changeName}`
+  process.stdout.write(JSON.stringify({ ok: true, change: changeName, ...fact, exempt, reviewDecisions: decisions, next }) + '\n')
   return EXIT.OK
 }
 
@@ -773,7 +805,240 @@ function snapshotsMatchForApproval(a, b) {
   if (a.taskContent !== b.taskContent || a.previous !== b.previous) return false
   if (a.previous && JSON.stringify(a.reports) !== JSON.stringify(b.reports)) return false
   if (a.reports['review-summary.md'] !== b.reports['review-summary.md']) return false
+  if (a.decisions !== b.decisions || a.instanceId !== b.instanceId) return false
   return true
+}
+
+/** 直接从控制终端 /dev/tty 展示提示并读取一行文本（支持自定义字节上限）。 */
+function promptLineOnTty(promptText, command, maxBytes = 2048) {
+  let fd
+  try {
+    fd = openSync('/dev/tty', 'r+')
+  } catch {
+    throw new OpsxError(`无法打开控制终端 /dev/tty；请在真实交互终端中运行 opsx ${command}`, EXIT.BLOCKED)
+  }
+  try {
+    writeFileSync(fd, promptText, 'utf8')
+    const chunks = []
+    const buf = Buffer.alloc(1)
+    while (true) {
+      const n = readSync(fd, buf, 0, 1, null)
+      if (n === 0) break
+      if (buf[0] === 0x0a) break
+      if (buf[0] === 0x0d) continue
+      chunks.push(Buffer.from(buf))
+      if (chunks.length >= maxBytes) break
+    }
+    return Buffer.concat(chunks).toString('utf8').trim()
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
+ * 封装 `opsx review-decision <change> [--repo <dir>]`：
+ * 严禁任何跳过/阶段/原因/免确认命令行快捷开关与环境变量后门。
+ * 交互终端走 /dev/tty 选择；非交互仅接受带 expected CAS 与结构化 dialogue source 的 stdin JSON（≤ 64 KiB）。
+ */
+function cmdReviewDecision(argv) {
+  const { positionals, flags } = parseArgs(argv, new Set(['--repo']))
+  if (positionals.length !== 1) {
+    throw new OpsxError('用法：opsx review-decision <change> [--repo <dir>]（禁止快捷开关，非交互经 stdin 传入 JSON）', EXIT.ERROR)
+  }
+  const changeName = assertSafeId(positionals[0], '变更名')
+  const repoRoot = resolveRepoRoot(flags['--repo'])
+  const changeRoot = resolveActiveChangeRoot(repoRoot, changeName)
+
+  let req
+  if (process.stdin.isTTY && process.stdout.isTTY) {
+    const preBefore = preReview(changeRoot)
+    if (preBefore.decision === 'invalid') throw new OpsxError(preBefore.reason, EXIT.BLOCKED)
+    if (preBefore.decision === 'legacy') {
+      throw new OpsxError('存量变更缺少有效新版判定，不可使用 review-skip，请先运行 /opsx:update 补齐新版判定或直接申请 manual-archive', EXIT.BLOCKED)
+    }
+    const stateBefore = readState(changeRoot)
+    const evalBefore = evaluateReviewDecisions(changeRoot, preBefore, planningText(changeRoot, 'tasks.md') ?? '', stateBefore)
+    if (!evalBefore.valid) throw new OpsxError(`评审跳过决定损坏：${evalBefore.error}`, EXIT.BLOCKED)
+    const expected = {
+      dirIdentity: dirIdentity(changeRoot),
+      planningHash: preBefore.planningHash,
+      previous: preBefore.previous,
+      sequence: evalBefore.sequence,
+      instanceId: evalBefore.instanceId,
+      decisionsHash: evalBefore.fileHash,
+    }
+    const prompt = [
+      `变更：${changeName}（分级：${preBefore.tier}）`,
+      `技术评审：默认${evalBefore.stages.technical.requiredByRule ? '必评' : '免审'}，当前${evalBefore.stages.technical.skipEffective ? '已跳过' : '未跳过'}`,
+      `质量评审：有效${evalBefore.stages.quality.requiredByRule ? '必需' : '推荐'}，当前${evalBefore.stages.quality.skipEffective ? '已跳过' : '未跳过'}`,
+      '请输入操作与阶段（例如 skip technical / skip quality / skip both / revoke technical / revoke quality / revoke both，直接回车取消）：\n',
+    ].join('\n')
+    const answer = promptLineOnTty(prompt, 'review-decision', 1024)
+    if (!answer) throw new OpsxError('已取消操作', EXIT.BLOCKED)
+    const parts = answer.split(/\s+/)
+    if (parts.length !== 2 || !['skip', 'revoke'].includes(parts[0]) || !['technical', 'quality', 'both'].includes(parts[1])) {
+      throw new OpsxError(`无效输入：${answer}（期望格式：<skip|revoke> <technical|quality|both>）`, EXIT.BLOCKED)
+    }
+    const stages = parts[1] === 'both' ? ['technical', 'quality'] : [parts[1]]
+    let actor
+    try { actor = terminalUser(repoRoot) } catch { actor = process.env.USER || 'tty-user' }
+    try {
+      req = buildTtyDecisionRequest({ action: parts[0], stages, actor, userQuote: answer, expected })
+    } catch (err) {
+      throw new OpsxError(err.message, EXIT.BLOCKED)
+    }
+  } else {
+    try {
+      const rawText = readStdinLimited(REQUEST_MAX_BYTES, 'review-decision 请求')
+      req = validateDecisionRequest(JSON.parse(rawText))
+    } catch (err) {
+      throw new OpsxError(err instanceof ReviewDecisionError ? err.message : `无效的 review-decision JSON 输入：${err.message}`, EXIT.BLOCKED)
+    }
+  }
+
+  const output = withLock(changeRoot, () => {
+    if (dirIdentity(changeRoot) !== req.expected.dirIdentity) {
+      throw new OpsxError('变更目录实例在读取后已变化，请重新核对后重试', EXIT.BLOCKED)
+    }
+    const pre = preReview(changeRoot)
+    if (pre.decision === 'invalid') throw new OpsxError(pre.reason, EXIT.BLOCKED)
+    if (pre.decision === 'legacy') {
+      throw new OpsxError('存量变更缺少有效新版判定，不可使用 review-skip，请先运行 /opsx:update 补齐新版判定或直接申请 manual-archive', EXIT.BLOCKED)
+    }
+    if (pre.planningHash !== req.expected.planningHash || pre.previous !== req.expected.previous) {
+      throw new OpsxError('规划或默认分级判定在读取后已变化，请重新核对后重试', EXIT.BLOCKED)
+    }
+    let state = null
+    try { state = readState(changeRoot) } catch (err) { throw new OpsxError(err.message, EXIT.BLOCKED) }
+    const tasksText = planningText(changeRoot, 'tasks.md') ?? ''
+    const evalNow = evaluateReviewDecisions(changeRoot, pre, tasksText, state)
+    if (!evalNow.valid) throw new OpsxError(`评审跳过决定损坏：${evalNow.error}`, EXIT.BLOCKED)
+    if (evalNow.instanceStatus === 'corrupted') {
+      throw new OpsxError(`.openspec.yaml 实例标识损坏，拒绝写入决定`, EXIT.BLOCKED)
+    }
+    if (evalNow.exists && !evalNow.identityMatch) {
+      throw new OpsxError(`决定记录身份与当前变更不匹配：${evalNow.identityError}`, EXIT.BLOCKED)
+    }
+    if (req.expected.instanceId !== null && evalNow.instanceId !== req.expected.instanceId) {
+      throw new OpsxError('变更实例标识与预期不符，请重新核对后重试', EXIT.BLOCKED)
+    }
+
+    const parsedNow = readReviewDecisions(changeRoot)
+    if (evalNow.sequence !== req.expected.sequence) {
+      const lastRec = parsedNow.data?.records?.[parsedNow.data.records.length - 1]
+      if (evalNow.sequence === req.expected.sequence + 1 && sameDecisionIntent(lastRec, req, pre.planningHash, pre.previous)) {
+        return {
+          ok: true,
+          change: changeName,
+          action: req.action,
+          stages: req.stages,
+          sequence: evalNow.sequence,
+          instanceId: evalNow.instanceId,
+          effectiveDigest: evalNow.effectiveDigest,
+          idempotent: true,
+        }
+      }
+      throw new OpsxError('决定记录在读取后已变化（CAS 冲突），请重新核对后重试', EXIT.BLOCKED)
+    }
+    if (req.expected.decisionsHash !== undefined && evalNow.fileHash !== req.expected.decisionsHash) {
+      throw new OpsxError('决定文件摘要在读取后已变化（CAS 冲突），请重新核对后重试', EXIT.BLOCKED)
+    }
+
+    if (req.action === 'skip') {
+      const technicalWillBeSkipped = req.stages.includes('technical') || evalNow.stages.technical.skipEffective
+      const effQualReq = computeEffectiveQualityRequired({
+        defaultQualityRequired: evalNow.stages.quality.defaultRequiredByRule,
+        technicalRequiredByRule: pre.decision === 'required',
+        technicalWillBeSkipped,
+      })
+      const conflicts = []
+      if (req.stages.includes('technical')) {
+        if (evalNow.stages.technical.hasExistingFacts) {
+          conflicts.push(`technical 已有评审事实（${evalNow.stages.technical.existingFacts.join('、')}）`)
+        } else if (pre.decision !== 'required') {
+          conflicts.push('technical 已规则免审，无需跳过')
+        } else if (evalNow.stages.technical.skipEffective) {
+          conflicts.push('technical 已存在生效跳过决定')
+        }
+      }
+      if (req.stages.includes('quality')) {
+        if (evalNow.stages.quality.hasExistingFacts) {
+          conflicts.push(`quality 已有评审事实（${evalNow.stages.quality.existingFacts.join('、')}）`)
+        } else if (!effQualReq) {
+          conflicts.push('quality 当前仅推荐（非必需），无需跳过')
+        } else if (evalNow.stages.quality.skipEffective) {
+          conflicts.push('quality 已存在生效跳过决定')
+        }
+      }
+      if (conflicts.length > 0) {
+        throw new OpsxError(`拒绝跳过决定（整批原子校验未通过）：${conflicts.join('；')}`, EXIT.BLOCKED)
+      }
+    } else {
+      const conflicts = []
+      for (const stage of req.stages) {
+        if (!evalNow.stages[stage].skipEffective) {
+          conflicts.push(`${stage} 当前没有生效的跳过决定`)
+        }
+      }
+      if (conflicts.length > 0) {
+        throw new OpsxError(`拒绝撤回决定：${conflicts.join('；')}`, EXIT.BLOCKED)
+      }
+    }
+
+    // 双文件单提交点：第一步先确保 .openspec.yaml 存在 opsx_instance_id（绝不改写既有行），第二步原子替换 review-decisions.json。
+    let instanceId
+    try {
+      instanceId = ensureInstanceIdUnlocked(changeRoot, atomicWriteFile).instanceId
+    } catch (err) {
+      throw new OpsxError(err.message, EXIT.BLOCKED)
+    }
+    if (process.env.OPSX_FAULT_INJECT === 'after-instance-id') {
+      throw new OpsxError('故障注入：after-instance-id（已写 opsx_instance_id，未写 review-decisions.json）', EXIT.BLOCKED)
+    }
+
+    const nextSeq = evalNow.sequence + 1
+    const nextRecord = {
+      seq: nextSeq,
+      action: req.action,
+      stages: req.stages,
+      planningHash: pre.planningHash,
+      previous: pre.previous,
+      recordedAt: new Date().toISOString(),
+      source: req.source,
+    }
+    const nextPayload = {
+      version: 1,
+      changeName: logicalChangeName(changeRoot),
+      instanceId,
+      sequence: nextSeq,
+      records: [...(parsedNow.data?.records ?? []), nextRecord],
+    }
+    const body = `${JSON.stringify(nextPayload, null, 2)}\n`
+    if (Buffer.byteLength(body, 'utf8') > DECISION_MAX_BYTES) {
+      throw new OpsxError(`${REVIEW_DECISIONS_FILE} 超过 64 KiB 上限，拒绝截断写入`, EXIT.BLOCKED)
+    }
+    try {
+      resolveRegularPath(changeRoot, REVIEW_DECISIONS_FILE)
+    } catch (err) {
+      throw new OpsxError(err.message, EXIT.BLOCKED)
+    }
+    atomicWriteFile(path.join(changeRoot, REVIEW_DECISIONS_FILE), body)
+
+    const after = evaluateReviewDecisions(changeRoot, pre, tasksText, state)
+    return {
+      ok: true,
+      change: changeName,
+      action: req.action,
+      stages: req.stages,
+      sequence: nextSeq,
+      instanceId,
+      effectiveDigest: after.effectiveDigest,
+      idempotent: false,
+    }
+  })
+
+  process.stdout.write(`${JSON.stringify(output)}\n`)
+  return EXIT.OK
 }
 
 /** 直接从控制终端 /dev/tty 展示提示并读取一行确认码，不经管道读取。 */
@@ -1661,12 +1926,38 @@ function cmdCiCheck(argv) {
     if (actMatch && actMatch[1] !== 'archive') touchedActive.add(actMatch[1])
   }
 
+  const ARCHIVE_DIR_ID = /^\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]*$/
+  const changesBase = path.join(repoRoot, 'openspec', 'changes')
+  const realChangesBase = existsSync(changesBase) ? realpathSync(changesBase) : null
+
   const issues = []
   const checked = []
   for (const [kind, names] of [['active', touchedActive], ['archive', touchedArchived]]) {
     for (const name of names) {
+      if (kind === 'active' && (!SAFE_ID.test(name) || name === 'archive')) {
+        issues.push(`${kind}:${name}: 活跃变更目录名不合法`)
+        continue
+      }
+      if (kind === 'archive' && !ARCHIVE_DIR_ID.test(name)) {
+        issues.push(`${kind}:${name}: 归档变更目录名不符合 YYYY-MM-DD-<name> 格式`)
+        continue
+      }
       const dir = path.join(repoRoot, 'openspec', 'changes', kind === 'archive' ? 'archive' : '', name)
-      if (!existsSync(dir)) continue
+      let st
+      try { st = lstatSync(dir) } catch (err) {
+        if (err.code === 'ENOENT') continue
+        issues.push(`${kind}:${name}: 目录不可读（${err.message}）`)
+        continue
+      }
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        issues.push(`${kind}:${name}: 变更路径不是真实目录（禁止符号链接或非目录）`)
+        continue
+      }
+      const realDir = realpathSync(dir)
+      if (!realChangesBase || (!realDir.startsWith(`${realChangesBase}${path.sep}`))) {
+        issues.push(`${kind}:${name}: 变更目录越出 openspec/changes 边界`)
+        continue
+      }
       const decision = preReview(dir)
       if (kind === 'archive' && decision.decision === 'legacy' && !decision.managed) continue
       checked.push(`${kind}:${name}`)
@@ -1686,7 +1977,7 @@ function main() {
   const [subcommand, ...rest] = process.argv.slice(2)
   if (!subcommand || subcommand === '--help' || subcommand === '-h') {
     process.stdout.write(
-      '用法：opsx <init|status|check-plan|approve|review-publish|quality-publish|verify-publish|diff-check|slice-done|finish|cleanup|ci-check|pause|resume> [args...]\n'
+      '用法：opsx <init|status|check-plan|approve|review-decision|review-publish|quality-publish|verify-publish|diff-check|slice-done|finish|cleanup|ci-check|pause|resume> [args...]\n'
     )
     return EXIT.OK
   }
@@ -1695,6 +1986,7 @@ function main() {
     case 'status': return cmdStatus(rest)
     case 'check-plan': return cmdCheckPlan(rest)
     case 'approve': return cmdApprove(rest)
+    case 'review-decision': return cmdReviewDecision(rest)
     case 'review-publish': return cmdReviewPublish(rest)
     case 'quality-publish': return cmdQualityPublish(rest)
     case 'verify-publish': return cmdVerifyPublish(rest)

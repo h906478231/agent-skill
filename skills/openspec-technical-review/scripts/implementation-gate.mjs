@@ -54,6 +54,14 @@ import { clean, escapeRegExp, findLineField, GIT_TREE_FINGERPRINT, locateSection
 import { preReview } from './lib/pre-review.mjs'
 import { CODE_TIERS, readOpsxState, reportCommitted } from './lib/opsx-state.mjs'
 import { hasClosureLocation, readActionCategory } from './lib/render-markdown.mjs'
+import {
+  ARCHIVE_EXCEPTION_FILE,
+  checkVerifyDecisionDigest,
+  computeEffectiveQualityRequired,
+  evaluateReviewDecisions,
+  isArchivedChangeDir,
+  parseVerifyDecisionDigest,
+} from './lib/review-decisions.mjs'
 
 /** 同目录下技术评审写入与受管批准单一核对入口。 */
 const REVIEW_WRITE_SCRIPT = fileURLToPath(new URL('./review-write.mjs', import.meta.url))
@@ -955,14 +963,21 @@ const REVIEW_REQUIRED_TIERS = new Set(['MVP', 'L2', 'L3'])
  * @param {string} tasks tasks.md 文本。
  * @returns {boolean} true 表示缺少双轴评审产物时记阻断项。
  */
-function reviewRequired(changeRoot, tasks, decision = preReview(changeRoot)) {
+function reviewRequired(changeRoot, tasks, decision = preReview(changeRoot), reviewDecisions = null) {
   const { tier, solution } = decision
-  if (solution === 'MVP') return true
+  let defaultReq
+  if (solution === 'MVP') defaultReq = true
   // 分级行晚于双轴评审引入：写了这一行的变更都按新规则创建，按它判定不会追溯历史变更。
   // 平铺任务清单不声明 Evidence，只看 Evidence 会让这类 MVP、L2、L3 变更不经双轴评审就归档。
-  if (REVIEW_REQUIRED_TIERS.has(tier)) return true
-  if (!declaresEvidence(tasks)) return false
-  return tier !== 'L0' && tier !== 'L1'
+  else if (REVIEW_REQUIRED_TIERS.has(tier)) defaultReq = true
+  else if (!declaresEvidence(tasks)) defaultReq = false
+  else defaultReq = tier !== 'L0' && tier !== 'L1'
+  const dec = reviewDecisions ?? evaluateReviewDecisions(changeRoot, decision, tasks, decision.decision === 'invalid' ? null : readOpsxState(changeRoot))
+  return computeEffectiveQualityRequired({
+    defaultQualityRequired: defaultReq,
+    technicalRequiredByRule: decision.decision === 'required',
+    technicalWillBeSkipped: Boolean(dec?.valid && dec.stages.technical.skipEffective),
+  })
 }
 
 // ============================================================================
@@ -1009,9 +1024,21 @@ function checkCarried(repo, changeRoot, from, to) {
  *   stale（评审后实现有变化，与 warnings 中的陈旧提醒同一判断；不适用时没有该字段）、axes、issues、warnings 等。
  *   options.changeHead：变更终点（readChangeHead），给出时陈旧提醒改为与终点指纹比较（add-change-head design D5）。
  */
-function checkReview(changeRoot, { state = readOpsxState(changeRoot), required = false, currentFingerprint = null, repo = null, changeHead = null } = {}) {
+function checkReview(changeRoot, { state = readOpsxState(changeRoot), required = false, currentFingerprint = null, repo = null, changeHead = null, reviewDecisions = null } = {}) {
   const files = [...AXES.map(axis => axis.file), SUMMARY_FILE]
-  if (!required && !files.some(file => existsSync(path.join(changeRoot, file)))) {
+  const hasAnyFile = files.some(file => existsSync(path.join(changeRoot, file)))
+  if (!hasAnyFile && reviewDecisions?.valid && reviewDecisions.stages.quality.skipEffective && !reviewDecisions.stages.quality.hasExistingFacts) {
+    return {
+      applicable: false,
+      reason: '不适用：用户人工跳过质量评审（未生成双轴评审产物）',
+      verdict: null,
+      skipped: true,
+      axes: [],
+      issues: [],
+      warnings: [],
+    }
+  }
+  if (!required && !hasAnyFile) {
     const { tier } = preReview(changeRoot)
     // 走到这里的只有 L0/L1，或没有可读分级行并且未声明 Evidence 的变更（见 reviewRequired）。
     const why = tier === 'L0' || tier === 'L1'
@@ -1544,21 +1571,36 @@ function findTaskIssues(tasks) {
  * @param {{ commit: string, fingerprint: string, decider: string }|null} [head] 变更终点（readChangeHead）。
  * @returns {object} ok、blockers、notes、warnings，以及 review / evidence 明细；声明了终点时另有 changeHead。
  */
-function checkArchive(repo, changeRoot, currentFingerprint, head = null, decision = preReview(changeRoot), technical = null) {
+function checkArchive(repo, changeRoot, currentFingerprint, head = null, decision = preReview(changeRoot), technical = null, reviewDecisions = null) {
   const state = decision.decision === 'invalid' ? null : readOpsxState(changeRoot)
-  const review = checkReview(changeRoot, { state, required: reviewRequired(changeRoot, readTasks(changeRoot), decision), currentFingerprint, repo,
-    changeHead: head })
+  const tasksText = readTasks(changeRoot)
+  const decisions = reviewDecisions ?? evaluateReviewDecisions(changeRoot, decision, tasksText, state)
+  const review = checkReview(changeRoot, {
+    state,
+    required: reviewRequired(changeRoot, tasksText, decision, decisions),
+    currentFingerprint,
+    repo,
+    changeHead: head,
+    reviewDecisions: decisions,
+  })
   const evidence = checkEvidence(repo, changeRoot, currentFingerprint)
   const blockers = []
-  if (decision.decision === 'invalid' || decision.needsReview) {
+  if (!decisions.valid) {
+    blockers.push(`评审跳过决定：${decisions.error}`)
+  }
+  const techSkipped = Boolean(decisions.valid && decisions.stages.technical.skipEffective)
+  if (decision.decision === 'invalid' || (decision.needsReview && !techSkipped)) {
     blockers.push(`编码前评审：${decision.reason}`)
-  } else if (decision.decision === 'required') {
+  } else if (decision.decision === 'required' && !techSkipped) {
     const report = technical ?? readTechnicalReview(changeRoot)
     if (report.gateVerdict !== 'READY_FOR_HUMAN_APPROVAL' || report.approval !== 'signed' || decision.pendingRoles?.length) {
       blockers.push('编码前评审：需要全部应审报告、可签字裁决与当前版本批准')
     }
   }
   const notes = []
+  if (techSkipped) {
+    notes.push('编码前评审：默认必评，用户已人工跳过技术评审（无技术评审签字）')
+  }
   if (review.applicable) {
     blockers.push(...review.issues.map(issue => `双轴评审：${issue}`))
     const open = review.axes.flatMap(axis => axis.openBlockers)
@@ -1579,6 +1621,10 @@ function checkArchive(repo, changeRoot, currentFingerprint, head = null, decisio
   const verify = readVerifyVerdict(verifyBody)
   blockers.push(...verify.blockers)
   if (!reportCommitted(verifyBody, state?.verification)) blockers.push('verify 报告发布未提交，请重放验证发布')
+  if (verifyBody !== null && decisions.valid) {
+    const decisionCheck = checkVerifyDecisionDigest(verifyBody, decisions.effectiveDigest)
+    if (!decisionCheck.ok) blockers.push(decisionCheck.error)
+  }
   if (verify.legacy) notes.push(LEGACY_VERIFY_NOTE)
   const warnings = [...review.warnings, ...evidence.warnings]
   if (!head) return { ok: blockers.length === 0, blockers, notes, warnings, review, evidence }
@@ -1653,6 +1699,7 @@ const ARTIFACT_ALLOWLIST = [
   /^recap\.md$/, // openspec-change-recap（归档后生成，只在变更的归档目录根下）
   /^deployment\.md$/, // openspec-apply-change（验收部署文档，只在变更根目录下）
   /^change-state\.json$/, // opsx pause/resume（仅在变更根目录记录推进意愿）
+  /^review-decisions\.json$/, // opsx review-decision（人工跳过评审决定，受管与非受管共用）
   /^\.opsx\/state\.json$/, // opsx 统一 CLI 受管状态文件
 ]
 
@@ -1682,6 +1729,7 @@ function checkHygiene(changeRoot) {
   // 先判轮次副本：`evidence/slice-01-r2.md` 也能匹配切片证据的允许规则，但规则要求原地覆盖。
   const warnings = files.flatMap(file => {
     if (ROUND_COPY.test(file) && !FREE_NAMING_DIRS.test(file)) return [{ file, reason: 'round copy' }]
+    if (file === ARCHIVE_EXCEPTION_FILE && isArchivedChangeDir(changeRoot)) return []
     if (ARTIFACT_ALLOWLIST.some(pattern => pattern.test(file))) return []
     return [{ file, reason: '不在产物允许清单中；补充材料请放到 evidence/attachments/' }]
   })
@@ -1852,10 +1900,12 @@ function readVerification(changeRoot, expectedFingerprint, state = readOpsxState
   const committed = reportCommitted(report, state?.verification)
   const { fingerprint } = readVerifyFields(committed ? report : null, VERIFY_VERDICT_KEY, CRITICAL_COUNT_KEY)
   const { verdict, criticalCount, legacy } = readVerifyVerdict(committed ? report : null)
+  const decisionDigest = parseVerifyDecisionDigest(committed ? report : null)
   // 读不到日期时为 null，按新变更处理：不能确认是旧变更时不免去 verify 报告。
   const created = CREATED_LINE.exec(readText(changeRoot, '.openspec.yaml') || '')?.[1]
   return { exists: report !== null, fingerprint, current: fingerprint === null ? null : fingerprint === expectedFingerprint,
-    expectedFingerprint, verdict, criticalCount, legacy, predatesVerifyRule: created ? created < VERIFY_RULE_DATE : null }
+    expectedFingerprint, verdict, criticalCount, legacy, decisionsDigest: decisionDigest.valid ? decisionDigest.digest : null,
+    predatesVerifyRule: created ? created < VERIFY_RULE_DATE : null }
 }
 
 /** design.md 中待决定事项所在的二级标题，不区分大小写。 */
@@ -2076,19 +2126,22 @@ function readChangeState(repo, target) {
 /** 只报告事实，不用推进意愿改变签字、指纹或归档判断。 */
 function collectFacts(repo, changeRoot, head, state) {
   const decision = preReview(changeRoot)
+  const managedState = decision.decision === 'invalid' ? null : readOpsxState(changeRoot)
   const technical = readTechnicalReview(changeRoot)
+  const reviewDecisions = evaluateReviewDecisions(changeRoot, decision, readTasks(changeRoot), managedState)
   const currentFingerprint = computeFingerprint(repo, changeRoot)
   return {
     ...state,
     tier: decision.tier,
     preReview: decision,
+    reviewDecisions,
     technicalReview: { ...technical, pendingRoles: decision.pendingRoles ?? [] },
     // verify 写指纹的规则（post-implementation-changes.md「变更终点」）：声明了变更终点时写终点指纹，否则写当前指纹。
     // 与当前指纹直接比较时，终点之后有其他提交的变更会一直停在「重新运行 verify」。
     verification: readVerification(changeRoot, head ? head.fingerprint : currentFingerprint, decision.decision === 'invalid' ? null : undefined),
     openQuestions: countOpenQuestions(changeRoot),
     currentFingerprint,
-    archive: checkArchive(repo, changeRoot, currentFingerprint, head, decision, technical),
+    archive: checkArchive(repo, changeRoot, currentFingerprint, head, decision, technical, reviewDecisions),
   }
 }
 
@@ -2434,8 +2487,18 @@ function run(argv) {
   let report
   let ok
   if (command === 'review') {
-    report = checkReview(changeRoot, { required: reviewRequired(changeRoot, readTasks(changeRoot)), currentFingerprint, repo,
-      changeHead: head })
+    const decision = preReview(changeRoot)
+    const tasksText = readTasks(changeRoot)
+    const managedState = decision.decision === 'invalid' ? null : readOpsxState(changeRoot)
+    const reviewDecisions = evaluateReviewDecisions(changeRoot, decision, tasksText, managedState)
+    report = checkReview(changeRoot, {
+      state: managedState,
+      required: reviewRequired(changeRoot, tasksText, decision, reviewDecisions),
+      currentFingerprint,
+      repo,
+      changeHead: head,
+      reviewDecisions,
+    })
     ok = !report.applicable || report.verdict === 'PASSED'
   } else if (command === 'evidence') {
     report = checkEvidence(repo, changeRoot, currentFingerprint)

@@ -12,6 +12,20 @@ import { matchesApproval, planningChain, verifiedBaseline, preReview, REVIEW_ROL
 import { numberedHeader, unfencedIndices, section, cells, tableRows, unfencedBody, planSections, PLAN_FILES, planNumber, readPlanVersion, planDifferences, planRegistrations, verifiedPlan } from './lib/planning.mjs'
 import { contents, hash, text, specPaths, taskContent, normalizedTasks, planningSnapshot } from './lib/planning.mjs'
 import { changedPlanning, digestText, OpsxStateError, PLANNING_TIERS, planningVersion, prepareOpsxState, publicationMarker, readOpsxState, reportCommitted, reviewReceipt, unsignedReview } from './lib/opsx-state.mjs'
+import {
+  ARCHIVE_EXCEPTION_FILE,
+  PUBLISH_MAX_BYTES,
+  QUALITY_FACT_FILES,
+  REQUEST_MAX_BYTES,
+  REVIEW_DECISIONS_FILE,
+  REVIEW_DECISIONS_KEY,
+  checkVerifyDecisionDigest,
+  evaluateReviewDecisions,
+  readInstanceId,
+  readStdinLimited,
+  reportContainsDecisionDigestKey,
+  safeUnlinkRegularFile,
+} from './lib/review-decisions.mjs'
 
 const ROLE_KEYS = { 业务: 'business', 架构: 'architecture', 并发: 'concurrency', 性能: 'performance', 数据库: 'database', 安全: 'security' }
 const SUMMARY = 'review-summary.md'
@@ -259,10 +273,18 @@ function matchesNamedTaskAddition(lines, expected, removed, priorTasks) {
 function snapshot(path) {
   const directory = active(path)
   const root = directory.path
-  const reports = Object.fromEntries([SUMMARY, ...ROLES.map(rolePath), 'verification.md'].map(file => [file, hash(root, file)]))
+  const reports = Object.fromEntries([SUMMARY, ...ROLES.map(rolePath), ...QUALITY_FACT_FILES, 'verification.md'].map(file => [file, hash(root, file)]))
   const plan = planningSnapshot(root)
   const decision = preReview(root, plan)
-  return { directory, ...plan, reports, ...(decision.decision === 'legacy' ? {} : { previous: decision.previous }) }
+  const instance = readInstanceId(root)
+  requireThat(instance.status !== 'corrupted', instance.error || '.openspec.yaml 实例标识无效')
+  const decisions = hash(root, REVIEW_DECISIONS_FILE)
+  return {
+    directory, ...plan, reports,
+    ...(decision.decision === 'legacy' ? {} : { previous: decision.previous }),
+    instanceId: instance.instanceId,
+    decisions,
+  }
 }
 
 /** 保护随目录移动时，从目标释放；不按时间或进程号接手别人的保护。 */
@@ -737,6 +759,13 @@ function withoutRegistrations(summary) {
 
 function publish(root, request, replay) {
   const body = text(root, SUMMARY)
+  const preNow = preReview(root, undefined, { forPublication: true })
+  const stateNow = preNow.decision === 'invalid' ? null : readManagedState(root)
+  const reviewDec = evaluateReviewDecisions(root, preNow, text(root, 'tasks.md') ?? '', stateNow)
+  requireThat(reviewDec.valid, `评审跳过决定损坏：${reviewDec.error}`)
+  if (!(body === null && request.planning && request.summary === undefined)) {
+    requireThat(!reviewDec.stages.technical.skipEffective, '技术评审当前处于人工跳过状态，请先撤回跳过决定后再发布评审报告')
+  }
   // 无汇总的免审变更：仅记录已查明的事实差异，不发布报告或刷新判定。
   if (body === null && request.planning && request.summary === undefined) {
     const decision = preReview(root)
@@ -1430,14 +1459,20 @@ function verifyApproval(path) {
   const root = basename(dirname(path)) === 'archive' ? identity(path).path : active(path).path
   const decision = preReview(root)
   const summary = text(root, SUMMARY)
+  const state = decision.decision === 'invalid' ? null : readManagedState(root)
+  const reviewDec = evaluateReviewDecisions(root, decision, text(root, 'tasks.md') ?? '', state)
   const result = { command: 'verify-approval', managed: decision.managed, gateEnabled: summary !== null }
   try {
+    requireThat(reviewDec.valid, `评审跳过决定损坏：${reviewDec.error}`)
+    if (summary === null && decision.decision === 'required' && reviewDec.stages.technical.skipEffective) {
+      requireThat(!reviewDec.stages.technical.hasExistingFacts, '已有技术评审事实，不能按跳过放行')
+      return { ...result, ok: true, exempt: false, skipped: ['technical'] }
+    }
     requireThat(decision.decision !== 'invalid' && !decision.needsReview && !decision.pendingRoles?.length, decision.reason)
     if (summary === null) return { ...result, ok: true, exempt: decision.decision === 'exempt' }
     checkReviewed(root, summary)
     if (decision.decision === 'required' || /^定稿轮：R\d+\s*$/m.test(summary)) checkConditionAdmission(root, summary)
     if (!decision.managed) return { ...result, ok: true }
-    const state = readManagedState(root)
     const approval = checkManagedApproval(state, summary, decision, planningSnapshot(root))
     return { command: 'verify-approval', ok: true, managed: true, gateEnabled: true, approver: approval.approver }
   } catch (error) {
@@ -1515,13 +1550,25 @@ function publishVerify(root, request, replay) {
   requireThat(fields.verdict && /^\d+$/.test(fields.countValue ?? '') && Number.isSafeInteger(fields.criticalCount) &&
     (fields.verdict !== 'PASS' || fields.criticalCount === 0), 'verify 报告结论字段或计数无效')
   requireThat(!report.includes(conditionKey), 'verify 报告的条件依据字段由写入入口生成')
+  requireThat(!reportContainsDecisionDigestKey(report), 'verify 报告的决定依据字段由写入入口生成')
+  const preNow = preReview(root)
+  const managedState = preNow.decision === 'invalid' ? null : readManagedState(root)
+  const reviewDec = evaluateReviewDecisions(root, preNow, text(root, 'tasks.md') ?? '', managedState)
+  requireThat(reviewDec.valid, `评审跳过决定损坏：${reviewDec.error}`)
   const conditions = evaluatedConditions(root)
   validateConditionResults(conditions, request.conditions, fields.verdict === 'PASS')
   if (request.statePatch && fields.verdict === 'PASS') requireThat(!facts.archive.evidence.issues.length, '写入前切片证据已过期或不完整')
   const conditionHash = conditionDigest(conditions)
-  const body = `${report.trimEnd()}\n\n- ${conditionKey}: ${conditionHash}\n`
+  const decisionsLine = reviewDec.effectiveDigest ? `- ${REVIEW_DECISIONS_KEY}: ${reviewDec.effectiveDigest}\n` : ''
+  const body = `${report.trimEnd()}\n\n- ${conditionKey}: ${conditionHash}\n${decisionsLine}`
   requireThat(!replay || text(root, VERIFY) === body, '验证报告版本已变化，拒绝旧候选')
-  const commit = publicationState(root, request, 'verification', digestText(body), { verdict: fields.verdict, criticalCount: fields.criticalCount, fingerprint, conditionHash })
+  const commit = publicationState(root, request, 'verification', digestText(body), {
+    verdict: fields.verdict,
+    criticalCount: fields.criticalCount,
+    fingerprint,
+    conditionHash,
+    ...(reviewDec.effectiveDigest ? { decisionsHash: reviewDec.effectiveDigest } : {}),
+  })
   atomic(root, VERIFY, body)
   if (request.statePatch && readManagedState(root)) publicationFault('before-state-commit')
   commit()
@@ -1757,8 +1804,11 @@ function archiveChange(root, request, moved) {
   requireThat(conditions.every(row => row.current), '当前评审条件未闭环：' + conditions.filter(row => !row.current).map(row => row.id).join('、'))
   const saved = new RegExp(`^- ${conditionKey}: ([0-9a-f]{64})$`, 'm').exec(report)?.[1]
   requireThat((!conditions.length && !saved) || saved === conditionDigest(conditions), '当前评审条件或处理记录与 verify 报告不匹配；重跑 verify')
+  requireThat(facts.archive?.ok === true, `归档门禁未通过：${(facts.archive?.blockers || []).join('；') || '请重新核对归档前提'}`)
   const target = archiveTarget(root, request.target)
   const sync = validateSync(root, request.sync)
+  // 普通归档移动前校验并清理活跃目录中强杀崩溃残留的非符号链接 archive-exception.json（遇符号链接/目录报错中止）
+  safeUnlinkRegularFile(root, ARCHIVE_EXCEPTION_FILE)
   if (sync.choice !== 'not-needed' || contents(root, SYNC) !== null) writeSyncRecord(root, sync)
   // 严格推迟到 archiveTarget/validateSync/writeSyncRecord 全通过后紧邻 renameSync 前写入来源清单
   const manifestState = tryWriteBacklogManifest(root, basename(target))
@@ -1851,7 +1901,8 @@ function main() {
     requireThat(process.argv.length === 4, '用法：node review-write.mjs verify-approval <changeRoot>')
     return verifyApproval(path)
   }
-  const request = JSON.parse(readFileSync(0, 'utf8'))
+  const stdinLimit = ['review-decision', 'archive-exception'].includes(verb) ? REQUEST_MAX_BYTES : PUBLISH_MAX_BYTES
+  const request = JSON.parse(readStdinLimited(stdinLimit, `${verb} 请求`))
   if (verb === 'planning-mirror') {
     const root = active(path).path
     if (request.original !== undefined) {

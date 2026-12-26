@@ -101,7 +101,7 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
 
    **变更模型检查（本仓自加，非上游原文）** —— STE 检查之后（没有写入修改时不运行）运行 `node <CM> check <changeRoot>`（`<CM>` = `../openspec-change-overview/scripts/change-model.mjs`，相对本 SKILL.md 解析；读不到时 Glob 搜 `**/openspec-change-overview/scripts/change-model.mjs`）。`design.md` 同时缺少 `change-model` 代码块和「可视化判定」小节时，检查直接返回 `0`。任一项存在时执行适用的检查。退出码按 `../openspec-ste/shared/gate-check.md` 的「Update」列处理，与 STE 检查相同；阻断项的修正与其他修改一样经用户确认后写入，重跑到退出码 `0`；修正方式见 `../openspec-change-overview/shared/change-model.md`「6 项检查」。找不到脚本时在输出中写明「变更模型检查已跳过：未找到 openspec-change-overview（<原因>）」，不得静默跳过。
 
-   **重新判定**：实质变化按 `../openspec-technical-review/shared/gate-levels.md` 核对事实后用 `opsx check-plan <change> --pre-review` 重提 `overview.md` 分级行，受管时最后提交 `.opsx/state.json`。已有汇总不得改走免审；仅收窄至零新增角色时沿用原必评记录核对剩余条件，仍需批准。
+   **重新判定**：实质变化按 `../openspec-technical-review/shared/gate-levels.md` 核对事实后用 `opsx check-plan <change> --pre-review` 重提 `overview.md` 分级行，受管时最后提交 `.opsx/state.json`。已有汇总不得改走免审；仅收窄至零新增角色时沿用原必评记录核对剩余条件，仍需批准。任何规划正文修改（含 `diff-check` 非方案登记，仅排除 `tasks.md` 勾选进度变化）或默认判定变化都会使旧的评审跳过决定（`review-decisions.json`）立即失效，更新后只重核本变更的阶段决定和下一步，不沿用失效跳过或自动代为重新登记。
 
    **遗留问题承接范围变动与业务场景提醒（本仓自加）**：若当前规划库存在 `openspec/backlog/`，更新前只读提示与本次场景相关的业务条件（原文置入不可信数据包裹块请用户核对）。当本次更新移除了修复承接变更 `tasks.md` 中某遗留问题的全部关联任务时，先按本 skill 既有规则登记规划修改，**不得**在本步骤自动改写 `openspec/backlog/` 记录状态（保持 `fixing` 防止另一会话重复承接）；待规划更新完成后提示用户通过 `/opsx:backlog` 核验任务移除与规划登记，再明确记为已延期、不再处理或回到待处理。
 

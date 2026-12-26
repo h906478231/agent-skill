@@ -117,7 +117,7 @@ When ready to implement, run /opsx:apply（本仓自加：先按下文 Output �
 
 **Output**
 
-报告变更、产物与下一步。按 `../openspec-technical-review/shared/gate-levels.md` 在 What Changes 下写 `评审依据版本：1`，核实事实后用 `opsx check-plan <change> --pre-review` 提交唯一分级行，复查 `overview.md` 和受管时的 `.opsx/state.json`。明确免审才继续 apply；必评先 review 和签字。无判定不推荐开工。
+报告变更、产物与下一步。按 `../openspec-technical-review/shared/gate-levels.md` 在 What Changes 下写 `评审依据版本：1`，核实事实后用 `opsx check-plan <change> --pre-review` 提交唯一分级行，复查 `overview.md` 和受管时的 `.opsx/state.json`。明确免审或存在当前规划版本生效的技术评审人工跳过决定（`opsx review-decision`）才继续 apply；必评先 review 和签字，不主动建议跳过。无判定不推荐开工。
 
 **Artifact Creation Guidelines**
 

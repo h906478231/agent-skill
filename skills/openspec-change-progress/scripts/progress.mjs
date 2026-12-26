@@ -140,11 +140,21 @@ const RULES = Object.freeze([
   },
   {
     id: 'R2', stage: 'review',
-    when: ({ facts: { preReview: p, technicalReview: review } }) => !['required', 'exempt', 'legacy'].includes(p?.decision) || typeof p.needsReview !== 'boolean'
-      || (p.needsReview && review.gateVerdict !== 'BLOCKED') || (p.decision === 'required' && !review.exists),
-    blockers: ({ facts }) => [facts.preReview?.reason || '请同步 openspec-technical-review 和进度脚本'],
-    next: (name, { facts }) => typeof facts.preReview?.needsReview !== 'boolean' ? '请同步 openspec-technical-review 和进度脚本'
-      : facts.preReview.decision === 'invalid' ? `/opsx:update ${name}，${facts.preReview.reason}` : `/opsx:review ${name}`,
+    when: ({ facts: { preReview: p, technicalReview: review, reviewDecisions: rd } }) => {
+      if (!['required', 'exempt', 'legacy'].includes(p?.decision) || typeof p.needsReview !== 'boolean') return true
+      if (rd && rd.valid === false) return true
+      const techSkipped = Boolean(rd?.valid && rd.stages?.technical?.skipEffective && !review.exists)
+      return (p.needsReview && review.gateVerdict !== 'BLOCKED' && !techSkipped) || (p.decision === 'required' && !review.exists && !techSkipped)
+    },
+    blockers: ({ facts }) => [
+      facts.reviewDecisions && facts.reviewDecisions.valid === false
+        ? `评审跳过决定损坏：${facts.reviewDecisions.error}`
+        : (facts.preReview?.reason || '请同步 openspec-technical-review 和进度脚本'),
+    ],
+    next: (name, { facts }) => facts.reviewDecisions && facts.reviewDecisions.valid === false
+      ? `修复 ${name} 的 review-decisions.json 后重试`
+      : typeof facts.preReview?.needsReview !== 'boolean' ? '请同步 openspec-technical-review 和进度脚本'
+        : facts.preReview.decision === 'invalid' ? `/opsx:update ${name}，${facts.preReview.reason}` : `/opsx:review ${name}`,
   },
   {
     // 依据：apply-gate-check.md，Gate-Verdict: BLOCKED 时即使已签字也不能 apply，未闭环 Blocker 要先回 design.md 闭环并重走门禁。

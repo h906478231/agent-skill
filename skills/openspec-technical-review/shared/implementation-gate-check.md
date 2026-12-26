@@ -7,7 +7,7 @@
 
 - 脚本按产物自动判定是否适用：
   - **切片证据**：`tasks.md` 切片声明了 `Evidence:` 引用，即视为按新规则创建的变更，切片证据必需。
-  - **双轴评审产物**：`pre-review` 与 `facts.preReview` 共用判定。方案为 MVP（含旧 MVP）或分级为 L2、L3 时必需，与任务清单是否按切片声明 `Evidence:` 无关。其余 L0/L1 只推荐。没有可读的分级行（缺行或写「未判定」）时，声明了 `Evidence:` 的变更按 L2/L3 处理，没有声明的按历史变更不追溯。分级行的写法见 `gate-levels.md`「分级决策责任」，旧写法 `方案类型：MVP；…` 同样识别为 MVP。
+  - **双轴评审产物**：`pre-review` 与 `facts.preReview` 共用判定。默认方案为 MVP（含旧 MVP）或分级为 L2、L3 时必需，与任务清单是否按切片声明 `Evidence:` 无关；其余 L0/L1 默认推荐。质量有效必需性按 `effectiveQualityRequired = defaultQualityRequired || (technical.requiredByRule && technicalWillBeSkipped)` 统一求值：用户按 `review-skip` 跳过原必做的技术评审（含带技术专项的非 MVP L1）后，质量评审变为必需；仅当用户一并或另行跳过尚未执行的质量评审（无任何已有质量事实）时免去双轴报告（`applicable: false`，原因写明人工跳过），撤回技术跳过后带专项非 MVP L1 的质量义务回落为推荐。没有可读的分级行（缺行或写「未判定」）时，声明了 `Evidence:` 的变更按 L2/L3 处理，没有声明的按历史变更不追溯。分级行的写法见 `gate-levels.md`「分级决策责任」，旧写法 `方案类型：MVP；…` 同样识别为 MVP。
   - 只有 `review/` 下出现任一双轴产物时，也会校验评审完整性。
 - 分级行晚于双轴评审引入，写了这一行的变更都按新规则创建，按分级行判定不会追溯历史变更。
 - **不追溯历史变更**：历史变更与无切片的平铺任务清单的切片证据返回 `applicable: false` 与 `reason`（以「不适用：」开头）；双轴评审不适用时同样返回理由。两者都不阻断，但 Verify 报告与归档摘要**必须原样写出该理由**，不得写成「证据通过」。
@@ -57,7 +57,7 @@ node <GATE> archive <changeRoot>
 
 本脚本覆盖双轴评审、切片证据与 verify 结论字段（字段写法与取值规则见 `../../openspec-verify-change/SKILL.md`「报告字段」）：
 
-- **新报告**：`verification.md` 写有 `Verify-Verdict` 或 `Critical-Count` 时，按两个字段阻断。结论为 `FAIL`、`Critical-Count` 大于 0、任一字段缺失或无法识别时，各记一条 `verify 报告：` 开头的阻断项。新报告的 CRITICAL 由这两个字段覆盖。archive 仍读取报告：字段写 `PASS` 与 `0`、正文却列出 CRITICAL 时拒绝归档，提示重跑 `/opsx:verify`。
+- **新报告**：`verification.md` 写有 `Verify-Verdict` 或 `Critical-Count` 时，按两个字段阻断。结论为 `FAIL`、`Critical-Count` 大于 0、任一字段缺失或无法识别时，各记一条 `verify 报告：` 开头的阻断项。使用人工跳过决定时还须核对 `Review-Decisions-SHA256` 与当前生效跳过决定一致（失配或撤回跳过后旧报告仍带该摘要均记阻断）。新报告的 CRITICAL 由这两个字段覆盖。archive 仍读取报告：字段写 `PASS` 与 `0`、正文却列出 CRITICAL 时拒绝归档，提示重跑 `/opsx:verify`。
 - **旧报告**：两个字段都没有时不阻断，`notes` 写出「verify 报告没有结论字段（旧格式）」的说明。CRITICAL 仍按 archive 原有规则读取 `verification.md` 确认，必须清零。
 - 脚本不解析报告的 CRITICAL 清单，也不比较报告指纹与当前指纹。没有 `verification.md` 时脚本不加阻断项，archive 拒绝归档。
 ## 边界
